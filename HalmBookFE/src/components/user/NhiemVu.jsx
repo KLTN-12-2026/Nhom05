@@ -1,11 +1,11 @@
-import { halmTailwindConfig, inlinePageStyle1 } from './styles/NhiemVu.styles.js';
+import { inlinePageStyle1 } from './styles/NhiemVu.styles.js';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import UserLayout from './layout/UserLayout';
 import StreakDiemDanh from './StreakDiemDanh';
 import { getCurrentCustomer } from '@/services/customerService';
 import { getCustomerBookshelf } from '@/services/orderService';
-import { checkinDailyStreak } from '@/services/tierService';
+import { checkinDailyStreak, getMyTierSummary } from '@/services/tierService';
 import { isDarkMode } from '@/utils/theme';
 import { formatCustomerId, getTierInfo, getTierBadgeClass } from '@/utils/tierUtils';
 import AvatarWithFrame from '@/components/common/AvatarWithFrame';
@@ -29,6 +29,7 @@ const ASSETS = {
 
 export default function NhiemVu() {
     const [customer, setCustomer] = useState(null);
+    const [streakSummaryDays, setStreakSummaryDays] = useState(null);
     const [bookshelfCount, setBookshelfCount] = useState(0);
     const [isDark, setIsDark] = useState(() => isDarkMode());
     const [activeTab, setActiveTab] = useState('daily');
@@ -51,9 +52,15 @@ export default function NhiemVu() {
 
     const fetchCustomer = async () => {
         try {
-            const data = await getCurrentCustomer();
+            const [data, summary] = await Promise.all([
+                getCurrentCustomer(),
+                getMyTierSummary().catch(() => null),
+            ]);
             if (data) {
                 setCustomer(data);
+            }
+            if (summary && summary.streakDays !== undefined) {
+                setStreakSummaryDays(summary.streakDays || 0);
             }
         } catch (e) {
             console.error("Lỗi khi tải thông tin tài khoản:", e);
@@ -88,14 +95,6 @@ export default function NhiemVu() {
             l.dataset.halmIcons = k;
             document.head.appendChild(l);
         });
-        window.tailwind = window.tailwind || {};
-        window.tailwind.config = halmTailwindConfig;
-        if (!document.querySelector('script[src*="cdn.tailwindcss.com"]')) {
-            const s = document.createElement('script');
-            s.src = ASSETS.tailwind;
-            s.async = true;
-            document.head.appendChild(s);
-        }
     }, []);
 
     useEffect(() => {
@@ -108,6 +107,13 @@ export default function NhiemVu() {
             if (newBal !== undefined) {
                 setCustomer(prev => prev ? { ...prev, potatoBalance: newBal } : prev);
             }
+            getMyTierSummary()
+                .then((summary) => {
+                    if (summary && summary.streakDays !== undefined) {
+                        setStreakSummaryDays(summary.streakDays || 0);
+                    }
+                })
+                .catch(() => {});
         };
 
         const handleGlobalThemeChange = (e) => {
@@ -126,7 +132,7 @@ export default function NhiemVu() {
     }, []);
 
     const potatoBalance = customer?.potatoBalance ?? 0;
-    const streakDays = customer?.streakDays ?? 0;
+    const streakDays = streakSummaryDays !== null ? streakSummaryDays : (customer?.streakDays ?? 0);
     const customerName = customer?.customerName || customer?.name || 'Bạn đọc HALM';
     const avatarSrc = customer?.avatar || customer?.avatarUrl;
     const customerIdDisplay = formatCustomerId(customer?.customerId || customer?.customer_id);

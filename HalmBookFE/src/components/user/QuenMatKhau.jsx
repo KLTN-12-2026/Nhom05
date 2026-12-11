@@ -9,7 +9,7 @@ import { API_BASE_URL } from '@/constants/apiEndpoints';
 export default function ForgotPassword() {
     // --- STATE QUẢN LÝ CÁC BƯỚC ---
     const [step, setStep] = useState("forgot");
-    
+
     // --- STATE DỮ LIỆU ---
     const [email, setEmail] = useState("");
     const [otp, setOtp] = useState("");
@@ -156,7 +156,7 @@ export default function ForgotPassword() {
                         autoClose: 2000, 
                         style: {} 
                     });
-                    
+
                     // Chuyển về trang đăng nhập sau 2 giây
                     setTimeout(() => {
                         window.location.href = "/";
@@ -230,17 +230,16 @@ export default function ForgotPassword() {
                     </div>
                     <div className="qr-container">
                         <h3>Đăng nhập bằng mã QR</h3>
-                        <p>Sử dụng ứng dụng HALM BOOK để quét mã</p>
-                        <div className="qr-box">
-                            <img src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=HALMBOOK_LOGIN_TOKEN" alt="QR Code" />
-                            <div className="qr-logo-overlay"><i className="fas fa-book-open" aria-hidden="true" /></div>
+                        <p>Tính năng quét mã QR qua ứng dụng đang được hoàn thiện</p>
+                        <div className="qr-box" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 20, minHeight: 160 }}>
+                            <i className="fas fa-qrcode" style={{ fontSize: '2.5rem', opacity: 0.45 }} aria-hidden="true" />
+                            <span style={{ fontSize: '0.85rem', fontWeight: 700, opacity: 0.85 }}>Coming soon</span>
                         </div>
-                        <a href="#" className="qr-link" onClick={(e) => e.preventDefault()}>Tải ứng dụng ngay</a>
                     </div>
                 </section>
 
                 <section className="auth-right">
-                    
+
                     {/* BƯỚC 1: NHẬP EMAIL */}
                     {step === "forgot" && (
                         <form className="form-container active" onSubmit={handleSubmit}>
@@ -267,7 +266,7 @@ export default function ForgotPassword() {
                             <button className="btn-submit" type="submit">Xác nhận</button>
                             <div className="switch-form-text">
                                 <span style={{ color: "var(--text-muted)", fontSize: "0.95rem" }}>Chưa nhận được mã? </span>
-                                <button type="button" className="link-text resend-link" onClick={() => toast.info("Tính năng gửi lại đang phát triển.")}>Gửi lại</button>
+                                <button type="button" className="link-text resend-link" disabled title="Coming soon — quay lại bước nhập email để yêu cầu mã mới">Gửi lại · Coming soon</button>
                             </div>
                             <div className="switch-form-text" style={{ marginTop: 15 }}>
                                 <button type="button" className="link-text" onClick={() => setStep("forgot")}><i className="fas fa-arrow-left" aria-hidden="true" /> Quay lại</button>

@@ -46,6 +46,7 @@ export const API_ENDPOINTS = {
     WALLET: '/api/home/potato/wallet',
     PACKAGES: '/api/home/potato/packages',
     TRANSACTIONS: '/api/home/potato/transactions',
+    TOPUP_REQUESTS: '/api/home/potato/topup-requests',
     TOPUP: '/api/home/potato/topup',
     TRANSFER: '/api/home/potato/transfer',
   },

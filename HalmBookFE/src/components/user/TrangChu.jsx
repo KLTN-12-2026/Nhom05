@@ -2087,7 +2087,7 @@ const PAGE_SCRIPT = [
   "        })();"
 ].join("\n");
 const TAILWIND_CDN = "https://cdn.tailwindcss.com";
-const PAGE_SCRIPTS = ["https://unpkg.com/@phosphor-icons/web", "https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js", "https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js", "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"];
+const PAGE_SCRIPTS = ["https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js", "https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js", "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"];
 
 export default function Test() {
   useEffect(() => {
@@ -2455,10 +2455,7 @@ export default function Test() {
   };
   return (
     <>
-      <link rel="preconnect" href="https://fonts.googleapis.com" />
-      <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
       <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Nunito:wght@400;600;700;800;900&family=Open+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400;1,600&family=Roboto:wght@300;400;500;700;900&display=swap" rel="stylesheet" />
-      <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
       <style>{PAGE_STYLES}</style>
       <UserLayout className="selection:bg-wine selection:text-white" onOpenChatbot={openChatbot}>
 

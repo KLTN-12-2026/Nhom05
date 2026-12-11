@@ -64,6 +64,17 @@ public class BookServiceImpl implements BookService {
     }
 
     @Override
+    public Page<BookBasicDto> findPublishedBasicBooks(Pageable pageable) {
+        return bookRepository.findPublishedBooks(pageable)
+                .map(BookBasicDto::fromEntity);
+    }
+
+    @Override
+    public Page<Book> findPublishedBooks(Pageable pageable) {
+        return bookRepository.findPublishedBooks(pageable);
+    }
+
+    @Override
     public String getBookReadUrl(String bookId) {
         Book book = findBookById(bookId);
         if (book == null) {
@@ -433,7 +444,7 @@ public class BookServiceImpl implements BookService {
     public List<BookBasicDto> findAuthorBooks(String bookId, int limit) {
         int safeLimit = Math.max(1, limit);
         Book currentBook = findBookById(bookId);
-        if (currentBook == null) {
+        if (currentBook == null || (currentBook.getStatus() != null && !currentBook.getStatus().isBlank() && !"PUBLISHED".equalsIgnoreCase(currentBook.getStatus().trim()))) {
             return Collections.emptyList();
         }
 

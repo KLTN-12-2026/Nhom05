@@ -3,7 +3,6 @@ package com.example.demochatbot.security;
 import com.example.demochatbot.config.JwtAuthenticationFilter;
 import com.example.demochatbot.config.JwtTokenProvider;
 import com.example.demochatbot.controller.*;
-import com.example.demochatbot.dto.BookDto;
 import com.example.demochatbot.model.*;
 import com.example.demochatbot.repository.*;
 import com.example.demochatbot.service.account.CustomUserDetails;
@@ -21,6 +20,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.time.LocalDateTime;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
@@ -90,6 +91,63 @@ class AdminAccessLifecycleTests {
         request.addHeader("Authorization", "Bearer " + token); return request;
     }
 
+    @Test void readingRoutesRejectAnonymousAndUnownedBooksBeforeLoadingFiles() {
+        HomeController home = new HomeController();
+        CustomerService current = mock(CustomerService.class);
+        OrderService orders = mock(OrderService.class);
+        BookService books = mock(BookService.class);
+        ReflectionTestUtils.setField(home, "customerService", current);
+        ReflectionTestUtils.setField(home, "orderService", orders);
+        ReflectionTestUtils.setField(home, "bookService", books);
+        assertEquals(401, home.getBookReadUrl("book").getStatusCode().value());
+        assertEquals(401, home.getBookContent("book").getStatusCode().value());
+        verifyNoInteractions(current, orders, books);
+
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("reader", "", List.of()));
+        when(current.getCurrentAccountId()).thenReturn(1);
+        assertEquals(403, home.getBookReadUrl("book").getStatusCode().value());
+        assertEquals(403, home.getBookContent("book").getStatusCode().value());
+        verifyNoInteractions(books);
+    }
+
+    @Test void localContentIsServedOnlyWhileItsReadingPermissionIsActive() throws Exception {
+        Path directory = Path.of("uploads", "pdfs");
+        Files.createDirectories(directory);
+        Path file = Files.createTempFile(directory, "access-test-", ".pdf");
+        try {
+            Files.writeString(file, "%PDF-1.4 synthetic access fixture");
+            Book book = new Book(); book.setBook_id("book"); book.setPdfPublicId("local:pdfs/" + file.getFileName());
+            CustomerService current = mock(CustomerService.class); when(current.getCurrentAccountId()).thenReturn(1);
+            OrderService orders = mock(OrderService.class); when(orders.checkBookAccess(1, "book")).thenReturn(true);
+            BookService books = mock(BookService.class); when(books.findBookById("book")).thenReturn(book);
+            HomeController home = new HomeController();
+            ReflectionTestUtils.setField(home, "customerService", current);
+            ReflectionTestUtils.setField(home, "orderService", orders);
+            ReflectionTestUtils.setField(home, "bookService", books);
+            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("reader", "", List.of()));
+            var allowed = home.getBookContent("book");
+            assertEquals(200, allowed.getStatusCode().value());
+            assertTrue(allowed.getHeaders().getCacheControl().contains("no-store"));
+            assertEquals(Files.readString(file), ((org.springframework.core.io.Resource) allowed.getBody()).getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+            when(orders.checkBookAccess(1, "book")).thenReturn(false);
+            assertEquals(403, home.getBookContent("book").getStatusCode().value());
+            verify(books, times(1)).findBookById("book");
+        } finally { Files.deleteIfExists(file); }
+    }
+
+    @Test void missingContentReturnsNotFoundInsteadOfTheBundledSamplePdf() {
+        Book book = new Book(); book.setBook_id("missing"); book.setFileFormat("EPUB");
+        BookService books = mock(BookService.class); when(books.findBookById("missing")).thenReturn(book);
+        CustomerService current = mock(CustomerService.class); when(current.getCurrentAccountId()).thenReturn(1);
+        OrderService orders = mock(OrderService.class); when(orders.checkBookAccess(1, "missing")).thenReturn(true);
+        HomeController home = new HomeController();
+        ReflectionTestUtils.setField(home, "customerService", current);
+        ReflectionTestUtils.setField(home, "orderService", orders);
+        ReflectionTestUtils.setField(home, "bookService", books);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("reader", "", List.of()));
+        assertEquals(404, home.getBookContent("missing").getStatusCode().value());
+    }
+
     @Test void revokeStopsDownloadsAndKeepsItsStatusAfterExpiry() {
         Customer owner = new Customer(); owner.setCustomer_id("owner");
         Book book = new Book(); book.setBook_id("book"); book.setBookName("Fixture");
@@ -109,8 +167,8 @@ class AdminAccessLifecycleTests {
         HomeController home = new HomeController();
         ReflectionTestUtils.setField(home, "customerService", current);
         ReflectionTestUtils.setField(home, "orderService", orders);
-        BookService books = mock(BookService.class); BookDto detail = new BookDto(); detail.setFileFormat("PDF");
-        when(books.findBookDetailById("book")).thenReturn(detail);
+        BookService books = mock(BookService.class); book.setFileFormat("PDF");
+        when(books.findBookById("book")).thenReturn(book);
         ReflectionTestUtils.setField(home, "bookService", books);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("reader", "", List.of()));
         var before = home.getBookReadUrl("book");

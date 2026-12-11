@@ -425,6 +425,8 @@ class OrderAndPricingTests {
         assertEquals(2.5, response.getDiscountAmount(), "Tổng giảm giá phải là 2.5 Khoai");
         assertEquals(23, response.getTotalKhoaiPaid(), "Tổng thanh toán làm tròn Math.round(25 - 2.5) = 23 Khoai");
         assertEquals(77, response.getRemainingPotatoBalance(), "Số dư còn lại: 100 - 23 = 77 Khoai");
+        verify(ordersRepository).save(argThat(order -> order.getCheckoutTierDiscount() == 2.5
+                && order.getDiscount_amount() == 2.5 && order.getTotal_amount() == 23));
     }
 
     @Test
@@ -527,5 +529,30 @@ class OrderAndPricingTests {
         assertEquals(5.0, resp.getCouponDiscountAmount(), 0.01, "Coupon discount phải là 5.0");
         assertEquals(6.25, resp.getDiscountAmount(), 0.01, "Total discount phải là 6.25");
         assertEquals(19, resp.getTotalKhoaiPaid(), "Total paid phải là 19");
+    }
+
+    @Test
+    @DisplayName("16. Không cho thuê đè hoặc hạ cấp quyền đọc vĩnh viễn đã sở hữu")
+    void checkoutRejectsBookAlreadyOwnedForeverAndPreservesAccess() {
+        when(customerRepository.findCustomerById(1)).thenReturn(sampleCustomer);
+        when(bookRepository.findById("BOOK-001")).thenReturn(Optional.of(sampleBook));
+
+        Access_Record foreverRecord = new Access_Record();
+        foreverRecord.setCustomer(sampleCustomer);
+        foreverRecord.setBook(sampleBook);
+        foreverRecord.setStatus("ACTIVE");
+        foreverRecord.setEnd_date(null);
+        when(accessRecordRepository.findByCustomerIdAndBookId("CUST-001", "BOOK-001")).thenReturn(Optional.of(foreverRecord));
+
+        CheckoutItemRequest item = new CheckoutItemRequest();
+        item.setBookId("BOOK-001");
+        item.setPlanKey("7");
+        CheckoutRequest request = new CheckoutRequest();
+        request.setItems(List.of(item));
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> orderService.checkoutWithPotato(1, request));
+        verify(ordersRepository, never()).save(any());
+        verify(potatoTransactionRepository, never()).save(any());
+        assertNull(foreverRecord.getEnd_date());
     }
 }

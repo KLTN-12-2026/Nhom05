@@ -65,13 +65,14 @@ public class CartController {
     @PostMapping("/add")
     public ResponseEntity<?> addToCart(@RequestBody AddToCartRequest request) {
         try {
-            cartService.addToCart(request);
+            Integer cartItemId = cartService.addToCartReturningId(request);
             int count = cartService.getCartItemCount();
-            return ResponseEntity.ok(Map.of(
-                    "success", true,
-                    "message", "Thêm sách vào giỏ hàng thành công!",
-                    "cartCount", count
-            ));
+            Map<String, Object> body = new java.util.LinkedHashMap<>();
+            body.put("success", true);
+            body.put("message", "Thêm sách vào giỏ hàng thành công!");
+            body.put("cartCount", count);
+            if (cartItemId != null) body.put("cartItemId", cartItemId);
+            return ResponseEntity.ok(body);
         } catch (org.springframework.security.access.AccessDeniedException | org.springframework.web.server.ResponseStatusException e) {
             throw e;
         } catch (RuntimeException e) {

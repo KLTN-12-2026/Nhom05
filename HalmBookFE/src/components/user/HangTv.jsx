@@ -1,4 +1,4 @@
-import { tiersTailwindConfig, inlinePageStyle1 } from './styles/HangTv.styles.js';
+import { inlinePageStyle1 } from './styles/HangTv.styles.js';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import UserLayout from './layout/UserLayout';
@@ -92,8 +92,8 @@ function renderTierContent(type, summary) {
                 <ul className="list-disc pl-4 space-y-1 text-xs">
                     <li>Giảm trực tiếp <strong>5%</strong> trên toàn bộ hóa đơn thuê và mua sách.</li>
                     <li>Huy hiệu Bạc danh dự hiển thị nổi bật cạnh tên tài khoản trên diễn đàn và review.</li>
-                    <li>Đọc trước các tác phẩm mới xuất bản trước 3 ngày.</li>
-                    <li>Ưu tiên hàng đợi hỗ trợ CSKH trong vòng 2 giờ.</li>
+                    <li>Đọc trước các tác phẩm mới xuất bản trước 3 ngày. <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></li>
+                    <li>Ưu tiên hàng đợi hỗ trợ CSKH trong vòng 2 giờ. <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></li>
                 </ul>
             </div>
             <p className="text-[11px] text-ink-muted dark:text-night-muted">Mẹo: Bạn có thể hoàn thành nhanh các sách ngắn thuộc mục <em>Văn Học & Truyện Ngắn</em> để đẩy nhanh tốc độ lên hạng!</p>
@@ -111,10 +111,10 @@ function renderTierContent(type, summary) {
                 <div className="font-bold text-gold mb-1">Đặc quyền cao cấp mở khóa:</div>
                 <ul className="list-disc pl-4 space-y-1 text-xs text-ink dark:text-night-text">
                     <li>Chiết khấu <strong>10%</strong> toàn bộ dịch vụ và thuê sách trọn đời.</li>
-                    <li><strong>Miễn phí 1 cuốn sách mỗi tháng</strong> do ban tuyển chọn cho phép.</li>
+                    <li><strong>Miễn phí 1 cuốn sách mỗi tháng</strong> do ban tuyển chọn cho phép. <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></li>
                     <li>Khung avatar Tinh Hoa hào quang vàng kim lấp lánh độc quyền.</li>
-                    <li>Đọc trước các tác phẩm mới xuất bản trước 7 ngày.</li>
-                    <li>Hotline hỗ trợ riêng 24/7.</li>
+                    <li>Đọc trước các tác phẩm mới xuất bản trước 7 ngày. <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></li>
+                    <li>Hotline hỗ trợ riêng 24/7. <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></li>
                 </ul>
             </div>
         </>;
@@ -131,10 +131,10 @@ function renderTierContent(type, summary) {
                 <div className="font-bold text-amber-500 mb-1">Đặc quyền tối thượng:</div>
                 <ul className="list-disc pl-4 space-y-1 text-xs text-ink dark:text-night-text">
                     <li>Giảm <strong>20%</strong> toàn bộ dịch vụ HALM BOOK trọn đời.</li>
-                    <li>Tặng <strong>hộp quà ấn bản sách bìa cứng mạ vàng độc quyền</strong> tận nhà hàng năm.</li>
-                    <li>Miễn cọc sách trọn đời và mượn không giới hạn.</li>
-                    <li>Đọc trước các tác phẩm mới xuất bản trước 14 ngày.</li>
-                    <li>Chuyên viên chăm sóc khách hàng VIP riêng biệt (1-on-1).</li>
+                    <li>Tặng <strong>hộp quà ấn bản sách bìa cứng mạ vàng độc quyền</strong> tận nhà hàng năm. <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></li>
+                    <li>Miễn cọc sách trọn đời và mượn không giới hạn. <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></li>
+                    <li>Đọc trước các tác phẩm mới xuất bản trước 14 ngày. <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></li>
+                    <li>Chuyên viên chăm sóc khách hàng VIP riêng biệt (1-on-1). <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></li>
                 </ul>
             </div>
         </>;
@@ -244,13 +244,6 @@ export default function Tiers() {
             iconLink.rel = 'stylesheet'; iconLink.href = href; iconLink.dataset.tiersIcons = key;
             document.head.appendChild(iconLink);
         });
-        window.tailwind = window.tailwind || {};
-        window.tailwind.config = tiersTailwindConfig;
-        if (!document.querySelector('script[src*="cdn.tailwindcss.com"]')) {
-            const tailwindScript = document.createElement('script');
-            tailwindScript.src = PROFILE_ASSETS.tailwind; tailwindScript.async = true;
-            document.head.appendChild(tailwindScript);
-        }
 
         return () => {
             if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -727,7 +720,7 @@ export default function Tiers() {
                                                 </div>
                                                 <div className="flex items-start gap-1.5">
                                                     <i className="ph-bold ph-check text-blue-500 text-xs shrink-0 mt-0.5"></i>
-                                                    <span>Đọc trước sách mới <strong>trước 3 ngày</strong></span>
+                                                    <span>Đọc trước sách mới <strong>trước 3 ngày</strong> <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></span>
                                                 </div>
                                             </div>
                                         </div>
@@ -781,7 +774,7 @@ export default function Tiers() {
                                                 </div>
                                                 <div className="flex items-start gap-1.5">
                                                     <i className="ph-bold ph-check text-gold text-xs shrink-0 mt-0.5"></i>
-                                                    <span>Khung avatar Tinh Hoa & <strong>Hotline VIP 24/7</strong></span>
+                                                    <span>Khung avatar Tinh Hoa & <strong>Hotline VIP 24/7</strong> <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></span>
                                                 </div>
                                             </div>
                                         </div>
@@ -833,7 +826,7 @@ export default function Tiers() {
                                                 </div>
                                                 <div className="flex items-start gap-1.5">
                                                     <i className="ph-bold ph-check text-amber-500 text-xs shrink-0 mt-0.5"></i>
-                                                    <span>Chuyên viên VIP 1-on-1 & Quà tận nhà</span>
+                                                    <span>Chuyên viên VIP 1-on-1 & Quà tận nhà <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></span>
                                                 </div>
                                             </div>
                                         </div>
@@ -895,18 +888,18 @@ export default function Tiers() {
                                                 <td className="py-3 px-4 text-center font-black text-amber-600 dark:text-amber-400 bg-gold/5 dark:bg-gold/10">+80 Khoai 🥔</td>
                                             </tr>
                                             <tr className="hover:bg-paper dark:hover:bg-night-surface/50 transition-colors">
-                                                <td className="py-3 px-4 font-bold">Đọc trước tác phẩm mới</td>
+                                                <td className="py-3 px-4 font-bold">Đọc trước tác phẩm mới <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></td>
                                                 <td className="py-3 px-4 text-center text-ink-muted">—</td>
-                                                <td className="py-3 px-4 text-center">Trước 3 ngày</td>
-                                                <td className="py-3 px-4 text-center font-bold text-gold">Trước 7 ngày</td>
-                                                <td className="py-3 px-4 text-center font-bold text-amber-600 dark:text-amber-400 bg-gold/5 dark:bg-gold/10">Trước 14 ngày</td>
+                                                <td className="py-3 px-4 text-center">Trước 3 ngày <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></td>
+                                                <td className="py-3 px-4 text-center font-bold text-gold">Trước 7 ngày <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></td>
+                                                <td className="py-3 px-4 text-center font-bold text-amber-600 dark:text-amber-400 bg-gold/5 dark:bg-gold/10">Trước 14 ngày <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></td>
                                             </tr>
                                             <tr className="hover:bg-paper dark:hover:bg-night-surface/50 transition-colors">
                                                 <td className="py-3 px-4 font-bold">Quà tri ân sinh nhật</td>
                                                 <td className="py-3 px-4 text-center text-ink-muted">Voucher 5%</td>
                                                 <td className="py-3 px-4 text-center">Voucher 10% + 20 Khoai</td>
                                                 <td className="py-3 px-4 text-center font-bold text-gold">1 Ebook + 50 Khoai</td>
-                                                <td className="py-3 px-4 text-center font-black text-amber-600 dark:text-amber-400 bg-gold/5 dark:bg-gold/10">Hộp quà ấn bản tận nhà</td>
+                                                <td className="py-3 px-4 text-center font-black text-amber-600 dark:text-amber-400 bg-gold/5 dark:bg-gold/10">Hộp quà ấn bản tận nhà <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></td>
                                             </tr>
                                             <tr className="hover:bg-paper dark:hover:bg-night-surface/50 transition-colors">
                                                 <td className="py-3 px-4 font-bold">Khung Avatar & Huy hiệu danh dự</td>
@@ -918,9 +911,9 @@ export default function Tiers() {
                                             <tr className="hover:bg-paper dark:hover:bg-night-surface/50 transition-colors">
                                                 <td className="py-3 px-4 font-bold">Chăm sóc & Hỗ trợ độc giả</td>
                                                 <td className="py-3 px-4 text-center">Tiêu chuẩn</td>
-                                                <td className="py-3 px-4 text-center">Ưu tiên hàng đợi 2h</td>
-                                                <td className="py-3 px-4 text-center font-bold">Hotline VIP 24/7</td>
-                                                <td className="py-3 px-4 text-center font-black text-amber-600 dark:text-amber-400 bg-gold/5 dark:bg-gold/10">Chuyên viên VIP 1-on-1</td>
+                                                <td className="py-3 px-4 text-center">Ưu tiên hàng đợi 2h <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></td>
+                                                <td className="py-3 px-4 text-center font-bold">Hotline VIP 24/7 <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></td>
+                                                <td className="py-3 px-4 text-center font-black text-amber-600 dark:text-amber-400 bg-gold/5 dark:bg-gold/10">Chuyên viên VIP 1-on-1 <span className="ml-1 text-xs text-amber-600 dark:text-gold">Coming soon</span></td>
                                             </tr>
                                         </tbody>
                                     </table>

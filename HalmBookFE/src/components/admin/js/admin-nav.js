@@ -164,7 +164,7 @@ function renderAdminLayout() {
                             <div class="py-1">
                                 <a href="#" onclick="openAdminModal('recoverPasswordModal')" class="flex items-center space-x-3 px-4 py-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition">
                                     <i class="fa-solid fa-key w-4 text-center text-blue-600"></i>
-                                    <span>Lấy lại mật khẩu</span>
+                                    <span>Lấy lại mật khẩu · Coming soon</span>
                                 </a>
                                 <div class="border-t border-slate-200 dark:border-slate-700 my-1"></div>
                                 <a href="#" onclick="openAdminModal('logoutModal')" class="flex items-center space-x-3 px-4 py-2 text-sm font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-slate-700 transition">
@@ -196,7 +196,7 @@ function injectAdminSharedStyles() {
             --admin-border-dark: rgba(255, 255, 255, 0.08); 
         }
         body, button, input, select, textarea { font-family: var(--admin-font) !important; }
-        
+
         .admin-page-root { 
             position: relative; 
             display: flex; 
@@ -734,7 +734,7 @@ function initAdminModals() {
                 </div>
                 <div class="flex justify-end space-x-2 pt-3 border-t-2 border-slate-300 dark:border-slate-600 dark:border-slate-600">
                     <button onclick="closeAdminModal('profileModal')" class="px-4 py-2 bg-slate-50 dark:bg-gray-700 text-slate-700 dark:text-gray-200 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 dark:border-gray-600">Đóng</button>
-                    <button onclick="saveAdminProfile()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600">Lưu Thông Tin</button>
+                    <button disabled title="Coming soon" onclick="saveAdminProfile()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600">Coming soon</button>
                 </div>
             </div>
         </div>
@@ -765,7 +765,7 @@ function initAdminModals() {
                 </div>
                 <div class="flex justify-end space-x-2 pt-3 border-t-2 border-slate-300 dark:border-slate-600 dark:border-slate-600">
                     <button onclick="closeAdminModal('changePasswordModal')" class="px-4 py-2 bg-slate-50 dark:bg-gray-700 text-slate-700 dark:text-gray-200 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 dark:border-gray-600">Hủy</button>
-                    <button onclick="submitChangePassword()" class="px-4 py-2 bg-slate-500 hover:bg-gray-600 text-white rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600">Cập Nhật Mật Khẩu</button>
+                    <button disabled title="Coming soon" onclick="submitChangePassword()" class="px-4 py-2 bg-slate-500 hover:bg-gray-600 text-white rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600">Coming soon</button>
                 </div>
             </div>
         </div>
@@ -789,7 +789,7 @@ function initAdminModals() {
                 </div>
                 <div class="flex justify-end space-x-2 pt-3 border-t-2 border-slate-300 dark:border-slate-600 dark:border-slate-600">
                     <button onclick="closeAdminModal('recoverPasswordModal')" class="px-4 py-2 bg-slate-50 dark:bg-gray-700 text-slate-700 dark:text-gray-200 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 dark:border-gray-600">Hủy</button>
-                    <button onclick="submitRecoverPassword()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600">Gửi Mã Xác Nhận</button>
+                    <button disabled title="Coming soon" onclick="submitRecoverPassword()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600">Coming soon</button>
                 </div>
             </div>
         </div>
@@ -1043,30 +1043,15 @@ function closeAdminModal(id) {
 }
 
 function saveAdminProfile() {
-    const name = document.getElementById('adminNameInput').value;
-    window.DB.notify(`Đã lưu thông tin quản trị viên "${name}" thành công!`, 'success');
-    closeAdminModal('profileModal');
+    window.DB?.notify?.('Coming soon — chức năng tài khoản admin đang được hoàn thiện.', 'info');
 }
 
 function submitChangePassword() {
-    const p1 = document.getElementById('newPasswordInput').value;
-    const p2 = document.getElementById('confirmPasswordInput').value;
-    if (!p1 || p1.length < 6) {
-        window.DB.notify('Mật khẩu mới phải có ít nhất 6 ký tự!', 'warning');
-        return;
-    }
-    if (p1 !== p2) {
-        window.DB.notify('Mật khẩu xác nhận không trùng khớp!', 'error');
-        return;
-    }
-    window.DB.notify('Đổi mật khẩu tài khoản Admin thành công!', 'success');
-    closeAdminModal('changePasswordModal');
+    window.DB?.notify?.('Coming soon — chức năng tài khoản admin đang được hoàn thiện.', 'info');
 }
 
 function submitRecoverPassword() {
-    const email = document.getElementById('recoverEmailInput').value;
-    window.DB.notify(`Đã gửi liên kết khôi phục mật khẩu tới email: ${email}`, 'success');
-    closeAdminModal('recoverPasswordModal');
+    window.DB?.notify?.('Coming soon — chức năng tài khoản admin đang được hoàn thiện.', 'info');
 }
 
 async function executeLogout() {
@@ -1137,7 +1122,7 @@ window.AdminUI = {
             }
             document.getElementById('adminConfirmTitle').innerText = title;
             document.getElementById('adminConfirmMessage').innerText = message;
-            
+
             const btnConfirm = document.getElementById('adminConfirmBtn');
             const btnCancel = document.getElementById('adminCancelBtn');
             btnConfirm.innerText = confirmText;
@@ -1182,7 +1167,7 @@ window.AdminUI = {
             document.getElementById('adminPromptTitle').innerText = title;
             document.getElementById('adminPromptMessage').innerText = message;
             document.getElementById('adminPromptLabel').innerText = label;
-            
+
             const input = document.getElementById('adminPromptInput');
             const error = document.getElementById('adminPromptError');
             input.value = defaultValue || '';

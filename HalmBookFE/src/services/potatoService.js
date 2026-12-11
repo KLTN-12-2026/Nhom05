@@ -53,6 +53,19 @@ export const getPotatoTransactions = async () => {
 };
 
 /**
+ * Lấy danh sách yêu cầu nạp Khoai đang chờ duyệt hoặc bị từ chối của người dùng hiện tại
+ */
+export const getMyTopupRequests = async () => {
+    try {
+        const response = await axiosClient.get(API_ENDPOINTS.POTATO.TOPUP_REQUESTS);
+        return Array.isArray(response.data) ? response.data : [];
+    } catch (error) {
+        console.warn("Không thể lấy danh sách yêu cầu nạp Khoai:", error);
+        return [];
+    }
+};
+
+/**
  * Nạp Khoai siêu tốc (VietQR 24/7)
  * @param {Object} data - { packageId, amountMoney, note }
  */

@@ -41,3 +41,6 @@ uploads/
 
 # Local Cloudflare process state and generated connection details
 .local-demo/
+
+# Generated reports, document renders and temporary deliverables
+/outputs/

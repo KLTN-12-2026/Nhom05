@@ -644,6 +644,9 @@ async function approveTx(id) {
             if (tx) window.DB.notify(`Đã duyệt giao dịch ${tx.code}!`, 'success');
         }
         await loadFinanceData();
+        try {
+            localStorage.setItem('halm_finance_sync', String(Date.now()));
+        } catch (_) {}
     } catch (err) {
         if (window.DB) window.DB.notify('Lỗi khi duyệt giao dịch: ' + (err.response?.data?.message || err.message), 'error');
     }
@@ -676,6 +679,9 @@ async function rejectTx(id) {
             if (tx) window.DB.notify(`Đã từ chối giao dịch ${tx.code}.`, 'info');
         }
         await loadFinanceData();
+        try {
+            localStorage.setItem('halm_finance_sync', String(Date.now()));
+        } catch (_) {}
     } catch (err) {
         if (window.DB) window.DB.notify('Lỗi khi từ chối giao dịch: ' + (err.response?.data?.message || err.message), 'error');
     }

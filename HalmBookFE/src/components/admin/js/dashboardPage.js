@@ -27,6 +27,7 @@ if (typeof MutationObserver !== 'undefined') {
 }
 
 async function loadDashboardData() {
+    dashboardData = null;
     try {
         let pKey = '1d';
         if (currentPeriod.includes('7')) pKey = '7d';
@@ -47,6 +48,13 @@ async function loadDashboardData() {
         renderTopReaders(dashboardData.topReaders);
         renderTopBooksOverview(dashboardData.topBooks);
         renderLowestRatedBooks(dashboardData.lowestRatedBooks);
+    } else {
+        activeCharts.forEach(chart => chart.destroy()); activeCharts = [];
+        document.querySelectorAll('[id^="stat"]').forEach(el => { el.textContent = 'Chưa tải được dữ liệu'; });
+        for (const id of ['recentTransactionsTable', 'topReadersContainer', 'topBooksContainer']) {
+            const el = document.getElementById(id); if (el) el.textContent = 'Chưa tải được dữ liệu';
+        }
+        renderLowestRatedBooks();
     }
 }
 
@@ -58,21 +66,21 @@ function renderDashboardStats(stats) {
     const elRev = document.getElementById('statTotalRevenue');
     if (elRev) elRev.innerText = stats.totalRevenueFormatted || `${Number(stats.totalRevenue || 0).toLocaleString()} đ`;
     const elHovTotalRev = document.getElementById('statHoverTotalRev');
-    if (elHovTotalRev) elHovTotalRev.innerText = stats.allTimeRevenueFormatted || '5.0 Tr đ';
+    if (elHovTotalRev) elHovTotalRev.innerText = stats.allTimeRevenueFormatted || 'Coming soon';
     const elHovYearRev = document.getElementById('statHoverYearRev');
-    if (elHovYearRev) elHovYearRev.innerText = stats.thisYearRevenueFormatted || '5.0 Tr đ';
+    if (elHovYearRev) elHovYearRev.innerText = stats.thisYearRevenueFormatted || 'Coming soon';
     const elHovMonthRev = document.getElementById('statHoverMonthRev');
-    if (elHovMonthRev) elHovMonthRev.innerText = stats.thisMonthRevenueFormatted || '4.0 Tr đ';
+    if (elHovMonthRev) elHovMonthRev.innerText = stats.thisMonthRevenueFormatted || 'Coming soon';
 
     // Card 2: Lượt Đọc
     const elReads = document.getElementById('statTotalReads');
     if (elReads) elReads.innerText = stats.totalReadsFormatted || `${Number(stats.totalReads || 0).toLocaleString()} lượt`;
     const elHovOnline = document.getElementById('statHoverOnlineReads');
-    if (elHovOnline) elHovOnline.innerText = Number(stats.onlineReads || 0).toLocaleString();
+    if (elHovOnline) elHovOnline.innerText = (stats.onlineReads == null ? 'Coming soon' : Number(stats.onlineReads).toLocaleString());
     const elHovOffline = document.getElementById('statHoverOfflineReads');
-    if (elHovOffline) elHovOffline.innerText = Number(stats.offlineDownloads || 0).toLocaleString();
+    if (elHovOffline) elHovOffline.innerText = (stats.offlineDownloads == null ? 'Coming soon' : Number(stats.offlineDownloads).toLocaleString());
     const elHovDaily = document.getElementById('statHoverDailyReads');
-    if (elHovDaily) elHovDaily.innerText = Number(stats.dailyAvgReads || 0).toLocaleString();
+    if (elHovDaily) elHovDaily.innerText = (stats.dailyAvgReads == null ? 'Coming soon' : Number(stats.dailyAvgReads).toLocaleString());
 
     // Card 3: Độc Giả
     const elUsers = document.getElementById('statTotalUsers');
@@ -121,11 +129,10 @@ function renderCharts(charts, periodLabel) {
         const c1 = new Chart(revCtx, {
             type: 'line',
             data: {
-                labels: revData.labels || ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00', '23:59'],
-                datasets: [
-                    {
+                labels: revData.labels || [],
+                datasets: [{
                         label: 'Doanh thu thuần (Triệu VNĐ)',
-                        data: revData.revenue || [0, 0, 0, 0, 0, 0, 0],
+                        data: revData.revenue || [],
                         borderColor: '#3b82f6',
                         backgroundColor: 'rgba(59, 130, 246, 0.1)',
                         borderWidth: 2.5,
@@ -136,23 +143,7 @@ function renderCharts(charts, periodLabel) {
                         pointBorderWidth: 2,
                         pointRadius: 4,
                         pointHoverRadius: 6,
-                    },
-                    {
-                        label: 'Chi phí bản quyền & server',
-                        data: revData.cost || [0, 0, 0, 0, 0, 0, 0],
-                        borderColor: '#f43f5e',
-                        backgroundColor: 'transparent',
-                        borderWidth: 2,
-                        borderDash: [5, 5],
-                        tension: 0.35,
-                        fill: false,
-                        pointBackgroundColor: '#ffffff',
-                        pointBorderColor: '#f43f5e',
-                        pointBorderWidth: 2,
-                        pointRadius: 4,
-                        pointHoverRadius: 6,
-                    },
-                ],
+                    }],
             },
             options: {
                 animation: { duration: 500, easing: 'easeOutQuart' },
@@ -203,10 +194,10 @@ function renderCharts(charts, periodLabel) {
         const c2 = new Chart(catCtx, {
             type: 'doughnut',
             data: {
-                labels: catData.labels || ['Kinh tế', 'CNTT', 'Văn học', 'Kỹ năng'],
+                labels: catData.labels || [],
                 datasets: [
                     {
-                        data: catData.catPercentages || [35, 25, 20, 20],
+                        data: catData.catPercentages || [],
                         backgroundColor: ['#3b82f6', '#14b8a6', '#6366f1', '#f59e0b', '#ec4899'],
                         borderWidth: 0,
                         hoverOffset: 6,
@@ -240,7 +231,7 @@ function renderCharts(charts, periodLabel) {
                         padding: 10,
                         cornerRadius: 8,
                         callbacks: {
-                            label: (ctx) => ` ${ctx.label}: ${ctx.parsed}% lượt đọc`,
+                            label: (ctx) => ` ${ctx.label}: ${ctx.parsed}% quyền đọc`,
                         },
                     },
                 },
@@ -256,11 +247,11 @@ function renderCharts(charts, periodLabel) {
         const c3 = new Chart(pkgCtx, {
             type: 'bar',
             data: {
-                labels: pkgData.labels || ['Gói 20k', 'Gói 50k', 'Gói 100k', 'Gói 200k', 'Gói 500k', 'Gói 1M'],
+                labels: pkgData.labels || [],
                 datasets: [
                     {
                         label: 'Số lượng nạp',
-                        data: pkgData.packageCounts || [4, 8, 6, 5, 2, 1],
+                        data: pkgData.packageCounts || [],
                         backgroundColor: '#10b981',
                         borderRadius: 6,
                         barPercentage: 0.55,
@@ -413,45 +404,9 @@ function renderTopBooksOverview(books) {
 }
 
 // 6. RENDER LOWEST RATED BOOKS (3)
-function renderLowestRatedBooks(books) {
+function renderLowestRatedBooks() {
     const container = document.getElementById('lowestRatedBooksContainer');
-    if (!container) return;
-
-    const list = books || [];
-    if (!list.length) {
-        container.innerHTML = '<p class="text-xs text-slate-400 italic">Chưa có dữ liệu đánh giá cần lưu ý.</p>';
-        return;
-    }
-
-    container.innerHTML = list
-        .map((b) => {
-            const score = parseFloat(b.rating || 3.0);
-            const scoreColor = score < 3.5 ? 'text-rose-500' : 'text-amber-500';
-            const badgeBg =
-                score < 3.5
-                    ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900'
-                    : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900';
-            const starIcon = score < 3.5 ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-star-half-stroke';
-
-            return `
-                <div class="flex items-start justify-between p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700/40 transition">
-                    <div class="flex items-start space-x-2.5 min-w-0">
-                        <div class="w-7 h-7 rounded-lg ${badgeBg} flex items-center justify-center ${scoreColor} text-xs shrink-0 border mt-0.5">
-                            <i class="${starIcon}"></i>
-                        </div>
-                        <div class="min-w-0">
-                            <p class="text-xs font-bold text-slate-800 dark:text-slate-200 truncate" title="${b.title}">${b.title}</p>
-                            <p class="text-[10px] text-slate-400 font-medium">${b.author}</p>
-                        </div>
-                    </div>
-                    <div class="text-right shrink-0 ml-2">
-                        <span class="text-xs font-black ${scoreColor} font-mono">${score.toFixed(1)}/5.0</span>
-                        <div class="text-[9px] text-slate-400">cần rà soát</div>
-                    </div>
-                </div>
-            `;
-        })
-        .join('');
+    if (container) container.textContent = 'Coming soon — cảnh báo chất lượng sách đang được hoàn thiện.';
 }
 
 // 7. TIME FILTER BUTTONS
@@ -474,26 +429,20 @@ function setActiveFilter(btn) {
 function exportOverview(type = 'excel') {
     const defaultFormat = String(type).toLowerCase() === 'pdf' ? 'pdf' : 'excel';
 
-    const columns = [
-        { key: 'period', label: 'Kỳ Thống Kê', isPrimary: true },
-        { key: 'timePoint', label: 'Mốc Thời Gian', isPrimary: true },
-        { key: 'revenueMil', label: 'Doanh Thu (Triệu VNĐ)', isPrimary: true },
-        { key: 'revenueVnd', label: 'Doanh Thu Quy Đổi (VNĐ)', isPrimary: true },
-        { key: 'costMil', label: 'Chi Phí Vận Hành (Triệu VNĐ)', isPrimary: true },
-        { key: 'profitMil', label: 'Lợi Nhuận Gộp (Triệu VNĐ)', isPrimary: true },
-        { key: 'packageCount', label: 'Lượt Nạp Gói Khoai', isPrimary: false },
-        { key: 'topCategory', label: 'Danh Mục Sách Hàng Đầu', isPrimary: false },
-    ];
+    const columns = [{ key: 'period', label: 'Kỳ Thống Kê', isPrimary: true },
+{ key: 'timePoint', label: 'Mốc Thời Gian', isPrimary: true },
+{ key: 'revenueMil', label: 'Doanh Thu (Triệu VNĐ)', isPrimary: true },
+{ key: 'revenueVnd', label: 'Doanh Thu Quy Đổi (VNĐ)', isPrimary: true }];
 
     const revChart = dashboardData?.charts?.revenueChart || {};
     const pkgChart = dashboardData?.charts?.packageChart || {};
     const catChart = dashboardData?.charts?.categoryChart || {};
 
-    const labels = revChart.labels || ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00', '23:59'];
-    const revenue = revChart.revenue || [0, 0, 0, 0, 0, 0, 0];
-    const cost = revChart.cost || [0, 0, 0, 0, 0, 0, 0];
-    const packageCounts = pkgChart.packageCounts || [4, 8, 6, 5, 2, 1];
-    const catLabels = catChart.labels || ['Kinh tế', 'CNTT', 'Văn học'];
+    const labels = revChart.labels || [];
+    const revenue = revChart.revenue || [];
+    const cost = revChart.cost || [];
+    const packageCounts = pkgChart.packageCounts || [];
+    const catLabels = catChart.labels || [];
 
     const formatters = {
         period: (r) => `"${r.period}"`,
@@ -642,19 +591,19 @@ function printDashboardStyledDoc(records, chosenCols, formatters, filename) {
             <div class="cards">
                 <div class="card">
                     <div class="card-label">Tổng Doanh Thu</div>
-                    <div class="card-val">${stats.totalRevenueFormatted || '5,019,000 đ'}</div>
+                    <div class="card-val">${stats.totalRevenueFormatted || 'Chưa có dữ liệu'}</div>
                 </div>
                 <div class="card">
                     <div class="card-label">Lượt Đọc/Tải</div>
-                    <div class="card-val">${stats.totalReadsFormatted || '284 lượt'}</div>
+                    <div class="card-val">${stats.totalReadsFormatted || 'Chưa có dữ liệu'}</div>
                 </div>
                 <div class="card">
                     <div class="card-label">Độc Giả Hoạt Động</div>
-                    <div class="card-val">${stats.totalUsersFormatted || '7 người'}</div>
+                    <div class="card-val">${stats.totalUsersFormatted || 'Chưa có dữ liệu'}</div>
                 </div>
                 <div class="card">
                     <div class="card-label">Tổng Kho Sách</div>
-                    <div class="card-val">${stats.totalBooksFormatted || '14 cuốn'}</div>
+                    <div class="card-val">${stats.totalBooksFormatted || 'Chưa có dữ liệu'}</div>
                 </div>
             </div>
 

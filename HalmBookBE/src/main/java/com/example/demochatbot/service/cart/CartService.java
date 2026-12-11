@@ -9,6 +9,11 @@ import java.util.List;
 public interface CartService {
     void addToCart(AddToCartRequest request);
 
+    default Integer addToCartReturningId(AddToCartRequest request) {
+        addToCart(request);
+        return null;
+    }
+
     List<CartItemDto> getCartItems();
 
     List<CartItemDto> getCart(int userId);

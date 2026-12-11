@@ -3,6 +3,7 @@ package com.example.demochatbot.repository;
 import com.example.demochatbot.model.Book;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -31,27 +32,35 @@ public interface BookRepository extends JpaRepository<Book, String> {
             nativeQuery = true)
     Page<Book> findAllBook(Pageable pageable);
 
-    @Query("SELECT b FROM Book b WHERE (b.status IS NULL OR b.status = 'PUBLISHED') ORDER BY COALESCE(b.readCount, 0) DESC, b.rent_price ASC")
+    @EntityGraph(attributePaths = "category")
+    @Query("SELECT b FROM Book b WHERE (b.status IS NULL OR b.status = '' OR UPPER(b.status) = 'PUBLISHED')")
+    Page<Book> findPublishedBooks(Pageable pageable);
+
+    @EntityGraph(attributePaths = "category")
+    @Query("SELECT b FROM Book b WHERE b.category.category_id = :categoryId AND (b.status IS NULL OR b.status = '' OR UPPER(b.status) = 'PUBLISHED') ORDER BY b.book_id")
+    Page<Book> findPublishedBooksByCategoryId(@Param("categoryId") int categoryId, Pageable pageable);
+
+    @Query("SELECT b FROM Book b LEFT JOIN FETCH b.category WHERE (b.status IS NULL OR b.status = 'PUBLISHED') ORDER BY COALESCE(b.readCount, 0) DESC, b.rent_price ASC")
     List<Book> findTopTrendingBooks(Pageable pageable);
 
-    @Query("SELECT b FROM Book b WHERE (b.status IS NULL OR b.status = 'PUBLISHED') AND b.category.category_id IN :categoryIds AND b.book_id NOT IN :excludeBookIds ORDER BY COALESCE(b.readCount, 0) DESC, b.rent_price ASC")
+    @Query("SELECT b FROM Book b LEFT JOIN FETCH b.category WHERE (b.status IS NULL OR b.status = 'PUBLISHED') AND b.category.category_id IN :categoryIds AND b.book_id NOT IN :excludeBookIds ORDER BY COALESCE(b.readCount, 0) DESC, b.rent_price ASC")
     List<Book> findRecommendationsByCategories(
             @Param("categoryIds") List<Integer> categoryIds,
             @Param("excludeBookIds") List<String> excludeBookIds,
             Pageable pageable);
 
-    @Query("SELECT b FROM Book b WHERE (b.status IS NULL OR b.status = 'PUBLISHED') AND b.book_id NOT IN :excludeBookIds ORDER BY COALESCE(b.readCount, 0) DESC, b.rent_price ASC")
+    @Query("SELECT b FROM Book b LEFT JOIN FETCH b.category WHERE (b.status IS NULL OR b.status = 'PUBLISHED') AND b.book_id NOT IN :excludeBookIds ORDER BY COALESCE(b.readCount, 0) DESC, b.rent_price ASC")
     List<Book> findTopTrendingExcluding(
             @Param("excludeBookIds") List<String> excludeBookIds,
             Pageable pageable);
 
-    @Query("SELECT b FROM Book b WHERE (b.status IS NULL OR b.status = 'PUBLISHED') AND LOWER(b.author) = LOWER(:author) AND b.book_id <> :excludeBookId ORDER BY COALESCE(b.readCount, 0) DESC")
+    @Query("SELECT b FROM Book b LEFT JOIN FETCH b.category WHERE (b.status IS NULL OR b.status = 'PUBLISHED') AND LOWER(b.author) = LOWER(:author) AND b.book_id <> :excludeBookId ORDER BY COALESCE(b.readCount, 0) DESC")
     List<Book> findByAuthorExcluding(
             @Param("author") String author,
             @Param("excludeBookId") String excludeBookId,
             Pageable pageable);
 
-    @Query("SELECT b FROM Book b WHERE (b.status IS NULL OR b.status = 'PUBLISHED') AND b.category.category_id = :categoryId AND b.book_id <> :excludeBookId ORDER BY COALESCE(b.readCount, 0) DESC")
+    @Query("SELECT b FROM Book b LEFT JOIN FETCH b.category WHERE (b.status IS NULL OR b.status = 'PUBLISHED') AND b.category.category_id = :categoryId AND b.book_id <> :excludeBookId ORDER BY COALESCE(b.readCount, 0) DESC")
     List<Book> findByCategoryExcluding(
             @Param("categoryId") Integer categoryId,
             @Param("excludeBookId") String excludeBookId,

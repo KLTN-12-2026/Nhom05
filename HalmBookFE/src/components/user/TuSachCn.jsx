@@ -1,11 +1,11 @@
 import { useMissionVisit } from '@/hooks/useMissionTracking';
-import { myBooksTailwindConfig, inlinePageStyle1 } from './styles/TuSachCn.styles.js';
+import { inlinePageStyle1 } from './styles/TuSachCn.styles.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import UserLayout from './layout/UserLayout';
 import { isDarkMode, applyTheme } from '@/utils/theme';
 import { getCurrentCustomer } from '@/services/customerService';
-import { getCustomerBookshelf, checkoutWithPotato } from '@/services/orderService';
+import { getCustomerBookshelf } from '@/services/orderService';
 import { formatCustomerId, getTierInfo, getTierBadgeClass } from '@/utils/tierUtils';
 import AvatarWithFrame from '@/components/common/AvatarWithFrame';
 import { getPersonalBooksMetadata, deletePersonalBook } from '@/services/personalBookService';
@@ -138,7 +138,7 @@ export default function MyBooks() {
     const [giftsReceived, setGiftsReceived] = useState([]);
     const [giftSubTab, setGiftSubTab] = useState('received'); // 'received' | 'sent'
     const [isLoadingBooks, setIsLoadingBooks] = useState(true);
-    const [isRenewing, setIsRenewing] = useState(false);
+    const [isRenewing] = useState(false);
 
     const starsInitialized = useRef(false);
     const toastTimer = useRef(null);
@@ -312,7 +312,7 @@ export default function MyBooks() {
     useEffect(() => { if (isDark && !starsInitialized.current) { starsInitialized.current = true; setStars(createStars()); } }, [isDark]);
     useEffect(() => { document.title = "HALM BOOK — Tủ Sách Của Tôi & Không Gian Đọc Cá Nhân"; let d = document.querySelector('meta[name="description"]'); if (!d) { d = document.createElement('meta'); d.name = 'description'; document.head.appendChild(d); } d.content = "Quản lý tủ sách cá nhân HALM BOOK: Sách đang thuê, tiến trình đọc số, gia hạn bằng Khoai và lịch sử đọc sách bản quyền."; }, []);
     useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current); }, []);
-    useEffect(() => { if (!document.querySelector('link[data-my-books-fonts]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = ASSETS.fonts; l.dataset.myBooksFonts = 'true'; document.head.appendChild(l); } Object.entries({ bold: ASSETS.bold, regular: ASSETS.regular, fill: ASSETS.fill, duotone: ASSETS.duotone }).forEach(([k, href]) => { if (document.querySelector(`link[data-my-books-icons="${k}"]`)) return; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; l.dataset.myBooksIcons = k; document.head.appendChild(l); }); window.tailwind = window.tailwind || {}; window.tailwind.config = myBooksTailwindConfig; if (!document.querySelector('script[src*="cdn.tailwindcss.com"]')) { const s = document.createElement('script'); s.src = ASSETS.tailwind; s.async = true; document.head.appendChild(s); } }, []);
+    useEffect(() => { if (!document.querySelector('link[data-my-books-fonts]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = ASSETS.fonts; l.dataset.myBooksFonts = 'true'; document.head.appendChild(l); } Object.entries({ bold: ASSETS.bold, regular: ASSETS.regular, fill: ASSETS.fill, duotone: ASSETS.duotone }).forEach(([k, href]) => { if (document.querySelector(`link[data-my-books-icons="${k}"]`)) return; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; l.dataset.myBooksIcons = k; document.head.appendChild(l); }); }, []);
     // Xoay vòng trích dẫn AI theo ngày (Daily Rotation) + Đổi gợi ý
     const [quoteOffset, setQuoteOffset] = useState(() => {
         const today = new Date();
@@ -335,7 +335,7 @@ export default function MyBooks() {
         const textToCopy = currentQuotes.map(q => 
             `📖 [${q.book} • ${q.page}]\n"${q.quote}"\n✨ Nhận xét AI: ${q.insight}`
         ).join("\n\n---\n\n");
-        
+
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(textToCopy).then(() => {
                 if (window.halmToast) window.halmToast.success("Xuất Ghi Chú", "Đã sao chép các trích dẫn & phân tích AI vào bộ nhớ tạm!");
@@ -402,37 +402,8 @@ export default function MyBooks() {
         if (item) openRenewModal(item.title, 0, item.bookId);
     };
     const confirmRenew = async () => {
-        if (!renewBook) return;
-        try {
-            setIsRenewing(true);
-            const renewPrice = RENEW_PRICING[selectedPlan] || 9;
-            const res = await checkoutWithPotato({
-                items: [{
-                    bookId: renewBook.bookId,
-                    planKey: String(selectedPlan),
-                    durationDays: Number(selectedPlan),
-                    price: renewPrice
-                }],
-                paymentMethod: 'POTATO_WALLET'
-            });
-            closeRenewModal();
-            showToast("Gia Hạn Thành Công!", `Đã gia hạn thêm +${selectedPlan} ngày cho cuốn "${renewBook.title}". Số dư Khoai: ${res.remainingPotatoBalance} 🥔`);
-            await fetchBookshelf();
-            if (customer) {
-                setCustomer(prev => prev ? { ...prev, potatoBalance: res.remainingPotatoBalance } : prev);
-            }
-            window.dispatchEvent(new CustomEvent('halm-potato-updated', {
-                detail: { potatoBalance: res.remainingPotatoBalance }
-            }));
-            window.dispatchEvent(new CustomEvent('halm-bookshelf-updated'));
-        } catch (error) {
-            console.error("Lỗi khi gia hạn sách:", error);
-            const msg = error.response?.data?.message || "Không thể gia hạn sách. Vui lòng kiểm tra lại số dư Khoai!";
-            showToast("Gia Hạn Thất Bại", msg);
-        } finally {
-            setIsRenewing(false);
-        }
-    };
+        showToast('Coming soon', 'Gia hạn đang được hoàn thiện. Các quyền đọc đã có vẫn được giữ nguyên.');
+};
     const openChatbot = text => {
         window.dispatchEvent(new CustomEvent('halm-open-chatbot', { detail: { message: text || 'Xin chào, tôi cần tư vấn về tủ sách!' } }));
     };
@@ -793,8 +764,8 @@ export default function MyBooks() {
                         {/* ====================================================
                             CATEGORY FILTER TABS & SEARCH BAR
                             ==================================================== */}
-                        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between pb-3 border-b border-paper-border dark:border-night-border">
-                            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none text-xs font-metadata-spec font-bold">
+                        <div className="flex flex-col xl:flex-row gap-3 items-stretch xl:items-center justify-between pb-3 border-b border-paper-border dark:border-night-border">
+                            <div className="flex flex-wrap items-center gap-2 text-xs font-metadata-spec font-bold">
                                 <button type="button" onClick={() => filterBooks("all")} className={"library-tab px-3.5 py-2 rounded-xl border border-paper-border dark:border-night-border text-ink dark:text-night-text hover:border-wine dark:hover:border-gold transition-colors whitespace-nowrap " + (activeCategory === "all" ? "active" : "")}>
                                     Tất Cả ({bookshelf.length + personalBooks.length})
                                 </button>
@@ -819,7 +790,7 @@ export default function MyBooks() {
                             </div>
 
                             {/* Search Box */}
-                            <div className="relative w-full sm:w-72 shrink-0">
+                            <div className="relative w-full xl:w-64 shrink-0">
                                 <i className="ph-bold ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[#8E3038] dark:text-[#D4AF37]"></i>
                                 <input
                                     type="text"
@@ -991,9 +962,9 @@ export default function MyBooks() {
                                                         </button>
 
                                                         {!isForever && (
-                                                            <button type="button" onClick={() => openRenewModal(book.bookTitle, book.remainingDays, book.bookId)} className="px-3.5 py-2 rounded-xl bg-paper-200 dark:bg-night-surface hover:bg-paper-border dark:hover:bg-night-border text-ink dark:text-night-text border border-paper-border dark:border-night-border text-xs font-metadata-spec font-bold transition-colors flex items-center gap-1.5">
+                                                            <button type="button" onClick={() => openRenewModal(book.bookTitle, book.remainingDays, book.bookId)} className="px-3.5 py-2 rounded-xl bg-paper-200 dark:bg-night-surface hover:bg-paper-border dark:hover:bg-night-border text-ink dark:text-night-text border border-paper-border dark:border-night-border text-xs font-metadata-spec font-bold transition-colors flex items-center gap-1.5" disabled aria-label="Coming soon">
                                                                 <i className="ph-bold ph-arrows-clockwise text-wine dark:text-gold"></i>
-                                                                <span>Thêm thời gian đọc</span>
+                                                                <span>Coming soon</span>
                                                             </button>
                                                         )}
 
@@ -1365,9 +1336,9 @@ export default function MyBooks() {
                                                     </div>
                                                 </div>
 
-                                                <button type="button" onClick={() => openRenewModal(book.bookTitle, 0, book.bookId)} className="w-full mt-4 py-2 px-3 rounded-xl bg-paper-200 dark:bg-night-surface hover:bg-wine hover:text-white dark:hover:bg-gold dark:hover:text-night-bg text-ink dark:text-night-text border border-paper-border dark:border-night-border text-xs font-metadata-spec font-bold transition-colors flex items-center justify-center gap-1.5">
+                                                <button type="button" onClick={() => openRenewModal(book.bookTitle, 0, book.bookId)} className="w-full mt-4 py-2 px-3 rounded-xl bg-paper-200 dark:bg-night-surface hover:bg-wine hover:text-white dark:hover:bg-gold dark:hover:text-night-bg text-ink dark:text-night-text border border-paper-border dark:border-night-border text-xs font-metadata-spec font-bold transition-colors flex items-center justify-center gap-1.5" disabled aria-label="Coming soon">
                                                     <i className="ph-bold ph-arrows-clockwise"></i>
-                                                    <span>Thuê Lại (Gia Hạn)</span>
+                                                    <span>Coming soon</span>
                                                 </button>
                                             </div>
                                         );
@@ -1627,22 +1598,23 @@ export default function MyBooks() {
                      SECTION 3: TRÍCH DẪN TÂM ĐẮC & GHI CHÚ TRỢ LÝ AI (SMART HIGHLIGHTS)
                      ==================================================== */}
                         <div className={"rounded-2xl bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border p-6 shadow-sm space-y-4 " + (activeCategory === 'gifts' ? 'hidden' : '')}>
-                            <div className="flex items-center justify-between pb-3 border-b border-paper-border dark:border-night-border">
-                                <div className="flex items-center gap-2.5">
-                                    <span className="w-8 h-8 rounded-xl bg-gold/15 text-gold flex items-center justify-center text-lg">
+                            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-paper-border dark:border-night-border">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                    <span className="w-8 h-8 rounded-xl bg-gold/15 text-gold flex items-center justify-center text-lg shrink-0">
                                         <i className="ph-bold ph-quotes"></i>
                                     </span>
-                                    <div>
-                                        <h3 className="font-display font-black text-lg text-ink dark:text-night-text">
-                                            Trích Dẫn Tâm Đắc & Phân Tích Của Trợ Lý AI
+                                    <div className="min-w-0">
+                                        <h3 className="font-display font-black text-lg text-ink dark:text-night-text flex flex-wrap items-center gap-2">
+                                            <span>Gợi Ý Trích Dẫn & Phân Tích Từ Trợ Lý AI</span>
+                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-600 dark:text-gold border border-amber-500/30 shrink-0">Minh Họa</span>
                                         </h3>
                                         <p className="font-editorial-body text-xs text-ink-muted dark:text-night-muted">
-                                            Những đoạn trích bạn đã bôi vàng khi đọc cùng góc nhìn phân tích chuyên sâu từ AI.
+                                            Trích dẫn tham khảo do AI tuyển chọn để khơi gợi cảm hứng đọc (không phải ghi chú cá nhân của bạn).
                                         </p>
                                     </div>
                                 </div>
 
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2 shrink-0">
                                     <button
                                         type="button"
                                         onClick={handleRefreshQuotes}
@@ -1775,7 +1747,7 @@ export default function MyBooks() {
                         <button
                             type="button"
                             onClick={confirmRenew}
-                            disabled={isRenewing || potatoBalance < (RENEW_PRICING[selectedPlan] || 9)}
+                            disabled title="Coming soon — gia hạn chưa mở"
                             className={`px-4 py-2 rounded-xl font-black transition-opacity flex items-center gap-2 ${
                                 isRenewing || potatoBalance < (RENEW_PRICING[selectedPlan] || 9)
                                     ? 'bg-ink-muted/30 text-ink-muted cursor-not-allowed opacity-60'
@@ -1783,7 +1755,7 @@ export default function MyBooks() {
                             }`}
                         >
                             {isRenewing && <i className="ph-bold ph-spinner animate-spin text-sm"></i>}
-                            <span>{isRenewing ? 'Đang Xử Lý...' : 'Xác Nhận Đổi Khoai'}</span>
+                            <span>Coming soon — Gia hạn</span>
                         </button>
                     </div>
                 </div>

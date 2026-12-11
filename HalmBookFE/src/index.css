@@ -149,9 +149,22 @@ body * {
 
 input,
 textarea,
-[contenteditable="true"] {
-  -webkit-user-select: text;
-  user-select: text;
+[contenteditable="true"],
+.select-text,
+.select-text *,
+.halm-text-layer,
+.halm-text-layer *,
+.halm-selectable-text,
+.halm-selectable-text * {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+}
+
+@media print {
+  html,
+  body {
+    display: none !important;
+  }
 }
 
 /* Màu custom cho Tailwind v4 - Đồng bộ chuẩn Dark Luxury */
@@ -175,11 +188,16 @@ textarea,
   --color-ink-pure: #FAF7F0;
 
   --color-wine: #8E3038;
+  --color-wine-50: #FDF2F4;
+  --color-wine-100: #FCE7EB;
   --color-wine-light: #A83B46;
   --color-wine-dark: #6F252C;
 
   --color-gold: #B8860B;
+  --color-gold-50: #FEFDF8;
+  --color-gold-100: #FEF9E7;
   --color-gold-light: #D4AF37;
+  --color-gold-accent: #F59E0B;
 
   --color-night: #111210;
   --color-night-bg: #111210;
@@ -194,7 +212,16 @@ textarea,
   --font-display: "Plus Jakarta Sans", "Be Vietnam Pro", "Inter", sans-serif;
   --font-outfit: "Plus Jakarta Sans", "Be Vietnam Pro", "Inter", sans-serif;
   --font-sans: "Inter", sans-serif;
+  --font-metadata: "Roboto", sans-serif;
+  --font-editorial: "Open Sans", sans-serif;
+  --font-nunito: "Nunito", sans-serif;
+  --font-garamond: "Cormorant Garamond", serif;
+  --font-lora: "Lora", serif;
+  --font-roboto: "Roboto", sans-serif;
+  --font-serif: "Lora", "Merriweather", "Playfair Display", serif;
 
+  --shadow-book-real: 0 20px 40px -15px rgba(0, 0, 0, 0.25), 0 0 15px rgba(0, 0, 0, 0.06);
+  --shadow-gold-glow: 0 0 25px rgba(212, 175, 55, 0.25);
   --shadow-brutal: 4px 4px 0px 0px #1a1a1a;
   --shadow-brutal-lg: 8px 8px 0px 0px #1a1a1a;
   --shadow-brutal-sm: 2px 2px 0px 0px #1a1a1a;

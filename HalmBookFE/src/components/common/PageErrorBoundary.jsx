@@ -5,6 +5,16 @@ export default class PageErrorBoundary extends Component {
 
   static getDerivedStateFromError(error) { return { error }; }
 
+  componentDidCatch(error, info) {
+    console.error('PageErrorBoundary caught render error:', error, info);
+  }
+
+  componentDidUpdate(prevProps) {
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
+  }
+
   render() {
     if (!this.state.error) return this.props.children;
     return (
@@ -12,7 +22,7 @@ export default class PageErrorBoundary extends Component {
         <h1 className="text-xl font-bold">Không thể hiển thị trang này</h1>
         <p>Vui lòng tải lại trang hoặc trở về trang chủ.</p>
         <div className="flex gap-4">
-          <button type="button" onClick={() => window.location.reload()} className="rounded-xl bg-wine px-4 py-2 text-white">Tải lại</button>
+          <button type="button" onClick={() => window.location.reload()} className="rounded-xl bg-wine px-4 py-2 text-white cursor-pointer">Tải lại</button>
           <a href="/" className="rounded-xl border px-4 py-2">Về trang chủ</a>
         </div>
       </main>

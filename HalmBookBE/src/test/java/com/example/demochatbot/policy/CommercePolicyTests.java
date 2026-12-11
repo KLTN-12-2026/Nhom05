@@ -150,6 +150,20 @@ class CommercePolicyTests {
         assertEquals(27, CheckoutPricing.refundableAmount(f.lines.getFirst())); verify(f.service, times(1)).checkout(4L);
         verify(f.ledger, times(1)).save(argThat(t -> t.getAmount() == -27));
     }
+    @Test void fractionalReceiptSurvivesAChangedTierAndCannotBeReusedForAnotherPayload() throws Exception {
+        CheckoutFixture f = new CheckoutFixture(); f.price("7", 25, true); f.levels.getFirst().setDiscountPercent(10);
+        CheckoutResponse paid = f.checkout.checkoutWithPotato(1, f.request(23, 4));
+        assertEquals(2.5, paid.getTierDiscountAmount());
+        f.levels.getFirst().setDiscountPercent(50); f.row.setRevision(5);
+        CheckoutResponse replay = f.checkout.checkoutWithPotato(1, f.request(23, 4));
+        assertEquals(paid.getTransactionNo(), replay.getTransactionNo());
+        assertEquals(2.5, replay.getTierDiscountAmount()); assertEquals(2.5, replay.getDiscountAmount());
+        assertEquals(23, replay.getTotalKhoaiPaid()); assertEquals(77, f.reader.getPotatoBalance());
+        CheckoutRequest changed = f.request(23, 4); changed.getItems().getFirst().setPlanKey("30");
+        assertThrows(IllegalStateException.class, () -> f.checkout.checkoutWithPotato(1, changed));
+        assertEquals(77, f.reader.getPotatoBalance());
+        verify(f.orders, times(1)).save(any()); verify(f.ledger, times(1)).save(argThat(t -> t.getAmount() == -23));
+    }
     @Test void cartCheckoutWithoutAClientKeyAutomaticallyReplaysAfterRowsWereRemoved() throws Exception {
         CheckoutFixture f = new CheckoutFixture();
         Cart cart = new Cart(); cart.setCart_id(1); cart.setCustomer(f.reader); f.reader.setCart(cart);
@@ -205,6 +219,7 @@ class CommercePolicyTests {
         Cart cart = new Cart(); cart.setCart_id(1); cart.setCustomer(f.reader); when(carts.findByCustomerId("alice")).thenReturn(Optional.of(cart));
         Book book = new Book(); book.setBook_id("b1"); book.setRent_price(999.0); when(books.findById("b1")).thenReturn(Optional.of(book));
         ReflectionTestUtils.setField(cartService, "customerService", current); ReflectionTestUtils.setField(cartService, "commercePolicy", f.service);
+        ReflectionTestUtils.setField(cartService, "accessRecordRepository", f.access);
         ReflectionTestUtils.setField(cartService, "cartRepository", carts); ReflectionTestUtils.setField(cartService, "cartItemRepository", items); ReflectionTestUtils.setField(cartService, "bookRepository", books);
         AddToCartRequest request = new AddToCartRequest(); request.setBookId("b1"); request.setPrice(0.01);
         cartService.addToCart(request);

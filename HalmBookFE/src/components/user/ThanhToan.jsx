@@ -1,3 +1,4 @@
+import { COMING_SOON, MANUAL_TOPUP_PATH } from '@/constants/featureAvailability';
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { isDarkMode, applyTheme } from '@/utils/theme';
@@ -27,7 +28,7 @@ export default function Payment({ onNavigate }) {
       subtext: 'Chỉ 83.000đ/tháng',
       bonusKhoai: 0,
       isBestSeller: true,
-      tag: 'BÁN CHẠY'
+      tag: 'Coming soon'
     },
     {
       id: 'vip-1y',
@@ -38,12 +39,12 @@ export default function Payment({ onNavigate }) {
       subtext: '+ 200 Khoai quà tặng',
       bonusKhoai: 200,
       isBestSeller: false,
-      tag: 'TIẾT KIỆM 25%'
+      tag: 'Coming soon'
     }
   ];
 
   // --- 2. PAYMENT STATE ---
-  const [selectedPackage, setSelectedPackage] = useState(vipPackages[0]);
+  const [selectedPackage] = useState(vipPackages[0]);
   const [paymentGateway, setPaymentGateway] = useState('vietqr'); // 'vietqr' | 'ewallet' | 'atm'
   const [currentEwallet, setCurrentEwallet] = useState('momo'); // 'momo' | 'zalopay' | 'vnpay'
   const [currentAtmBank, setCurrentAtmBank] = useState('Vietcombank');
@@ -54,7 +55,7 @@ export default function Payment({ onNavigate }) {
   });
 
   const [walletBalance, setWalletBalance] = useState(0);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [isProcessing] = useState(false);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
   const [successReceipt, setSuccessReceipt] = useState(null);
 
@@ -257,81 +258,16 @@ export default function Payment({ onNavigate }) {
 
   // --- 9. PROCESS PAYMENT ENGINE ---
   const handleProcessPayment = async () => {
-    setIsProcessing(true);
-
-    try {
-      let gatewayName = 'VietQR (MB Bank 24/7)';
-      let payMethodCode = 'VIETQR';
-      if (paymentGateway === 'ewallet') {
-        gatewayName = `Ví Điện Tử ${currentEwallet.toUpperCase()}`;
-        payMethodCode = `EWALLET_${currentEwallet.toUpperCase()}`;
-      } else if (paymentGateway === 'atm') {
-        gatewayName = `Thẻ ATM Nội Địa (${currentAtmBank})`;
-        payMethodCode = `ATM_${currentAtmBank}`;
-      }
-
-      // Gọi API nạp tiền thực tế lên backend
-      const res = await axiosInstance.post('/api/home/potato/topup', {
-        amountMoney: selectedPackage.price,
-        paymentMethod: payMethodCode,
-        note: `Thanh toán ${selectedPackage.title} qua ${gatewayName}`
-      });
-
-      const order = res.data?.order;
-      const expectedKhoai = selectedPackage.bonusKhoai || Math.round(selectedPackage.price / 1000);
-
-      // Đồng bộ thông tin giao dịch vào hệ thống client DB
-      if (order && window.DB && typeof window.DB.createUserTransaction === 'function') {
-        try {
-          window.DB.createUserTransaction({
-            id: String(order.id),
-            code: order.transactionNo || ('#HLM-TOPUP-' + Math.floor(100000 + Math.random() * 900000)),
-            type: selectedPackage.title,
-            amount: selectedPackage.price,
-            potatoes: expectedKhoai,
-            status: 'pending',
-            method: gatewayName,
-            createdAt: new Date().toLocaleString('vi-VN')
-          });
-        } catch (_) {}
-      }
-
-      setSuccessReceipt({
-        transCode: order?.transactionNo || ('#HLM-TOPUP-' + Math.floor(100000 + Math.random() * 900000)),
-        gatewayName,
-        packName: selectedPackage.title,
-        price: selectedPackage.price,
-        addedKhoai: expectedKhoai,
-        newBalance: walletBalance,
-        status: order?.paymentStatus || 'PENDING',
-        buyerInfo: 'Độc giả HALM BOOK (Tài khoản đang đăng nhập)'
-      });
-
-      setIsSuccessModalOpen(true);
-    } catch (err) {
-      console.error('Lỗi nạp tiền / thanh toán:', err);
-      const errMsg = err?.response?.data?.error || err?.response?.data?.message || 'Có lỗi xảy ra trong quá trình xử lý thanh toán!';
-      showToast('Lỗi Thanh Toán', errMsg);
-    } finally {
-      setIsProcessing(false);
-    }
-  };
+    showToast(COMING_SOON, 'Nạp Khoai tại Ví cá nhân; yêu cầu sẽ chờ admin xác nhận.');
+};
 
   const getPayButtonText = () => {
-    const formatted = formatCurrency(selectedPackage.price);
-    if (paymentGateway === 'vietqr') {
-      return `XÁC NHẬN CHUYỂN KHOẢN VIETQR (${formatted})`;
-    } else if (paymentGateway === 'ewallet') {
-      return `THANH TOÁN QUA VÍ ${currentEwallet.toUpperCase()} (${formatted})`;
-    } else if (paymentGateway === 'atm') {
-      return `THANH TOÁN THẺ ATM ${currentAtmBank} (${formatted})`;
-    }
-    return `XÁC NHẬN THANH TOÁN (${formatted})`;
-  };
+    return COMING_SOON + ' — thanh toán tự động / gói VIP';
+};
 
   return (
     <div className="paper-grain halm-container min-h-screen flex flex-col relative text-ink dark:text-night-text bg-paper dark:bg-night-bg transition-colors duration-400">
-      
+
       {/* Confetti Canvas for Celebration */}
       <canvas ref={confettiCanvasRef} className="fixed inset-0 pointer-events-none z-50 w-full h-full"></canvas>
 
@@ -370,7 +306,7 @@ export default function Payment({ onNavigate }) {
            ======================================================== */}
       <header className="sticky top-0 inset-x-0 z-40 py-3.5 border-b border-paper-border/80 dark:border-night-border/80 bg-paper/90 dark:bg-night-bg/90 backdrop-blur-md transition-colors">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-4">
-          
+
           {/* Logo & Brand */}
           <div
             onClick={() => onNavigate ? onNavigate('home') : navigate('/')}
@@ -379,7 +315,7 @@ export default function Payment({ onNavigate }) {
           >
             <div className="w-10 h-10 rounded-lg bg-wine flex items-center justify-center text-white shadow group-hover:scale-105 transition-transform">
               <img
-                src="img/icon-removebg-preview.png"
+                src="/mascot.png"
                 alt="Logo"
                 className="w-7 h-7 object-contain"
                 onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=80&q=80'; }}
@@ -390,7 +326,7 @@ export default function Payment({ onNavigate }) {
                 HALM BOOK
               </span>
               <span className="font-metadata-spec text-[8px] uppercase tracking-[0.2em] font-semibold text-ink-muted dark:text-night-muted -mt-0.5">
-                VIP Membership Gateway
+                VIP Membership Gateway · Coming soon
               </span>
             </div>
           </div>
@@ -406,14 +342,7 @@ export default function Payment({ onNavigate }) {
               <span>Giỏ Hàng</span>
             </button>
 
-            <button
-              onClick={() => setIsDark(!isDark)}
-              className="p-2 rounded-full text-ink dark:text-night-text hover:bg-paper-200 dark:hover:bg-night-card transition-colors cursor-pointer"
-              title="Đổi giao diện Sáng / Tối"
-              aria-label="Đổi giao diện Sáng / Tối"
-            >
-              <i className={`ph-bold ${isDark ? 'ph-sun text-gold' : 'ph-moon'} text-lg`}></i>
-            </button>
+
           </div>
 
         </div>
@@ -423,6 +352,7 @@ export default function Payment({ onNavigate }) {
            MAIN INTERFACE: NẠP KHOAI / GÓI VIP & PHƯƠNG THỨC THANH TOÁN
            ======================================================== */}
       <main className="flex-grow py-8 sm:py-10 relative z-10">
+        <div role="status" className="rounded-xl border border-gold/40 p-4 mb-5 text-sm text-ink dark:text-night-text">Coming soon — gói VIP và thanh toán tự động chưa mở. <Link to={MANUAL_TOPUP_PATH} className="font-bold underline text-wine dark:text-gold">Nạp Khoai tại Ví cá nhân (chờ admin duyệt)</Link></div>
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
 
           {/* SEPARATION NOTICE BANNER: VÍ KHOAI TÂY ĐÃ ĐƯỢC TÁCH RIÊNG */}
@@ -477,7 +407,7 @@ export default function Payment({ onNavigate }) {
                ======================================================== */}
           <div className="max-w-4xl mx-auto pt-6">
             <div className="rounded-3xl bg-paper-surface dark:bg-night-surface border border-paper-border dark:border-night-border shadow-xl overflow-hidden transition-colors">
-              
+
               {/* 1. CHỌN GÓI HỘI VIÊN VIP */}
               <div className="p-6 sm:p-7 border-b border-paper-border dark:border-night-border bg-paper-surface dark:bg-night-surface space-y-4">
                 <div className="flex items-center justify-between">
@@ -485,7 +415,7 @@ export default function Payment({ onNavigate }) {
                     <i className="ph-fill ph-crown text-gold text-lg"></i>
                     <span>1. Chọn Gói Hội Viên Phù Hợp:</span>
                   </h2>
-                  <span className="text-xs font-metadata-spec text-emerald-600 dark:text-emerald-400 font-bold">Kích hoạt tức thì</span>
+                  <span className="text-xs font-metadata-spec text-emerald-600 dark:text-emerald-400 font-bold">Coming soon</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-metadata-spec">
@@ -495,8 +425,7 @@ export default function Payment({ onNavigate }) {
                       <div
                         key={pkg.id}
                         onClick={() => {
-                          setSelectedPackage(pkg);
-                          showToast('Đã chọn gói', `Bạn đã chọn ${pkg.title}`);
+                          showToast(COMING_SOON, 'Các gói VIP chưa mở bán.');
                         }}
                         className={`p-4 rounded-2xl cursor-pointer transition-all flex flex-col justify-between relative shadow-xs ${isSelected ? 'border-2 border-wine dark:border-gold bg-wine/5 dark:bg-gold/10' : 'border border-paper-border dark:border-night-border hover:border-gold'}`}
                       >
@@ -518,7 +447,7 @@ export default function Payment({ onNavigate }) {
                         </div>
                         <div className="mt-4 pt-2 border-t border-paper-border/60 dark:border-night-border/60">
                           <span className="font-display font-black text-lg text-wine dark:text-gold">
-                            {formatCurrency(pkg.price)}
+                            Coming soon
                           </span>
                           <span className={`text-[10px] block font-bold ${pkg.bonusKhoai > 0 ? 'text-gold' : 'text-emerald-600 dark:text-emerald-400'}`}>
                             {pkg.subtext}
@@ -567,7 +496,7 @@ export default function Payment({ onNavigate }) {
                     <span className="font-metadata-spec text-[11px] uppercase tracking-wider text-ink-muted dark:text-night-muted font-bold block">Tổng tiền thanh toán</span>
                     <div className="flex items-baseline gap-1 mt-0.5">
                       <span className="font-display font-black text-2xl sm:text-3xl text-wine dark:text-gold tracking-tight leading-none">
-                        {formatCurrency(selectedPackage.price)}
+                        Coming soon
                       </span>
                     </div>
                   </div>
@@ -595,7 +524,7 @@ export default function Payment({ onNavigate }) {
                     type="button"
                     onClick={() => setPaymentGateway('vietqr')}
                     className={`flex items-center sm:flex-col justify-center gap-2 p-3 sm:p-3.5 rounded-2xl transition-all cursor-pointer shadow-xs ${paymentGateway === 'vietqr' ? 'border-2 border-wine bg-wine/10 dark:border-gold dark:bg-gold/15 text-wine dark:text-gold' : 'border border-paper-border dark:border-night-border hover:border-wine/40 dark:hover:border-gold/40 text-ink dark:text-night-text'}`}
-                  >
+                   disabled title="Coming soon">
                     <i className="ph-bold ph-qr-code text-2xl shrink-0"></i>
                     <span className="font-bold">VietQR 24/7 (Quét Mã Nhanh)</span>
                   </button>
@@ -604,7 +533,7 @@ export default function Payment({ onNavigate }) {
                     type="button"
                     onClick={() => setPaymentGateway('ewallet')}
                     className={`flex items-center sm:flex-col justify-center gap-2 p-3 sm:p-3.5 rounded-2xl transition-all cursor-pointer shadow-xs ${paymentGateway === 'ewallet' ? 'border-2 border-wine bg-wine/10 dark:border-gold dark:bg-gold/15 text-wine dark:text-gold' : 'border border-paper-border dark:border-night-border hover:border-wine/40 dark:hover:border-gold/40 text-ink dark:text-night-text'}`}
-                  >
+                   disabled title="Coming soon">
                     <i className="ph-bold ph-wallet text-2xl shrink-0"></i>
                     <span className="font-bold">Ví Điện Tử (MoMo/ZaloPay)</span>
                   </button>
@@ -613,7 +542,7 @@ export default function Payment({ onNavigate }) {
                     type="button"
                     onClick={() => setPaymentGateway('atm')}
                     className={`flex items-center sm:flex-col justify-center gap-2 p-3 sm:p-3.5 rounded-2xl transition-all cursor-pointer shadow-xs ${paymentGateway === 'atm' ? 'border-2 border-wine bg-wine/10 dark:border-gold dark:bg-gold/15 text-wine dark:text-gold' : 'border border-paper-border dark:border-night-border hover:border-wine/40 dark:hover:border-gold/40 text-ink dark:text-night-text'}`}
-                  >
+                   disabled title="Coming soon">
                     <i className="ph-bold ph-bank text-2xl shrink-0"></i>
                     <span className="font-bold">Thẻ ATM Nội Địa (Napas)</span>
                   </button>
@@ -623,30 +552,30 @@ export default function Payment({ onNavigate }) {
                 {paymentGateway === 'vietqr' && (
                   <div className="space-y-4 block animate-in fade-in duration-200">
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-6 items-center bg-paper-100/70 dark:bg-night-card p-6 rounded-2xl border border-paper-border dark:border-night-border">
-                      
+
                       {/* QR Box with scan line */}
                       <div className="sm:col-span-5 flex flex-col items-center justify-center text-center">
                         <div className="qr-scanner-box shadow-md relative w-44 h-44 flex items-center justify-center bg-white p-2 rounded-xl">
                           <div className="scan-laser-line"></div>
                           <img
-                            src={`https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=2|99|0909090909|MB|${selectedPackage.price}|HALM-TOPUP-98246|HALMBOOK`}
-                            alt="VietQR HALM"
+                            src="/logo.png"
+                            alt="Coming soon — chưa có mã thanh toán"
                             className="w-full h-full object-contain rounded"
                           />
                         </div>
 
                         <div className="mt-3.5 mb-1 text-center w-full">
-                          <span className="font-metadata-spec text-[10px] uppercase tracking-wider text-ink-muted dark:text-night-muted font-bold block mb-0.5">Số tiền thanh toán</span>
+                          <span className="font-metadata-spec text-[10px] uppercase tracking-wider text-ink-muted dark:text-night-muted font-bold block mb-0.5">Gói chưa mở bán</span>
                           <div className="inline-flex items-center justify-center gap-2">
                             <strong className="font-display font-black text-2xl sm:text-3xl text-wine dark:text-gold tracking-tight leading-none">
-                              {formatCurrency(selectedPackage.price)}
+                              Coming soon
                             </strong>
                             <button
                               type="button"
                               onClick={() => copyToClipboard(selectedPackage.price.toString(), 'số tiền')}
                               className="p-1 text-wine dark:text-gold hover:opacity-75 transition-opacity cursor-pointer"
                               title="Sao chép số tiền"
-                            >
+                             disabled >
                               <i className="ph-bold ph-copy text-xs"></i>
                             </button>
                           </div>
@@ -654,11 +583,11 @@ export default function Payment({ onNavigate }) {
 
                         <div className="flex items-center justify-center gap-1.5 mt-1 font-metadata-spec text-[11px] text-ink-muted dark:text-night-muted">
                           <i className="ph-bold ph-clock-countdown text-wine dark:text-gold text-xs"></i>
-                          <span>Hiệu lực mã: <strong className="text-wine dark:text-gold font-bold">{formatCountdown(timeLeft)}</strong></span>
+                          <span>Hiệu lực mã: <strong className="text-wine dark:text-gold font-bold">Coming soon</strong></span>
                         </div>
                         <div className="mt-2.5">
                           <a
-                            href={`https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=HALM-TOPUP-${selectedPackage.price}`}
+                            href={MANUAL_TOPUP_PATH}
                             download="VietQR_HALM_TOPUP.png"
                             target="_blank"
                             rel="noreferrer"
@@ -689,13 +618,13 @@ export default function Payment({ onNavigate }) {
                           <div className="flex justify-between py-1.5 border-b border-paper-border/60 dark:border-night-border/60 items-center">
                             <span className="text-ink-muted dark:text-night-muted">Số tài khoản:</span>
                             <div className="flex items-center gap-1.5">
-                              <strong className="text-ink dark:text-night-text font-bold text-sm tracking-wider">0909090909</strong>
+                              <strong className="text-ink dark:text-night-text font-bold text-sm tracking-wider">Coming soon</strong>
                               <button
                                 type="button"
-                                onClick={() => copyToClipboard('0909090909', 'Số tài khoản')}
+                                onClick={() => copyToClipboard('Coming soon', 'Số tài khoản')}
                                 className="p-1 text-wine dark:text-gold hover:opacity-75 transition-opacity cursor-pointer"
                                 title="Sao chép"
-                              >
+                               disabled >
                                 <i className="ph-bold ph-copy text-xs"></i>
                               </button>
                             </div>
@@ -707,13 +636,13 @@ export default function Payment({ onNavigate }) {
                           <div className="flex justify-between py-1.5 border-b border-paper-border/60 dark:border-night-border/60 items-center">
                             <span className="text-ink-muted dark:text-night-muted">Nội dung CK:</span>
                             <div className="flex items-center gap-1.5">
-                              <strong className="text-wine dark:text-gold font-bold tracking-wider">HALM-TOPUP-98246</strong>
+                              <strong className="text-wine dark:text-gold font-bold tracking-wider">Coming soon</strong>
                               <button
                                 type="button"
-                                onClick={() => copyToClipboard('HALM-TOPUP-98246', 'Nội dung chuyển khoản')}
+                                onClick={() => copyToClipboard('Coming soon', 'Nội dung chuyển khoản')}
                                 className="p-1 text-wine dark:text-gold hover:opacity-75 transition-opacity cursor-pointer"
                                 title="Sao chép"
-                              >
+                               disabled >
                                 <i className="ph-bold ph-copy text-xs"></i>
                               </button>
                             </div>
@@ -722,7 +651,7 @@ export default function Payment({ onNavigate }) {
 
                         <div className="p-3 rounded-xl bg-paper-surface dark:bg-night-surface border border-paper-border/70 dark:border-night-border/70 text-[11px] text-ink-muted dark:text-night-muted flex items-start gap-2">
                           <i className="ph-fill ph-info text-wine dark:text-gold text-sm shrink-0 mt-0.5"></i>
-                          <span>Hệ thống nhận diện mã QR tự động điền STK & nội dung. Nếu quét thủ công, vui lòng giữ nguyên mã <strong>HALM-TOPUP-98246</strong> để được kích hoạt ngay.</span>
+                          <span>Thanh toán tự động chưa mở. Vui lòng nạp Khoai tại Ví cá nhân; trạng thái hiện tại: <strong>Coming soon</strong> — chờ hoàn thiện.</span>
                         </div>
 
                       </div>
@@ -764,7 +693,7 @@ export default function Payment({ onNavigate }) {
                     <div className="p-5 rounded-xl bg-paper-100/70 dark:bg-night-card border border-paper-border dark:border-night-border flex flex-col sm:flex-row items-center gap-5">
                       <div className="qr-scanner-box w-36 h-36 shrink-0 relative flex items-center justify-center shadow-sm bg-white rounded-lg">
                         <img
-                          src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=2|99|0909090909|${currentEwallet.toUpperCase()}|${selectedPackage.price}|HALMBOOK`}
+                          src="/logo.png"
                           alt="QR Wallet"
                           className="w-full h-full object-contain rounded"
                         />
@@ -779,7 +708,7 @@ export default function Payment({ onNavigate }) {
                         <div className="flex flex-wrap gap-2 pt-1">
                           <button
                             type="button"
-                            onClick={() => showToast('Chuyển Hướng', `Đang kết nối đến cổng ứng dụng ${currentEwallet.toUpperCase()}...`)}
+                            disabled title="Coming soon"
                             className="px-3.5 py-2 rounded-xl bg-wine hover:bg-wine-dark text-white font-bold text-xs uppercase tracking-wider transition-colors shadow cursor-pointer"
                           >
                             <i className="ph-bold ph-device-mobile mr-1"></i> {ewalletConfig[currentEwallet].btnText}
@@ -809,7 +738,7 @@ export default function Payment({ onNavigate }) {
                               showToast('Ngân Hàng ATM', `Đã chọn cổng thẻ ${bank}`);
                             }}
                             className={`p-2.5 rounded-xl cursor-pointer flex items-center justify-between text-left font-bold text-ink dark:text-night-text transition-all ${isSelected ? 'border-2 border-wine bg-wine/5 dark:bg-gold/10 dark:border-gold' : 'border border-paper-border dark:border-night-border hover:border-wine'}`}
-                          >
+                           disabled title="Coming soon">
                             <span>{bank}</span>
                             <i className={`ph-bold ${isSelected ? 'ph-check-circle text-wine dark:text-gold' : 'ph-circle text-ink-muted'} text-base`}></i>
                           </button>
@@ -823,7 +752,7 @@ export default function Payment({ onNavigate }) {
                         <input
                           type="text"
                           maxLength={19}
-                          value={atmFormData.cardNumber}
+                          disabled value={atmFormData.cardNumber}
                           onChange={(e) => setAtmFormData({ ...atmFormData, cardNumber: e.target.value })}
                           placeholder="9704 •••• •••• ••••"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-paper-border dark:border-night-border bg-paper-200/50 dark:bg-night-card text-xs font-metadata-spec font-bold tracking-wider text-ink dark:text-night-text focus:outline-none focus:border-wine dark:focus:border-gold"
@@ -834,7 +763,7 @@ export default function Payment({ onNavigate }) {
                           <label className="block font-metadata-spec text-xs font-bold text-ink dark:text-night-text mb-1">Tên In Trên Thẻ</label>
                           <input
                             type="text"
-                            value={atmFormData.cardHolder}
+                            disabled value={atmFormData.cardHolder}
                             onChange={(e) => setAtmFormData({ ...atmFormData, cardHolder: e.target.value.toUpperCase() })}
                             placeholder="NGUYEN VAN A"
                             className="w-full px-3.5 py-2.5 rounded-xl border border-paper-border dark:border-night-border bg-paper-200/50 dark:bg-night-card text-xs font-metadata-spec uppercase font-bold text-ink dark:text-night-text focus:outline-none focus:border-wine dark:focus:border-gold"
@@ -845,7 +774,7 @@ export default function Payment({ onNavigate }) {
                           <input
                             type="text"
                             maxLength={5}
-                            value={atmFormData.cardDate}
+                            disabled value={atmFormData.cardDate}
                             onChange={(e) => setAtmFormData({ ...atmFormData, cardDate: e.target.value })}
                             placeholder="03/24"
                             className="w-full px-3.5 py-2.5 rounded-xl border border-paper-border dark:border-night-border bg-paper-200/50 dark:bg-night-card text-xs font-metadata-spec font-bold text-center text-ink dark:text-night-text focus:outline-none focus:border-wine dark:focus:border-gold"
@@ -860,7 +789,7 @@ export default function Payment({ onNavigate }) {
                 <div className="pt-4 border-t border-paper-border dark:border-night-border space-y-4">
                   <button
                     type="button"
-                    disabled={isProcessing}
+                    disabled={true} title="Coming soon — thanh toán tự động chưa mở"
                     onClick={handleProcessPayment}
                     className="w-full py-4 rounded-full bg-wine hover:bg-wine-dark text-white font-display font-black text-sm uppercase tracking-widest shadow-lg hover:-translate-y-0.5 transition-all flex items-center justify-center gap-2 group cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed"
                   >
@@ -905,7 +834,7 @@ export default function Payment({ onNavigate }) {
       {isSuccessModalOpen && successReceipt && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-300">
           <div className="w-full max-w-lg bg-paper-surface dark:bg-night-surface rounded-3xl border border-paper-border dark:border-night-border shadow-2xl p-6 sm:p-8 text-center space-y-5 relative z-20 animate-in zoom-in-95 duration-200">
-            
+
             {/* Dismiss "X" Button */}
             <button
               type="button"
@@ -938,7 +867,7 @@ export default function Payment({ onNavigate }) {
 
             {/* Receipt Breakdown Table */}
             <div className="p-4 sm:p-5 rounded-2xl bg-paper-100/70 dark:bg-night-card border border-paper-border dark:border-night-border font-metadata-spec text-xs space-y-2.5 text-left shadow-xs">
-              
+
               <div className="flex items-center justify-between">
                 <span className="text-ink-muted dark:text-night-muted">Mã giao dịch:</span>
                 <div className="flex items-center gap-1.5">
@@ -950,7 +879,7 @@ export default function Payment({ onNavigate }) {
                     onClick={() => copyToClipboard(successReceipt.transCode, 'mã đơn')}
                     className="p-1 text-ink-muted hover:text-wine dark:hover:text-gold transition-colors cursor-pointer"
                     title="Sao chép mã đơn"
-                  >
+                   disabled >
                     <i className="ph-bold ph-copy text-xs"></i>
                   </button>
                 </div>

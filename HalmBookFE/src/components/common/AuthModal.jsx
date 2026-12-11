@@ -18,6 +18,7 @@ const FacebookLogin = fbLoginModule.default || fbLoginModule;
  */
 export const openAuthModal = (options = {}) => {
   if (typeof window !== 'undefined') {
+    window.__HALM_PENDING_AUTH_MODAL__ = options;
     window.dispatchEvent(new CustomEvent('halm-open-auth-modal', { detail: options }));
   }
 };
@@ -111,8 +112,11 @@ export default function AuthModal({
 
   useEffect(() => {
     const handleGlobalOpen = (event) => {
+      if (typeof window !== 'undefined') {
+        delete window.__HALM_PENDING_AUTH_MODAL__;
+      }
       const detail = event.detail || {};
-      setActiveTab(detail.mode === 'register' ? 'register' : (detail.mode === 'qr' ? 'qr' : 'login'));
+      setActiveTab(detail.mode === 'register' ? 'register' : 'login');
       setCustomMessage(detail.message || '');
       if (typeof detail.onSuccess === 'function') {
         setSuccessCallback(() => detail.onSuccess);
@@ -126,6 +130,11 @@ export default function AuthModal({
     };
 
     window.addEventListener('halm-open-auth-modal', handleGlobalOpen);
+    if (typeof window !== 'undefined' && window.__HALM_PENDING_AUTH_MODAL__) {
+      const pending = window.__HALM_PENDING_AUTH_MODAL__;
+      delete window.__HALM_PENDING_AUTH_MODAL__;
+      handleGlobalOpen({ detail: pending });
+    }
     return () => window.removeEventListener('halm-open-auth-modal', handleGlobalOpen);
   }, []);
 
@@ -821,16 +830,16 @@ export default function AuthModal({
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('qr')}
+                disabled title="Coming soon — đăng nhập QR chưa mở"
                 className={`px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
                   activeTab === 'qr'
                     ? 'bg-[#20221E] text-[#D4AF37] border border-[#D4AF37]/40 shadow-sm font-black'
                     : 'text-[#96938B] hover:text-[#FAF7F0] hover:bg-[#1C1E1A]'
                 }`}
-                title="Đăng nhập bằng mã QR trên app di động"
+                aria-label="Đăng nhập QR — Coming soon"
               >
                 <i className="ph-bold ph-qr-code text-sm"></i>
-                <span className="hidden sm:inline">Mã QR</span>
+                <span className="hidden sm:inline">Mã QR · Coming soon</span>
               </button>
             </div>
 
@@ -1128,13 +1137,13 @@ export default function AuthModal({
               <div className="text-center py-3 animate-fade-in">
                 <div className="mx-auto mb-3 flex h-44 w-44 items-center justify-center rounded-2xl border-2 border-dashed border-[#D4AF37]/60 bg-[#F5F2EB] p-2.5 shadow-md">
                   <img
-                    src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=HALMBOOK_AUTH_PORTAL_TOKEN"
+                    src="/logo.png"
                     alt="QR Login"
                     className="h-full w-full object-contain"
                   />
                 </div>
                 <h4 className="text-sm font-bold text-[#FAF7F0] mb-1">
-                  Quét mã QR bằng App HALM BOOK
+                  Coming soon — đăng nhập QR
                 </h4>
                 <p className="text-xs text-[#96938B] max-w-xs mx-auto mb-3">
                   Mở ứng dụng trên điện thoại, vào mục Quét mã để đăng nhập vào tài khoản tức thì mà không cần nhập mật khẩu.

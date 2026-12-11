@@ -22,7 +22,14 @@ public class OfferCartService {
     private final CommercePolicyService policies;
     private final OfferPricingService pricing;
     private final TierService tiers;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AccessRecordRepository accessRecords;
     @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager em;
+    private Customer readOwner(int accountId) {
+        Customer found = customers.findCustomerById(accountId);
+        if (found == null || accountId <= 0) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập.");
+        return found;
+    }
     private Customer owner(int accountId) {
         Customer found = customers.findCustomerById(accountId);
         if (found == null || accountId <= 0) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập.");
@@ -35,22 +42,29 @@ public class OfferCartService {
         if (em != null) em.refresh(cart);
         customer.setCart(cart); return cart;
     }
-    private List<CheckoutItemRequest> items(Customer customer, List<Integer> ids) {
+    private List<CheckoutItemRequest> readItems(Customer customer, List<Integer> ids) {
         if (ids == null || ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(i -> i == null || i <= 0) || new HashSet<>(ids).size() != ids.size()) throw BookOfferService.bad("Danh sách mục giỏ hàng không hợp lệ.");
-        // Read by the locked customer's cart; do not trust account IDs or item prices from clients.
-        Cart cart = cart(customer);
+        Cart cart = carts.findByCustomerId(customer.getCustomer_id())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Mục giỏ hàng không thuộc tài khoản hoặc đã bị xóa."));
+        customer.setCart(cart);
         List<Cart_Item> selected = rows.findByCartId(cart.getCart_id()).stream().filter(row -> ids.contains(row.getCart_item_id())).toList();
         if (selected.size() != ids.size()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Mục giỏ hàng không thuộc tài khoản hoặc đã bị xóa.");
         return selected.stream().map(OfferCartService::item).toList();
     }
     public static CheckoutItemRequest item(Cart_Item row) {
         CheckoutItemRequest item = new CheckoutItemRequest(); item.setBookId(row.getBook().getBook_id()); item.setCartItemId(row.getCart_item_id());
-        item.setPlanKey(row.getPlanKey()); item.setOfferId(row.getOfferId()); return item;
+        String rawPlan = row.getPlanKey() == null ? "" : row.getPlanKey().trim().toLowerCase(Locale.ROOT);
+        if (rawPlan.isEmpty()) {
+            Integer days = row.getRentalDays();
+            rawPlan = (days != null && days >= 3650) ? "forever" : String.valueOf(com.example.demochatbot.service.cart.CartServiceImpl.normalizeRentalDays(days));
+        } else if ("36500".equals(rawPlan) || "9999".equals(rawPlan) || "99999".equals(rawPlan)) {
+            rawPlan = "forever";
+        }
+        item.setPlanKey(rawPlan); item.setOfferId(row.getOfferId()); return item;
     }
     @Transactional public Map<String, Object> quote(int accountId, List<Integer> ids) {
-        Customer customer = owner(accountId); var policy = policies.checkout(null); var tier = tiers.calculateAndUpdateCustomerTier(customer);
-        if (tier != null) customer.setMembershipTier(tier);
-        var quote = pricing.quote(customer, items(customer, ids), policy, null);
+        Customer customer = readOwner(accountId); var policy = policies.checkout(null);
+        var quote = pricing.quote(customer, readItems(customer, ids), policy, null);
         Map<String, Object> result = new LinkedHashMap<>(quote.view()); result.put("potatoBalance", customer.getPotatoBalance()); return result;
     }
     @Transactional
@@ -68,6 +82,15 @@ public class OfferCartService {
     @Transactional public Map<String, Object> addOffer(int accountId, String id) {
         Customer customer = owner(accountId); var policy = policies.checkout(null); BookOffer offer = offers.locked(id); Cart cart = cart(customer);
         List<Book> selected = offer.getBookIds().stream().map(bookId -> books.findById(bookId).filter(BookOfferService::published).orElseThrow(() -> BookOfferService.bad("Sách trong ưu đãi không còn khả dụng."))).toList();
+        if (accessRecords != null) {
+            java.time.LocalDateTime now = java.time.LocalDateTime.now();
+            for (Book book : selected) {
+                if (accessRecords.findByCustomerIdAndBookId(customer.getCustomer_id(), book.getBook_id())
+                        .map(ar -> com.example.demochatbot.service.order.OrderServiceImpl.isForeverAccess(ar, now)).orElse(false)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bạn đã sở hữu vĩnh viễn sách \"" + book.getBookName() + "\" trong Tủ sách cá nhân!");
+                }
+            }
+        }
         List<Double> prices = selected.stream().map(b -> (double) policies.price(policy, offer.getPlanKey(), b, true)).toList();
         if (offer.getPriceKhoai() > prices.stream().mapToDouble(Double::doubleValue).sum()) throw BookOfferService.bad("Ưu đãi cần được admin cập nhật theo biểu giá mới.");
         List<Cart_Item> targets = new ArrayList<>();

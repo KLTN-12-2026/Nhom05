@@ -73,7 +73,7 @@ public class SecurityConfig {
         configuration.setAllowedOriginPatterns(Arrays.asList("*"));
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(Arrays.asList("Authorization", "Cache-Control", "Content-Type", "Accept", "X-Requested-With", "Origin"));
-        configuration.setExposedHeaders(Arrays.asList("Authorization"));
+        configuration.setExposedHeaders(Arrays.asList("Authorization", "X-Trial-Pages", "X-Total-Pages"));
 
         // Cho phép gửi credentials (header/cookie)
         configuration.setAllowCredentials(true);
@@ -98,12 +98,10 @@ public class SecurityConfig {
                         .requestMatchers("/api/chat/**").permitAll()
                         .requestMatchers("/uploads/**").permitAll()
                         .requestMatchers("/api/user/support-tickets", "/api/user/support-tickets/**").permitAll()
-                        .requestMatchers("/api/admin/support-tickets", "/api/admin/support-tickets/**").permitAll()
-                        .requestMatchers("/api/admin/analytics", "/api/admin/analytics/**").permitAll()
 
                         // 3. Phân quyền cho gói nạp và khuyến mãi:
                         // Cho phép độc giả xem danh sách công khai (GET)
-                        .requestMatchers(HttpMethod.GET, "/api/home/promotions", "/api/home/vouchers", "/api/promotions", "/api/promotions/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/home/promotions", "/api/home/vouchers").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/home/potato/packages").permitAll()
                         // Yêu cầu quyền ADMIN cho các thao tác quản trị gói nạp & khuyến mãi
                         .requestMatchers("/api/home/potato/packages/all", "/api/home/potato/packages/admin").hasAnyAuthority("ROLE_ADMIN", "ADMIN")
@@ -115,9 +113,10 @@ public class SecurityConfig {
                         // 4. Nghiệp vụ ví, giỏ hàng, thanh toán và tủ sách cá nhân yêu cầu xác thực (IMP-07)
                         .requestMatchers("/api/home/checkout", "/api/home/checkout/**", "/api/home/bookshelf", "/api/home/bookshelf/**").authenticated()
                         .requestMatchers("/api/home/cart/**").authenticated()
-                        .requestMatchers("/api/home/potato/wallet", "/api/home/potato/topup", "/api/home/potato/transfer", "/api/home/potato/history").authenticated()
+                        .requestMatchers("/api/home/potato/wallet", "/api/home/potato/topup", "/api/home/potato/topup-requests", "/api/home/potato/transfer", "/api/home/potato/history").authenticated()
                         .requestMatchers("/api/home/missions", "/api/home/missions/**", "/api/home/reading-progress", "/api/home/reading-notes/**").authenticated()
                         .requestMatchers("/api/home/customer/**").authenticated()
+                        .requestMatchers("/api/home/books/*/read-url", "/api/home/books/*/content").authenticated()
 
                         // 6. Các endpoint công khai của cửa hàng sách
                         .requestMatchers("/api/home/**").permitAll()

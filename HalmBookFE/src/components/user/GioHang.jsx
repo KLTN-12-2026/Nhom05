@@ -2,7 +2,7 @@ import { getCartQuote, applyCartCoupon, clearCartCoupon } from '@/services/offer
 import { getCommercePolicy, rentalPlanPrice } from '@/services/commercePolicyService';
 import { cartThemeStyles, cartStyles, inlinePageStyle1 } from './styles/GioHang.styles.js';
 import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import UserLayout from './layout/UserLayout';
 import axiosInstance from '@/services/axiosClient';
 import { getTierInfo } from '@/utils/tierUtils';
@@ -12,48 +12,20 @@ import { getTierInfo } from '@/utils/tierUtils';
 
 
 export default function CartEnd() {
+    const navigate = useNavigate();
     useEffect(() => {
-        // Keep the React page consistent with the original HTML page's CDN setup.
-        window.tailwind = window.tailwind || {};
-        window.tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['var(--font-ui)', 'sans-serif'],
-                        display: ['var(--font-display)', 'sans-serif'],
-                        metadata: ['var(--font-metadata)', 'sans-serif'],
-                        'metadata-spec': ['var(--font-metadata)', 'sans-serif'],
-                        editorial: ['var(--font-editorial)', 'sans-serif'],
-                    },
-                    colors: {
-                        paper: { 50: '#FAF8F5', 100: '#F5F2EB', 200: '#EAE5D9', DEFAULT: '#F7F4EE', surface: '#FFFEFA', border: '#E3DDD0' },
-                        ink: { 50: '#F5F5F4', 300: '#A8A6A1', muted: '#66645E', DEFAULT: '#1E1F1D', pure: '#111210' },
-                        wine: { DEFAULT: '#8E3038', light: '#A83B46', dark: '#6F252C' },
-                        gold: { DEFAULT: '#B8860B', light: '#D4AF37' },
-                        night: { bg: '#111210', surface: '#181916', card: '#20221E', border: '#2C2E29', text: '#EDE9DF', muted: '#96938B' },
-                    },
-                },
-            },
-        };
-
-        const loadScript = (id, src) => {
-            if (document.getElementById(id)) return;
-            const script = document.createElement('script');
-            script.id = id;
-            script.src = src;
-            script.async = false;
-            document.head.appendChild(script);
-        };
-
-        loadScript('tailwind-cdn', 'https://cdn.tailwindcss.com');
-        loadScript('phosphor-icons-cdn', 'https://unpkg.com/@phosphor-icons/web');
+        let isMounted = true;
 
         // --- 1. CART STATE MANAGEMENT ---
         let policy = null;
         let userCustomerId = '';
         let pendingCheckout = null;
-        const escapeHtml = value => String(value).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]));
+        const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]));
+        const safeCoverUrl = value => {
+            if (typeof value !== 'string') return '/logo.png';
+            const trimmed = value.trim();
+            return (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) ? trimmed : '/logo.png';
+        };
         let userWalletBalance = 0; // Lấy số dư Khoai thực tế từ tài khoản đăng nhập
         let userTierDiscountPercent = 0; // Chiết khấu theo hạng hội viên (5%, 10%, 20%)
         let userTierName = 'Thợ Cày';
@@ -64,7 +36,7 @@ export default function CartEnd() {
         let cartItems = [];
         let serverQuote = null, quoteKey = '', quoteSerial = 0, quoteTimer = null;
         const selectionKey = () => cartItems.filter(i => i.selected).map(i => i.cartItemId + ':' + i.planKey + ':' + i.offerId).sort().join('|');
-        async function refreshQuote(force = false) {
+        async function refreshQuote(force = false, retriedAfterCouponClear = false) {
             const selected = cartItems.filter(i => i.selected), key = selectionKey();
             if (!selected.length || selected.some(i => !i.cartItemId)) { serverQuote = null; return null; }
             if (!force && quoteKey === key && serverQuote) return serverQuote;
@@ -72,20 +44,43 @@ export default function CartEnd() {
             try {
                 const result = await getCartQuote(selected.map(i => i.cartItemId));
                 if (serial !== quoteSerial || selectionKey() !== key) return null;
-                serverQuote = result; userWalletBalance = result.potatoBalance; appliedCouponName = result.couponCode || '';
-                for (const line of result.items) { const item = cartItems.find(i => i.cartItemId === line.cartItemId); if (item) { item.price = line.priceKhoai; const price = document.getElementById('price-' + item.id); if (price) price.textContent = line.priceKhoai; } }
+                if (!result || typeof result !== 'object') return null;
+                serverQuote = result;
+                if (result.potatoBalance !== undefined && result.potatoBalance !== null) {
+                    userWalletBalance = Number(result.potatoBalance) || 0;
+                }
+                appliedCouponName = result.couponCode || '';
+                const quoteItems = Array.isArray(result.items) ? result.items : [];
+                for (const line of quoteItems) { const item = cartItems.find(i => i.cartItemId === line.cartItemId); if (item) { item.price = line.priceKhoai; const price = document.getElementById('price-' + item.id); if (price) price.textContent = line.priceKhoai; } }
                 const badge = document.getElementById('coupon-active-badge'); if (badge) badge.classList.toggle('hidden', !result.couponCode);
                 const code = document.getElementById('coupon-name-text'); if (code) code.textContent = result.couponCode || '';
+                const discountEl = document.getElementById('coupon-discount-text');
+                if (discountEl) discountEl.textContent = `(-${Number(result.couponDiscountAmount || 0).toLocaleString()} Khoai)`;
                 recalculateCart(); return result;
             } catch (error) {
                 if (serial === quoteSerial) {
+                    const errMsg = error?.response?.data?.message || '';
+                    if (!retriedAfterCouponClear && error?.response?.status === 400 && (appliedCouponName || /(mã ưu đãi|voucher|combo\/deal)/i.test(errMsg))) {
+                        try {
+                            await clearCartCoupon();
+                            appliedCouponName = '';
+                            const badge = document.getElementById('coupon-active-badge'); if (badge) badge.classList.add('hidden');
+                            const code = document.getElementById('coupon-name-text'); if (code) code.textContent = '';
+                            const discountEl = document.getElementById('coupon-discount-text'); if (discountEl) discountEl.textContent = '(-0 Khoai)';
+                            showToast('Đã gỡ mã ưu đãi', (errMsg ? errMsg + ' ' : '') + 'Mã không khớp với sách đang chọn nên đã được gỡ để tính lại giá.', 'info');
+                            return await refreshQuote(true, true);
+                        } catch {
+                            // Fall through so user can still manually clear the persisted coupon
+                        }
+                    }
                     serverQuote = null; recalculateCart();
-                    // Keep the existing remove-code control reachable when a persisted voucher has expired.
+                    // Keep the existing remove-code control reachable when a persisted voucher cannot be cleared automatically.
                     if (error?.response?.status === 400) {
                         const badge = document.getElementById('coupon-active-badge'); if (badge) badge.classList.remove('hidden');
                         const code = document.getElementById('coupon-name-text'); if (code) code.textContent = 'Kiểm tra mã đã chọn';
+                        const discountEl = document.getElementById('coupon-discount-text'); if (discountEl) discountEl.textContent = '';
                     }
-                    showToast('Chưa có báo giá', error?.response?.data?.message || 'Vui lòng tải lại giỏ hàng.');
+                    showToast('Chưa có báo giá', errMsg || 'Vui lòng tải lại giỏ hàng.');
                 }
                 return null;
             }
@@ -110,7 +105,8 @@ export default function CartEnd() {
             }
 
             // Remaining balance
-            const remainingBalance = Math.max(0, userWalletBalance - total);
+            const safeWalletBalance = Number(userWalletBalance || 0);
+            const remainingBalance = Math.max(0, safeWalletBalance - total);
 
             // Update DOM badges and counts
             const headerCartBadge = document.getElementById('header-cart-badge');
@@ -126,15 +122,16 @@ export default function CartEnd() {
             if (subtotalCountTextEl) subtotalCountTextEl.textContent = selectedItemsCount;
 
             // Summary values
+            const subtotalDisplay = Math.round(subtotal);
             const subtotalEl = document.getElementById('summary-subtotal');
-            if (subtotalEl) subtotalEl.textContent = subtotal;
+            if (subtotalEl) subtotalEl.textContent = subtotalDisplay;
 
             const tierLabelEl = document.getElementById('summary-tier-label');
             if (tierLabelEl) {
                 tierLabelEl.textContent = `Ưu đãi ${userTierName} (-${userTierDiscountPercent}%):`;
             }
             const roundedTierDiscount = Math.round(tierDiscount);
-            const roundedDiscount = Math.round(discount);
+            const roundedDiscount = currentQuote ? Math.max(0, subtotalDisplay - total) : Math.round(discount);
             const tierValEl = document.getElementById('summary-tier-val');
             if (tierValEl) {
                 tierValEl.textContent = roundedTierDiscount > 0 ? `-${roundedTierDiscount} Khoai` : (userTierDiscountPercent > 0 ? `-${userTierDiscountPercent}%` : 'Đã kích hoạt');
@@ -150,10 +147,10 @@ export default function CartEnd() {
             if (remainingBalanceEl) remainingBalanceEl.textContent = remainingBalance.toLocaleString();
 
             const walletBalanceDisplayEl = document.getElementById('wallet-balance-display');
-            if (walletBalanceDisplayEl) walletBalanceDisplayEl.textContent = userWalletBalance.toLocaleString();
+            if (walletBalanceDisplayEl) walletBalanceDisplayEl.textContent = safeWalletBalance.toLocaleString();
 
             const userKhoaiNavEl = document.getElementById('user-khoai-nav');
-            if (userKhoaiNavEl) userKhoaiNavEl.textContent = userWalletBalance.toLocaleString();
+            if (userKhoaiNavEl) userKhoaiNavEl.textContent = safeWalletBalance.toLocaleString();
 
             // Select all checkbox state
             const checkAllEl = document.getElementById('check-all');
@@ -187,7 +184,7 @@ export default function CartEnd() {
                     hasItemsWrapperEl.classList.remove('hidden');
                 }
                 if (checkoutBtnEl) {
-                    checkoutBtnEl.disabled = selectedItemsCount === 0 || !currentQuote;
+                    checkoutBtnEl.disabled = selectedItemsCount === 0;
                     checkoutBtnEl.classList.toggle('opacity-50', selectedItemsCount === 0);
                     checkoutBtnEl.classList.toggle('cursor-not-allowed', selectedItemsCount === 0);
                 }
@@ -290,16 +287,16 @@ export default function CartEnd() {
                 if (msgEl) msgEl.innerHTML = `Bạn có chắc chắn muốn xóa <b>${targetItems.length} tác phẩm đã chọn</b> khỏi giỏ hàng? Bạn có thể tìm lại và thêm lại sách bất cứ lúc nào.`;
             } else {
                 if (titleEl) titleEl.textContent = 'Xác Nhận Xóa Tác Phẩm?';
-                if (msgEl) msgEl.innerHTML = `Bạn có chắc chắn muốn xóa tác phẩm <b>"${targetItems[0].title}"</b> khỏi giỏ hàng?`;
+                if (msgEl) msgEl.innerHTML = `Bạn có chắc chắn muốn xóa tác phẩm <b>"${escapeHtml(targetItems[0].title)}"</b> khỏi giỏ hàng?`;
             }
 
             if (previewListEl) {
                 previewListEl.innerHTML = targetItems.map(item => `
                     <div class="flex items-center gap-3 p-2 rounded-lg bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border">
-                        <img src="${item.cover}" alt="${item.title}" class="w-8 h-11 object-cover rounded shadow-sm shrink-0">
+                        <img src="${escapeHtml(safeCoverUrl(item.cover))}" alt="${escapeHtml(item.title)}" class="w-8 h-11 object-cover rounded shadow-sm shrink-0">
                         <div class="flex-1 min-w-0">
-                            <div class="font-bold text-ink dark:text-night-text truncate text-xs">${item.title}</div>
-                            <div class="text-[10px] text-ink-muted dark:text-night-muted">${item.author} • ${item.days} ngày</div>
+                            <div class="font-bold text-ink dark:text-night-text truncate text-xs">${escapeHtml(item.title)}</div>
+                            <div class="text-[10px] text-ink-muted dark:text-night-muted">${escapeHtml(item.author)} • ${item.days} ngày</div>
                         </div>
                         <div class="font-bold text-xs text-wine dark:text-gold shrink-0 text-right">
                             ${item.price} Khoai
@@ -330,59 +327,66 @@ export default function CartEnd() {
 
         async function confirmDeleteExecution() {
             if (!pendingDeleteTarget) return;
+            let failedDeletes = 0;
 
             if (pendingDeleteTarget === 'selected') {
                 const selectedItems = cartItems.filter(i => i.selected);
-                const count = selectedItems.length;
+                const removedIds = new Set();
                 for (const item of selectedItems) {
                     if (item.cartItemId) {
                         try {
                             await axiosInstance.delete(`/api/home/cart/items/${item.cartItemId}`);
                         } catch (err) {
+                            failedDeletes++;
                             console.error('Lỗi khi xóa cart item từ server:', item.cartItemId, err);
+                            continue;
                         }
                     }
+                    removedIds.add(item.id);
                     const cardEl = document.querySelector(`[data-item-id="${item.id}"]`);
-                    if (cardEl) {
-                        cardEl.style.transition = 'all 0.3s ease';
-                        cardEl.style.opacity = '0';
-                        cardEl.style.transform = 'scale(0.95)';
-                        setTimeout(() => cardEl.remove(), 250);
-                    }
+                    if (cardEl) cardEl.remove();
                 }
-                cartItems = cartItems.filter(i => !i.selected);
-                setTimeout(() => recalculateCart(), 260);
+                cartItems = cartItems.filter(i => !removedIds.has(i.id));
+                recalculateCart();
                 window.dispatchEvent(new Event('halm-cart-updated'));
-                showToast('Đã xóa thành công', `Đã loại bỏ ${count} tác phẩm đã chọn khỏi giỏ hàng.`);
+                if (removedIds.size > 0) {
+                    showToast('Đã xóa thành công', `Đã loại bỏ ${removedIds.size} tác phẩm khỏi giỏ hàng.`);
+                }
+                if (failedDeletes > 0) {
+                    showToast('Chưa xóa hết', `Có ${failedDeletes} mục không xóa được. Vui lòng thử lại.`, 'warning');
+                }
             } else {
                 const itemId = pendingDeleteTarget;
                 const itemIndex = cartItems.findIndex(i => i.id === itemId);
                 if (itemIndex > -1) {
                     const item = cartItems[itemIndex];
                     const deletedName = item.title;
+                    let ok = true;
                     if (item.cartItemId) {
                         try {
                             await axiosInstance.delete(`/api/home/cart/items/${item.cartItemId}`);
                         } catch (err) {
+                            ok = false;
+                            failedDeletes++;
                             console.error('Lỗi khi xóa cart item từ server:', item.cartItemId, err);
+                            showToast('Lỗi', err?.response?.data?.message || 'Không thể xóa sách khỏi giỏ hàng.');
                         }
                     }
-                    cartItems.splice(itemIndex, 1);
-                    const cardEl = document.querySelector(`[data-item-id="${itemId}"]`);
-                    if (cardEl) {
-                        cardEl.style.transition = 'all 0.3s ease';
-                        cardEl.style.opacity = '0';
-                        cardEl.style.transform = 'scale(0.95)';
-                        setTimeout(() => cardEl.remove(), 250);
+                    if (ok) {
+                        cartItems.splice(itemIndex, 1);
+                        const cardEl = document.querySelector(`[data-item-id="${itemId}"]`);
+                        if (cardEl) cardEl.remove();
+                        recalculateCart();
+                        window.dispatchEvent(new Event('halm-cart-updated'));
+                        showToast('Đã xóa', `Đã loại bỏ "${escapeHtml(deletedName)}" khỏi giỏ hàng.`);
                     }
-                    setTimeout(() => recalculateCart(), 260);
-                    window.dispatchEvent(new Event('halm-cart-updated'));
-                    showToast('Đã xóa', `Đã loại bỏ "${deletedName}" khỏi giỏ hàng.`);
                 }
             }
 
             closeDeleteConfirmModal();
-            void loadCartFromServer();
+            if (failedDeletes > 0) {
+                void loadCartFromServer();
+            }
         }
 
         function deleteSingleItem(itemId) {
@@ -412,7 +416,7 @@ export default function CartEnd() {
                 return;
             }
 
-            const serverCartItemId = typeof recId === 'number' || (!isNaN(Number(recId)) && !String(recId).startsWith('rec-') && !String(recId).startsWith('book-rec-')) ? Number(recId) : null;
+            const serverCartItemId = metadata.serverCartItemId ?? (typeof recId === 'number' || (!isNaN(Number(recId)) && !String(recId).startsWith('rec-') && !String(recId).startsWith('book-rec-')) ? Number(recId) : null);
             const newId = recId ? String(recId) : `book-rec-${Date.now()}`;
             const targetBookId = originalBookId || (String(recId).startsWith('rec-') ? String(recId).replace('rec-', '') : String(recId));
             const newItem = {
@@ -438,7 +442,8 @@ export default function CartEnd() {
                     price: price
                 }).then(async (res) => {
                     const stored = await axiosInstance.get('/api/home/cart/items');
-                    const row = stored.data.find(i => i.bookId === targetBookId);
+                    const rows = Array.isArray(stored.data) ? stored.data : [];
+                    const row = rows.find(i => i.bookId === targetBookId);
                     if (row) { newItem.cartItemId = row.cartItemId; newItem.offerId = row.offerId || null; newItem.price = row.priceKhoai; }
                     recalculateCart();
                     if (res.data?.cartItemId) {
@@ -451,16 +456,20 @@ export default function CartEnd() {
             // Append card to DOM
             const container = document.getElementById('cart-items-container');
             if (container) {
+                const safeNewId = escapeHtml(newId);
+                const safeBookId = escapeHtml(targetBookId);
+                const safeCover = escapeHtml(safeCoverUrl(cover));
+                const safeCategory = escapeHtml(category);
                 const cardHTML = `
-                    <div class="cart-item-card p-4 sm:p-5 rounded-2xl bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border shadow-sm hover:shadow-md transition-all relative group animate-fadeIn" data-item-id="${newId}" data-price="${price}" data-duration="${rentalDays}">
+                    <div class="cart-item-card p-4 sm:p-5 rounded-2xl bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border shadow-sm hover:shadow-md transition-all relative group animate-fadeIn" data-item-id="${safeNewId}" data-price="${price}" data-duration="${rentalDays}">
                         <div class="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5">
                             <div class="flex items-center pt-1 sm:pt-0 shrink-0">
-                                <input type="checkbox" checked onchange="handleItemCheckboxChange('${newId}')" class="luxury-checkbox item-checkbox" data-target="${newId}">
+                                <input type="checkbox" checked onchange="handleItemCheckboxChange('${safeNewId}')" class="luxury-checkbox item-checkbox" data-target="${safeNewId}">
                             </div>
                             <div class="relative w-20 sm:w-24 aspect-[2/3] rounded-xl overflow-hidden border border-paper-border dark:border-night-border shrink-0 shadow-md bg-night-card cart-book-cover">
-                                <img src="${cover || '/logo.png'}" alt="${escapeHtml(title)}" class="w-full h-full object-cover rounded-xl group-hover:scale-105 transition-transform duration-500" onerror="this.onerror=null;this.src='/logo.png'">
+                                <img src="${safeCover}" alt="${escapeHtml(title)}" class="w-full h-full object-cover rounded-xl group-hover:scale-105 transition-transform duration-500" onerror="this.onerror=null;this.src='/logo.png'">
                                 <span class="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur text-white text-[9px] font-metadata font-bold uppercase">
-                                    ${category}
+                                    ${safeCategory}
                                 </span>
                             </div>
                             <div class="flex-1 min-w-0 space-y-2">
@@ -482,8 +491,10 @@ export default function CartEnd() {
                                         <i class="ph-bold ph-calendar text-sm text-wine dark:text-gold"></i> Thời hạn thuê:
                                     </span>
                                     <div class="relative">
-                                        <select ${newItem.offerId ? 'disabled' : ''} onchange="updateItemDuration('${newId}', this.value)" class="appearance-none pl-3 pr-8 py-1.5 rounded-lg text-xs font-metadata font-bold bg-paper-200/80 dark:bg-night-surface border border-paper-border dark:border-night-border text-ink dark:text-night-text focus:outline-none focus:border-wine dark:focus:border-gold cursor-pointer transition-colors shadow-sm">
-                                            ${policy.plans.filter(p => p.active || p.key === String(planKey)).map(p => `<option value="${p.durationDays}|${rentalPlanPrice(p, bookPrice)}|${p.key}" ${p.key === String(planKey) ? 'selected' : ''} ${p.active ? '' : 'disabled'}>${escapeHtml(p.label)} (${rentalPlanPrice(p, bookPrice)} Khoai)${p.active ? '' : ' · Tạm ngừng'}</option>`).join('')}
+                                        <select ${newItem.offerId ? 'disabled' : ''} onchange="updateItemDuration('${safeNewId}', this.value)" class="appearance-none pl-3 pr-8 py-1.5 rounded-lg text-xs font-metadata font-bold bg-paper-200/80 dark:bg-night-surface border border-paper-border dark:border-night-border text-ink dark:text-night-text focus:outline-none focus:border-wine dark:focus:border-gold cursor-pointer transition-colors shadow-sm">
+                                            ${Array.isArray(policy?.plans) && policy.plans.length > 0
+                                                ? policy.plans.filter(p => p.active || p.key === String(planKey)).map(p => `<option value="${p.durationDays}|${rentalPlanPrice(p, bookPrice)}|${p.key}" ${p.key === String(planKey) ? 'selected' : ''} ${p.active ? '' : 'disabled'}>${escapeHtml(p.label)} (${rentalPlanPrice(p, bookPrice)} Khoai)${p.active ? '' : ' · Tạm ngừng'}</option>`).join('')
+                                                : `<option value="${rentalDays}|${price}|${escapeHtml(planKey)}" selected>${planKey === 'forever' ? 'Mua đứt' : `${rentalDays} ngày`} (${price} Khoai)</option>`}
                                         </select>
                                         <i class="ph-bold ph-caret-down text-xs text-ink-muted dark:text-night-muted absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
                                     </div>
@@ -492,16 +503,16 @@ export default function CartEnd() {
                             <div class="w-full sm:w-auto flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-3 pt-3 sm:pt-0 border-t sm:border-t-0 border-paper-border dark:border-night-border shrink-0">
                                 <div class="text-left sm:text-right">
                                     <div class="font-display font-black text-lg sm:text-xl text-wine dark:text-gold flex items-center sm:justify-end gap-1">
-                                        <span id="price-${newId}">${price}</span>
+                                        <span id="price-${safeNewId}">${price}</span>
                                         <span class="text-xs font-metadata font-extrabold uppercase text-gold">Khoai <i class="ph-fill ph-coins"></i></span>
                                     </div>
                                     <div class="text-[10px] font-metadata text-ink-muted dark:text-night-muted">Gia hạn tự động: Tắt</div>
                                 </div>
                                 <div class="flex items-center gap-2">
-                                    <button type="button" onclick="openBookPreview('generic')" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-paper-border dark:border-night-border hover:bg-paper-200 dark:hover:bg-night-surface text-xs font-metadata font-bold text-ink dark:text-night-text transition-colors">
+                                    <button type="button" onclick="window.previewCartBook('${safeBookId}')" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-paper-border dark:border-night-border hover:bg-paper-200 dark:hover:bg-night-surface text-xs font-metadata font-bold text-ink dark:text-night-text transition-colors cursor-pointer">
                                         <i class="ph-bold ph-book-open text-xs"></i> <span>Đọc thử</span>
                                     </button>
-                                    <button type="button" onclick="deleteSingleItem('${newId}')" class="p-1.5 rounded-lg border border-paper-border dark:border-night-border hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-600 dark:text-rose-400 transition-colors">
+                                    <button type="button" onclick="deleteSingleItem('${safeNewId}')" class="p-1.5 rounded-lg border border-paper-border dark:border-night-border hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-600 dark:text-rose-400 transition-colors cursor-pointer">
                                         <i class="ph-bold ph-trash text-sm"></i>
                                     </button>
                                 </div>
@@ -516,8 +527,10 @@ export default function CartEnd() {
                 }
             }
 
-            recalculateCart();
-            showToast('Đã thêm thành công', `Đã thêm "${escapeHtml(title)}" vào giỏ hàng.`);
+            if (!metadata.silent) {
+                recalculateCart();
+                showToast('Đã thêm thành công', `Đã thêm "${escapeHtml(title)}" vào giỏ hàng.`);
+            }
         }
 
         // --- 7. COUPON SYSTEM ---
@@ -643,7 +656,7 @@ export default function CartEnd() {
             } finally {
                 if (checkoutBtn) {
                     checkoutBtn.disabled = false;
-                    checkoutBtn.innerText = 'Xác Nhận Thuê Sách Ngay';
+                    checkoutBtn.innerHTML = '<span>Xác Nhận Thuê Sách Ngay</span><i class="ph-bold ph-arrow-right group-hover:translate-x-1 transition-transform"></i>';
                 }
             }
         }
@@ -785,7 +798,7 @@ export default function CartEnd() {
                         <i class="ph-bold ${isUser ? 'ph-user' : 'ph-sparkle'}"></i>
                     </div>
                     <div class="p-3 rounded-2xl ${isUser ? 'rounded-tr-sm bg-wine text-white' : 'rounded-tl-sm bg-paper-200 dark:bg-night-surface text-ink dark:text-night-text'} leading-relaxed max-w-[80%]">
-                        ${text}
+                        ${escapeHtml(text)}
                     </div>
                 </div>
             `;
@@ -798,7 +811,7 @@ export default function CartEnd() {
         const navbar = document.getElementById('navbar');
         const btnScrollToTop = document.getElementById('btnScrollToTop');
 
-        window.addEventListener('scroll', () => {
+        const handleScroll = () => {
             const scrollY = window.scrollY;
             if (scrollY > 30) {
                 navbar?.classList.add('glass-nav', 'shadow-sm');
@@ -815,12 +828,14 @@ export default function CartEnd() {
                     btnScrollToTop.classList.remove('visible');
                 }
             }
-        });
+        };
+        window.addEventListener('scroll', handleScroll);
 
+        const handleScrollTopClick = () => {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
         if (btnScrollToTop) {
-            btnScrollToTop.addEventListener('click', () => {
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-            });
+            btnScrollToTop.addEventListener('click', handleScrollTopClick);
         }
 
         // Dynamic synchronization of Cart Toolbar Width with Book Card Width
@@ -837,10 +852,12 @@ export default function CartEnd() {
             }
         }
 
+        let resizeObserver = null;
         if (window.ResizeObserver) {
             const scrollWrapper = document.getElementById('cart-items-scroll-wrapper');
             if (scrollWrapper) {
-                new ResizeObserver(() => syncCartToolbarWidth()).observe(scrollWrapper);
+                resizeObserver = new ResizeObserver(() => syncCartToolbarWidth());
+                resizeObserver.observe(scrollWrapper);
             }
         }
         window.addEventListener('resize', syncCartToolbarWidth);
@@ -848,71 +865,73 @@ export default function CartEnd() {
 
         const cartScrollWrapper = document.getElementById('cart-items-scroll-wrapper');
         const toolbar = document.getElementById('cart-toolbar');
-        if (cartScrollWrapper) {
-            cartScrollWrapper.addEventListener('wheel', (e) => {
-                if (Math.abs(e.deltaY) === 0) return;
+        const handleWheel = (e) => {
+            if (Math.abs(e.deltaY) === 0) return;
 
-                const delta = e.deltaY;
-                const tbRect = toolbar ? toolbar.getBoundingClientRect() : { bottom: 0 };
-                const wrapRect = cartScrollWrapper.getBoundingClientRect();
-                const currentScroll = cartScrollWrapper.scrollTop;
-                const maxScroll = Math.max(0, cartScrollWrapper.scrollHeight - cartScrollWrapper.clientHeight);
+            const delta = e.deltaY;
+            const tbRect = toolbar ? toolbar.getBoundingClientRect() : { bottom: 0 };
+            const wrapRect = cartScrollWrapper.getBoundingClientRect();
+            const currentScroll = cartScrollWrapper.scrollTop;
+            const maxScroll = Math.max(0, cartScrollWrapper.scrollHeight - cartScrollWrapper.clientHeight);
 
-                if (delta > 0) { // === CUỘN XUỐNG ===
-                    // 1. Phía trên: nếu toolbar chưa cuộn qua navbar -> cuộn trang chính xuống
-                    if (tbRect.bottom > 85) {
-                        window.scrollBy({ top: delta, behavior: 'instant' });
-                        e.preventDefault();
-                        return;
-                    }
-
-                    // 2. Tại vị trí đọc giỏ hàng: ưu tiên cuộn danh sách sách bên trong
-                    if (currentScroll < maxScroll - 1) {
-                        cartScrollWrapper.scrollTop = Math.min(maxScroll, currentScroll + delta);
-                        e.preventDefault();
-                        return;
-                    }
-
-                    // 3. Danh sách đã chạm đáy: cuộn tiếp trang chính xuống danh mục bên dưới
+            if (delta > 0) { // === CUỘN XUỐNG ===
+                // 1. Phía trên: nếu toolbar chưa cuộn qua navbar -> cuộn trang chính xuống
+                if (tbRect.bottom > 85) {
                     window.scrollBy({ top: delta, behavior: 'instant' });
                     e.preventDefault();
-
-                } else if (delta < 0) { // === CUỘN LÊN ===
-                    // 1. Phía dưới: nếu top của giỏ hàng bị đẩy qua navbar (đang ở dưới cùng) -> cuộn trang chính lên trước!
-                    if (wrapRect.top < 65) {
-                        window.scrollBy({ top: delta, behavior: 'instant' });
-                        e.preventDefault();
-                        return;
-                    }
-
-                    // 2. Tại vị trí đọc giỏ hàng: ưu tiên cuộn danh sách sách lên cho đến khi về đầu
-                    if (currentScroll > 1) {
-                        cartScrollWrapper.scrollTop = Math.max(0, currentScroll + delta);
-                        e.preventDefault();
-                        return;
-                    }
-
-                    // 3. Danh sách đã về đầu: cuộn tiếp trang chính lên hiển thị toolbar & header
-                    window.scrollBy({ top: delta, behavior: 'instant' });
-                    e.preventDefault();
+                    return;
                 }
-            }, { passive: false });
+
+                // 2. Tại vị trí đọc giỏ hàng: ưu tiên cuộn danh sách sách bên trong
+                if (currentScroll < maxScroll - 1) {
+                    cartScrollWrapper.scrollTop = Math.min(maxScroll, currentScroll + delta);
+                    e.preventDefault();
+                    return;
+                }
+
+                // 3. Danh sách đã chạm đáy: cuộn tiếp trang chính xuống danh mục bên dưới
+                window.scrollBy({ top: delta, behavior: 'instant' });
+                e.preventDefault();
+
+            } else if (delta < 0) { // === CUỘN LÊN ===
+                // 1. Phía dưới: nếu top của giỏ hàng bị đẩy qua navbar (đang ở dưới cùng) -> cuộn trang chính lên trước!
+                if (wrapRect.top < 65) {
+                    window.scrollBy({ top: delta, behavior: 'instant' });
+                    e.preventDefault();
+                    return;
+                }
+
+                // 2. Tại vị trí đọc giỏ hàng: ưu tiên cuộn danh sách sách lên cho đến khi về đầu
+                if (currentScroll > 1) {
+                    cartScrollWrapper.scrollTop = Math.max(0, currentScroll + delta);
+                    e.preventDefault();
+                    return;
+                }
+
+                // 3. Danh sách đã về đầu: cuộn tiếp trang chính lên hiển thị toolbar & header
+                window.scrollBy({ top: delta, behavior: 'instant' });
+                e.preventDefault();
+            }
+        };
+        if (cartScrollWrapper) {
+            cartScrollWrapper.addEventListener('wheel', handleWheel, { passive: false });
         }
 
         // Mobile Drawer toggle
         const mobileBtn = document.getElementById('mobile-menu-btn');
         const mobileDrawer = document.getElementById('mobile-drawer');
+        const handleMobileToggle = () => {
+            mobileDrawer?.classList.toggle('hidden');
+        };
         if (mobileBtn && mobileDrawer) {
-            mobileBtn.addEventListener('click', () => {
-                mobileDrawer.classList.toggle('hidden');
-            });
+            mobileBtn.addEventListener('click', handleMobileToggle);
         }
 
         // Search trigger
         function handleHeaderSearch() {
             const query = document.getElementById('header-search-input')?.value.trim();
             if (query) {
-                showToast('Tìm kiếm', `Đang tìm kiếm sách: "${query}"...`);
+                showToast('Tìm kiếm', `Đang tìm kiếm sách: "${escapeHtml(query)}"...`);
             }
         }
 
@@ -948,17 +967,19 @@ export default function CartEnd() {
         }
 
         // Global listeners for modals
-        document.addEventListener('keydown', (e) => {
+        const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 closeDeleteConfirmModal();
                 closeCheckoutModal();
                 closeBookPreview();
             }
-        });
+        };
+        document.addEventListener('keydown', handleKeyDown);
 
         async function fetchUserInfo() {
             try {
                 const res = await axiosInstance.get('/api/home/customer/info');
+                if (!isMounted) return;
                 if (res.data) {
                     userCustomerId = res.data.customer_id || res.data.customerId || '';
                     userWalletBalance = Number(res.data.potatoBalance ?? res.data.khoai ?? res.data.walletBalance ?? 0);
@@ -979,16 +1000,26 @@ export default function CartEnd() {
             }
         }
 
-        async function loadCartFromServer() {
+        async function loadCartFromServer(retryCount = 0) {
             try {
-                policy = await getCommercePolicy();
-                const response = await axiosInstance.get('/api/home/cart/items');
+                const [policyData, response] = await Promise.all([
+                    getCommercePolicy().catch(() => null),
+                    axiosInstance.get('/api/home/cart/items'),
+                ]);
+                if (!isMounted) return;
+                policy = policyData;
                 const items = Array.isArray(response.data) ? response.data : [];
                 cartItems = [];
+                quoteKey = '';
+                serverQuote = null;
                 const container = document.getElementById('cart-items-container');
                 if (container) container.innerHTML = '';
 
                 items.forEach((item) => {
+                    const rawPlan = String(item.planKey || '').trim().toLowerCase();
+                    const normalizedPlan = ['36500', '9999', '99999'].includes(rawPlan)
+                        ? 'forever'
+                        : (rawPlan || (Number(item.rentalDays) >= 3650 ? 'forever' : String(item.rentalDays || 7)));
                     addRecommendedBook(
                         item.cartItemId || item.bookId,
                         item.bookName || item.title || 'Sách',
@@ -996,112 +1027,110 @@ export default function CartEnd() {
                         item.imgUrl || item.cover || '/logo.png',
                         item.selectedPrice ?? item.rentPrice ?? item.price ?? 0,
                         item.category || 'Sách',
-                        item.rentalDays ?? (item.planKey === 'forever' ? 99999 : Number(item.planKey) || 7),
-                        item.planKey || '7',
-                        item.bookId, item.rentPrice, { offerId: item.offerId, offerName: item.offerName }
+                        item.rentalDays ?? (normalizedPlan === 'forever' ? 36500 : Number(normalizedPlan) || 7),
+                        normalizedPlan,
+                        item.bookId,
+                        item.rentPrice,
+                        {
+                            offerId: item.offerId,
+                            offerName: item.offerName,
+                            serverCartItemId: item.cartItemId,
+                            silent: true,
+                        }
                     );
                 });
                 recalculateCart();
+                if (items.length > 0 && items.every(i => i.cartItemId)) {
+                    clearTimeout(quoteTimer);
+                    try {
+                        await refreshQuote(true);
+                    } catch (quoteErr) {
+                        console.warn('Không thể lấy báo giá giỏ hàng:', quoteErr);
+                    }
+                }
             } catch (error) {
+                if (!isMounted) return;
+                if (retryCount < 1 && error?.response?.status !== 401) {
+                    setTimeout(() => {
+                        if (isMounted) void loadCartFromServer(retryCount + 1);
+                    }, 350);
+                    return;
+                }
                 console.error('Không thể tải giỏ hàng từ máy chủ:', error);
                 cartItems = [];
                 recalculateCart();
+                const hasItemsWrapper = document.getElementById('cart-has-items-wrapper');
+                const emptyState = document.getElementById('cart-empty-state');
+                const container = document.getElementById('cart-items-container');
+                const detailMsg = error?.response?.status === 401
+                    ? 'Vui lòng đăng nhập lại để xem giỏ hàng của bạn.'
+                    : (error?.response?.data?.message || 'Không thể tải dữ liệu giỏ hàng lúc này.');
+                if (hasItemsWrapper && container) {
+                    hasItemsWrapper.classList.remove('hidden');
+                    if (emptyState) { emptyState.classList.add('hidden'); emptyState.classList.remove('flex'); }
+                    container.innerHTML = `
+                        <div class="p-8 rounded-2xl bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border text-center space-y-4">
+                            <p class="text-sm font-bold text-ink dark:text-night-text">${escapeHtml(detailMsg)}</p>
+                            <button type="button" onclick="window.reloadCartFromServer && window.reloadCartFromServer()" class="px-5 py-2.5 rounded-xl bg-wine dark:bg-gold text-white dark:text-night-bg text-xs font-bold cursor-pointer">
+                                Thử tải lại giỏ hàng
+                            </button>
+                        </div>
+                    `;
+                }
             } finally {
-                loadRecommendations();
+                if (isMounted) loadRecommendations();
             }
         }
 
         // --- 13. RECOMMENDATION & TRENDING RENT-TOGETHER SYSTEM ---
-        const CURATED_TRENDING_BOOKS = [
-            {
-                book_id: 'B0001',
-                bookName: 'Nhà Giả Kim',
-                author: 'Paulo Coelho',
-                img_url: 'https://covers.openlibrary.org/b/id/10522444-L.jpg',
-                rent_price: 9,
-                category_name: 'Tiểu thuyết',
-                rating: '4.9',
-                readCount: 154,
-                description: 'Hành trình theo đuổi giấc mơ và lắng nghe trái tim của cậu bé chăn cừu Santiago.'
-            },
-            {
-                book_id: 'B0002',
-                bookName: 'Đắc Nhân Tâm',
-                author: 'Dale Carnegie',
-                img_url: 'https://covers.openlibrary.org/b/id/8225266-L.jpg',
-                rent_price: 9,
-                category_name: 'Kỹ năng sống',
-                rating: '5.0',
-                readCount: 142,
-                description: 'Nghệ thuật thu phục lòng người và xây dựng mối quan hệ tốt đẹp.'
-            },
-            {
-                book_id: 'B0003',
-                bookName: 'Mắt Biếc',
-                author: 'Nguyễn Nhật Ánh',
-                img_url: 'https://images.unsplash.com/photo-1512820790803-83ca734da794?auto=format&fit=crop&w=600&q=80',
-                rent_price: 9,
-                category_name: 'Văn học',
-                rating: '4.8',
-                readCount: 128,
-                description: 'Câu chuyện tình yêu tuổi học trò đầy tiếc nuối của Ngạn và Hà Lan.'
-            },
-            {
-                book_id: 'B0004',
-                bookName: 'Hoàng Tử Bé',
-                author: 'Antoine de Saint-Exupéry',
-                img_url: 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=600&q=80',
-                rent_price: 9,
-                category_name: 'Kinh điển',
-                rating: '4.9',
-                readCount: 115,
-                description: 'Một cái nhìn trong trẻo về tình bạn, tình yêu và ý nghĩa cuộc sống qua đôi mắt trẻ thơ.'
-            },
-            {
-                book_id: 'B0005',
-                bookName: 'Cây Cam Ngọt Của Tôi',
-                author: 'José Mauro de Vasconcelos',
-                img_url: 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&w=600&q=80',
-                rent_price: 9,
-                category_name: 'Văn học',
-                rating: '5.0',
-                readCount: 98,
-                description: 'Câu chuyện cảm động về nỗi đau và tình thương của cậu bé Zezé năm tuổi.'
-            },
-            {
-                book_id: 'B0006',
-                bookName: 'Tôi Thấy Hoa Vàng Trên Cỏ Xanh',
-                author: 'Nguyễn Nhật Ánh',
-                img_url: 'https://images.unsplash.com/photo-1532012164546-f432f2e3edd4?auto=format&fit=crop&w=600&q=80',
-                rent_price: 9,
-                category_name: 'Tuổi học trò',
-                rating: '4.8',
-                readCount: 89,
-                description: 'Những mảnh ký ức ấu thơ mộc mạc nơi làng quê Việt Nam thanh bình.'
-            }
-        ];
-
-        let recommendedBooksCache = [...CURATED_TRENDING_BOOKS];
+        let recommendedBooksCache = [];
 
         function renderRecommendedShelf(books) {
             const shelfContainer = document.getElementById('trending-cart-shelf');
             if (!shelfContainer) return;
 
-            let displayBooks = (books && books.length > 0) ? books.slice(0, 6) : CURATED_TRENDING_BOOKS.slice(0, 6);
+            const displayBooks = Array.isArray(books) ? books.slice(0, 6) : [];
+            if (displayBooks.length === 0) {
+                shelfContainer.innerHTML = `
+                    <div class="w-full py-8 text-center text-xs font-metadata text-ink-muted dark:text-night-muted">
+                        Hiện chưa có gợi ý sách phù hợp từ hệ thống.
+                    </div>
+                `;
+                return;
+            }
 
             const cartBookIds = new Set(cartItems.map(i => String(i.bookId || i.id)));
 
             const cardsHTML = displayBooks.map((book, idx) => {
                 const bookId = String(book.book_id);
+                const safeBookId = escapeHtml(bookId);
+                const encodedBookId = encodeURIComponent(bookId);
                 const title = book.bookName;
                 const author = book.author;
-                const cover = book.img_url;
+                const cover = safeCoverUrl(book.img_url);
                 const price = (book.rent_price !== undefined && book.rent_price !== null) ? book.rent_price : 9;
                 const category = book.category_name || 'Văn học';
                 const rating = book.rating || '5.0';
                 const readCount = book.readCount || (120 - idx * 7);
                 const isInCart = cartBookIds.has(bookId);
                 const isOwnedForever = ownedForeverBookIds.has(bookId);
+
+                let rankBadge = '';
+                let rankBorder = 'border-paper-border dark:border-night-border';
+                let rankGlow = '';
+                if (idx === 0) {
+                    rankBadge = `<div class="absolute -top-2.5 -left-2 z-20 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-metadata font-black text-[10px] tracking-wider shadow-lg shadow-amber-500/40 border border-yellow-100"><span>👑</span><span>TOP 1</span></div>`;
+                    rankBorder = 'border-amber-400/80 ring-1 ring-amber-400/30';
+                    rankGlow = 'shadow-[0_4px_20px_rgba(245,158,11,0.18)]';
+                } else if (idx === 1) {
+                    rankBadge = `<div class="absolute -top-2.5 -left-2 z-20 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-slate-200 via-gray-100 to-slate-300 text-slate-900 font-metadata font-black text-[10px] tracking-wider shadow-lg shadow-slate-400/30 border border-white"><span>🥈</span><span>TOP 2</span></div>`;
+                    rankBorder = 'border-slate-300 dark:border-slate-400/60 ring-1 ring-slate-300/30';
+                } else if (idx === 2) {
+                    rankBadge = `<div class="absolute -top-2.5 -left-2 z-20 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-700 via-amber-600 to-orange-700 text-white font-metadata font-black text-[10px] tracking-wider shadow-lg shadow-orange-900/30 border border-amber-300/50"><span>🥉</span><span>TOP 3</span></div>`;
+                    rankBorder = 'border-amber-600/60 dark:border-amber-600/60 ring-1 ring-amber-600/30';
+                } else {
+                    rankBadge = `<div class="absolute -top-2 -left-1.5 z-20 flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-black/80 dark:bg-black/90 backdrop-blur-md text-amber-300 font-metadata font-black text-[9px] border border-amber-500/40 shadow"><span>🔥</span><span>#${idx + 1}</span></div>`;
+                }
 
                 // Button CTA state
                 const actionButtonHTML = isInCart ? `
@@ -1113,31 +1142,31 @@ export default function CartEnd() {
                         <i class="ph-bold ph-seal-check text-xs"></i> <span>Đã Sở Hữu</span>
                     </button>
                 ` : `
-                    <button type="button" onclick="window.handleQuickRentTogether('${bookId}')" id="btn-rent-${bookId}" class="w-full py-1.5 px-2 rounded-xl bg-wine hover:bg-wine-light text-white dark:bg-gold dark:hover:bg-gold-light dark:text-night-bg font-metadata font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-sm hover:shadow-md transition-all active:scale-95 cursor-pointer">
+                    <button type="button" onclick="window.handleQuickRentTogether('${safeBookId}')" id="btn-rent-${safeBookId}" class="w-full py-1.5 px-2 rounded-xl bg-wine hover:bg-wine-light text-white dark:bg-gold dark:hover:bg-gold-light dark:text-night-bg font-metadata font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-sm hover:shadow-md transition-all active:scale-95 cursor-pointer">
                         <i class="ph-bold ph-plus-circle text-xs"></i> <span>+ Thuê Cùng</span>
                     </button>
                 `;
 
                 return `
-                    <div class="trending-cart-card relative shrink-0 snap-start p-3 sm:p-3.5 rounded-2xl bg-paper-surface dark:bg-night-card border ${rankBorder} ${rankGlow} group flex flex-col justify-between hover:-translate-y-2 hover:shadow-xl transition-all duration-300 w-[190px] sm:w-[210px]" data-book-id="${bookId}">
+                    <div class="trending-cart-card relative shrink-0 snap-start p-3 sm:p-3.5 rounded-2xl bg-paper-surface dark:bg-night-card border ${rankBorder} ${rankGlow} group flex flex-col justify-between hover:-translate-y-2 hover:shadow-xl transition-all duration-300 w-[190px] sm:w-[210px]" data-book-id="${safeBookId}">
                         ${rankBadge}
                         <div>
-                            <div class="relative w-full aspect-[2/3] rounded-xl overflow-hidden bg-night-card shadow-md mb-2.5 cursor-pointer" onclick="window.location.href='/chitietsach/${bookId}'">
-                                <img src="${cover}" alt="${title}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" onerror="this.onerror=null;this.src='/logo.png';">
+                            <div class="relative w-full aspect-[2/3] rounded-xl overflow-hidden bg-night-card shadow-md mb-2.5 cursor-pointer" onclick="window.location.href='/chitietsach/${encodedBookId}'">
+                                <img src="${escapeHtml(cover)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" onerror="this.onerror=null;this.src='/logo.png';">
                                 <div class="font-metadata absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-black/75 backdrop-blur-sm text-[9px] text-amber-300 font-bold flex items-center gap-0.5 shadow">
-                                    <i class="ph-fill ph-star text-amber-400"></i> ${rating}
+                                    <i class="ph-fill ph-star text-amber-400"></i> ${escapeHtml(rating)}
                                 </div>
                                 <div class="font-metadata absolute bottom-1.5 inset-x-1.5 px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-sm text-[9px] text-emerald-300 font-medium flex items-center justify-between">
-                                    <span class="flex items-center gap-1"><i class="ph-bold ph-fire text-amber-400"></i> ${readCount} đọc</span>
-                                    <span class="text-[8px] text-gray-300 uppercase truncate max-w-[65px]">${category}</span>
+                                    <span class="flex items-center gap-1"><i class="ph-bold ph-fire text-amber-400"></i> ${escapeHtml(readCount)} đọc</span>
+                                    <span class="text-[8px] text-gray-300 uppercase truncate max-w-[65px]">${escapeHtml(category)}</span>
                                 </div>
                             </div>
                             <div class="space-y-1">
-                                <h4 class="font-display font-bold text-xs sm:text-[13px] text-ink dark:text-night-text line-clamp-1 group-hover:text-wine dark:group-hover:text-gold transition-colors cursor-pointer" title="${title}" onclick="window.location.href='/chitietsach/${bookId}'">
-                                    ${title}
+                                <h4 class="font-display font-bold text-xs sm:text-[13px] text-ink dark:text-night-text line-clamp-1 group-hover:text-wine dark:group-hover:text-gold transition-colors cursor-pointer" title="${escapeHtml(title)}" onclick="window.location.href='/chitietsach/${encodedBookId}'">
+                                    ${escapeHtml(title)}
                                 </h4>
                                 <p class="font-metadata text-[11px] text-ink-muted dark:text-night-muted line-clamp-1">
-                                    ${author}
+                                    ${escapeHtml(author)}
                                 </p>
                             </div>
                         </div>
@@ -1152,11 +1181,11 @@ export default function CartEnd() {
                                         Gói 7 ngày
                                     </span>
                                 </div>
-                                <button type="button" onclick="window.previewRecommendedBook('${bookId}')" class="px-2 py-1 rounded-lg border border-paper-border dark:border-night-border hover:bg-paper-200 dark:hover:bg-night-surface text-[10px] font-metadata font-bold text-ink dark:text-night-text transition-colors flex items-center gap-1" title="Đọc thử trích đoạn">
+                                <button type="button" onclick="window.previewRecommendedBook('${safeBookId}')" class="px-2 py-1 rounded-lg border border-paper-border dark:border-night-border hover:bg-paper-200 dark:hover:bg-night-surface text-[10px] font-metadata font-bold text-ink dark:text-night-text transition-colors flex items-center gap-1 cursor-pointer" title="Đọc thử trích đoạn">
                                     <i class="ph-bold ph-book-open text-xs"></i> <span>Đọc thử</span>
                                 </button>
                             </div>
-                            <div id="action-wrapper-${bookId}">
+                            <div id="action-wrapper-${safeBookId}">
                                 ${actionButtonHTML}
                             </div>
                         </div>
@@ -1205,28 +1234,34 @@ export default function CartEnd() {
                 } catch {}
             }
 
-            if (!fetchedBooks || fetchedBooks.length === 0) {
+            if (!fetchedBooks || fetchedBooks.length < limit) {
                 try {
                     const fallbackRes = await axiosInstance.get('/api/home/books', {
-                        params: { page: 0, size: 10 }
+                        params: { page: 0, size: 20 }
                     });
                     const allBooks = Array.isArray(fallbackRes.data?.content) ? fallbackRes.data.content : (Array.isArray(fallbackRes.data) ? fallbackRes.data : []);
-                    fetchedBooks = allBooks.filter(b => !cartSet.has(String(b.book_id || b.id)) && !ownedForeverBookIds.has(String(b.book_id || b.id)));
+                    const seenIds = new Set((fetchedBooks || []).map(b => String(b.book_id || b.id)));
+                    const extra = allBooks.filter(b => {
+                        const bId = String(b.book_id || b.id);
+                        return !seenIds.has(bId) && !cartSet.has(bId) && !ownedForeverBookIds.has(bId);
+                    });
+                    fetchedBooks = [...(fetchedBooks || []), ...extra];
                 } catch {}
             }
 
             // Chuẩn hóa và làm sạch dữ liệu từ API (loại bỏ sách trong giỏ và sách đã sở hữu vĩnh viễn)
-            let combinedBooks = (fetchedBooks || [])
+            const combinedBooks = (fetchedBooks || [])
                 .filter(b => !cartSet.has(String(b.book_id || b.id)) && !ownedForeverBookIds.has(String(b.book_id || b.id)))
                 .map((b, idx) => {
-                    let rawPrice = (b.rent_price !== undefined && b.rent_price !== null) ? Number(b.rent_price) : 9;
-                    let normalizedPrice = (rawPrice > 0 && rawPrice <= 50) ? Math.round(rawPrice) : 9;
+                    const rawPrice = (b.rent_price !== undefined && b.rent_price !== null) ? Number(b.rent_price) : null;
+                    const normalizedPrice = (rawPrice !== null && rawPrice > 0 && rawPrice <= 50) ? Math.round(rawPrice) : 9;
                     return {
                         book_id: b.book_id || b.id || `rec-${idx}`,
                         bookName: b.bookName || b.title || 'Tác phẩm HALM',
                         author: b.author || 'HALM BOOK',
                         img_url: b.img_url || b.cover || b.img || '/logo.png',
                         rent_price: normalizedPrice,
+                        rawRentPrice: rawPrice,
                         category_name: b.category_name || b.category?.category_name || 'Văn học',
                         readCount: b.readCount || (120 - idx * 7),
                         rating: b.rating || '5.0',
@@ -1234,19 +1269,7 @@ export default function CartEnd() {
                     };
                 });
 
-            // Nếu số lượng sách chưa đủ 6 cuốn, bổ sung từ kho sách CURATED_TRENDING_BOOKS (không lấy sách vĩnh viễn)
-            if (combinedBooks.length < 6) {
-                const existingIds = new Set(combinedBooks.map(b => String(b.book_id)));
-                for (const fallbackBook of CURATED_TRENDING_BOOKS) {
-                    if (combinedBooks.length >= 6) break;
-                    const fId = String(fallbackBook.book_id);
-                    if (!existingIds.has(fId) && !cartSet.has(fId) && !ownedForeverBookIds.has(fId)) {
-                        combinedBooks.push(fallbackBook);
-                        existingIds.add(fId);
-                    }
-                }
-            }
-
+            if (!isMounted) return;
             recommendedBooksCache = combinedBooks.slice(0, 6);
             renderRecommendedShelf(recommendedBooksCache);
         }
@@ -1303,7 +1326,8 @@ export default function CartEnd() {
                     category,
                     rentalDays,
                     planKey,
-                    bookId
+                    bookId,
+                    book.rawRentPrice ?? null
                 );
 
                 window.dispatchEvent(new Event('halm-cart-updated'));
@@ -1335,11 +1359,11 @@ export default function CartEnd() {
                                     <i class="ph-bold ph-info"></i> Giới thiệu tác phẩm:
                                 </span>
                                 <p class="text-xs text-ink-muted dark:text-night-muted leading-relaxed">
-                                    ${book.description || 'Tác phẩm chọn lọc thuộc kho tàng tri thức bản quyền số của HALM BOOK.'}
+                                    ${escapeHtml(book.description || 'Tác phẩm chọn lọc thuộc kho tàng tri thức bản quyền số của HALM BOOK.')}
                                 </p>
                             </div>
                             <p class="font-display font-semibold text-ink dark:text-night-text text-sm">Trích đoạn xem trước:</p>
-                            <p>Chào mừng bạn đến với không gian đọc thử của <b>${book.bookName}</b>. Hệ thống HALM BOOK áp dụng tiêu chuẩn bảo vệ bản quyền số chuẩn quốc tế, cho phép bạn trải nghiệm trích đoạn nguyên bản với chất lượng dàn trang tối ưu.</p>
+                            <p>Chào mừng bạn đến với không gian đọc thử của <b>${escapeHtml(book.bookName)}</b>. Hệ thống HALM BOOK áp dụng tiêu chuẩn bảo vệ bản quyền số chuẩn quốc tế, cho phép bạn trải nghiệm trích đoạn nguyên bản với chất lượng dàn trang tối ưu.</p>
                             <p>Hãy bấm <b>"+ Thuê Cùng"</b> ngay trong giỏ hàng để mở khóa toàn bộ nội dung, tính năng ghi chú thông minh và đồng bộ hóa đa thiết bị với mức chiết khấu hội viên tốt nhất!</p>
                         </div>
                     `;
@@ -1361,6 +1385,7 @@ export default function CartEnd() {
             if (recommendedBooksCache && recommendedBooksCache.length > 0) {
                 recommendedBooksCache.forEach(book => {
                     const bookId = String(book.book_id);
+                    const safeBookId = escapeHtml(bookId);
                     const actionWrapper = document.getElementById(`action-wrapper-${bookId}`);
                     if (actionWrapper) {
                         const isInCart = cartBookIds.has(bookId);
@@ -1372,7 +1397,7 @@ export default function CartEnd() {
                             `;
                         } else {
                             actionWrapper.innerHTML = `
-                                <button type="button" onclick="window.handleQuickRentTogether('${bookId}')" id="btn-rent-${bookId}" class="w-full py-1.5 px-2 rounded-xl bg-wine hover:bg-wine-light text-white dark:bg-gold dark:hover:bg-gold-light dark:text-night-bg font-metadata font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-sm hover:shadow-md transition-all active:scale-95 cursor-pointer">
+                                <button type="button" onclick="window.handleQuickRentTogether('${safeBookId}')" id="btn-rent-${safeBookId}" class="w-full py-1.5 px-2 rounded-xl bg-wine hover:bg-wine-light text-white dark:bg-gold dark:hover:bg-gold-light dark:text-night-bg font-metadata font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-sm hover:shadow-md transition-all active:scale-95 cursor-pointer">
                                     <i class="ph-bold ph-plus-circle text-xs"></i> <span>+ Thuê Cùng</span>
                                 </button>
                             `;
@@ -1382,70 +1407,72 @@ export default function CartEnd() {
             }
         }
 
+        const deleteConfirmModal = document.getElementById('delete-confirm-modal');
+        const handleDeleteModalBackdrop = function(e) {
+            if (e.target === this) closeDeleteConfirmModal();
+        };
+
         // Initialize on load
         const initializeCart = () => {
             initTheme();
-            if (typeof renderRecommendedShelf === 'function') {
-                renderRecommendedShelf(CURATED_TRENDING_BOOKS);
-            }
             recalculateCart();
             fetchUserInfo();
             loadCartFromServer();
-            loadRecommendations();
             const badge = document.getElementById('coupon-active-badge');
             if (badge) badge.classList.add('hidden');
 
-            document.getElementById('delete-confirm-modal')?.addEventListener('click', function(e) {
-                if (e.target === this) closeDeleteConfirmModal();
-            });
+            deleteConfirmModal?.addEventListener('click', handleDeleteModalBackdrop);
         };
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', initializeCart, { once: true });
         } else {
             initializeCart();
         }
-        window.recalculateCart = recalculateCart;
-        window.toggleSelectAll = toggleSelectAll;
-        window.handleItemCheckboxChange = handleItemCheckboxChange;
-        window.updateItemDuration = updateItemDuration;
-        window.openDeleteConfirmModal = openDeleteConfirmModal;
-        window.closeDeleteConfirmModal = closeDeleteConfirmModal;
-        window.confirmDeleteExecution = confirmDeleteExecution;
-        window.deleteSingleItem = deleteSingleItem;
-        window.deleteSelectedItems = deleteSelectedItems;
-        window.scrollShelf = scrollShelf;
-        window.addRecommendedBook = addRecommendedBook;
-        window.applyCoupon = applyCoupon;
-        window.removeCoupon = removeCoupon;
-        window.handleCheckoutProcess = handleCheckoutProcess;
-        window.closeCheckoutModal = closeCheckoutModal;
-        window.openBookPreview = openBookPreview;
-        window.closeBookPreview = closeBookPreview;
-        window.showToast = showToast;
-        window.toggleChatbot = toggleChatbot;
-        window.openChatbot = openChatbot;
-        window.sendChatMessage = sendChatMessage;
-        window.appendChatMessage = appendChatMessage;
-        window.syncCartToolbarWidth = syncCartToolbarWidth;
-        window.handleHeaderSearch = handleHeaderSearch;
-        window.initTheme = initTheme;
-        window.createStarrySky = createStarrySky;
-        window.loadRecommendations = loadRecommendations;
-        window.renderRecommendedShelf = renderRecommendedShelf;
-        window.handleQuickRentTogether = handleQuickRentTogether;
-        window.previewRecommendedBook = previewRecommendedBook;
-        window.updateRecommendationShelfStatus = updateRecommendationShelfStatus;
-    }, []);
+        const previewCartBook = (bookId) => {
+            if (bookId) navigate('/docsach/' + encodeURIComponent(String(bookId)));
+            else openBookPreview('generic');
+        };
+        const registeredGlobals = {
+            recalculateCart, toggleSelectAll, handleItemCheckboxChange, updateItemDuration,
+            openDeleteConfirmModal, closeDeleteConfirmModal, confirmDeleteExecution,
+            deleteSingleItem, deleteSelectedItems, scrollShelf, addRecommendedBook,
+            applyCoupon, removeCoupon, handleCheckoutProcess, closeCheckoutModal,
+            openBookPreview, closeBookPreview, previewCartBook, showToast,
+            toggleChatbot, openChatbot, sendChatMessage, appendChatMessage,
+            syncCartToolbarWidth, handleHeaderSearch, initTheme, createStarrySky,
+            loadRecommendations, renderRecommendedShelf, handleQuickRentTogether,
+            previewRecommendedBook, updateRecommendationShelfStatus,
+            reloadCartFromServer: () => loadCartFromServer(0),
+        };
+        Object.assign(window, registeredGlobals);
+
+        return () => {
+            isMounted = false;
+            clearTimeout(quoteTimer);
+            window.removeEventListener('scroll', handleScroll);
+            window.removeEventListener('resize', syncCartToolbarWidth);
+            window.removeEventListener('halm-theme-change', handleThemeChange);
+            document.removeEventListener('keydown', handleKeyDown);
+            document.removeEventListener('DOMContentLoaded', initializeCart);
+            btnScrollToTop?.removeEventListener('click', handleScrollTopClick);
+            cartScrollWrapper?.removeEventListener('wheel', handleWheel);
+            mobileBtn?.removeEventListener('click', handleMobileToggle);
+            deleteConfirmModal?.removeEventListener('click', handleDeleteModalBackdrop);
+            resizeObserver?.disconnect();
+            for (const key of Object.keys(registeredGlobals)) {
+                if (window[key] === registeredGlobals[key]) {
+                    delete window[key];
+                }
+            }
+        };
+    }, [navigate]);
 
     return (
         <>
             <style dangerouslySetInnerHTML={{ __html: cartStyles }} />
             <style dangerouslySetInnerHTML={{ __html: cartThemeStyles }} />
             <style>{inlinePageStyle1}</style>
-            <link rel="preconnect" href="https://fonts.googleapis.com" />
-            <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
             <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Open+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400;1,600&family=Roboto:wght@300;400;500;700;900&display=swap" rel="stylesheet" />
-            <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
             <UserLayout
                 className="font-sans"
                 onOpenChatbot={(message) => window.openChatbot?.(message)}
@@ -1578,7 +1605,7 @@ export default function CartEnd() {
                                         <div id="coupon-active-badge" className="hidden flex items-center justify-between px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs font-metadata text-emerald-700 dark:text-emerald-300">
                                             <span className="flex items-center gap-1.5 font-bold">
                                                 <i className="ph-bold ph-seal-check"></i>
-                                                <span id="coupon-name-text"></span> (-0 Khoai)
+                                                <span id="coupon-name-text"></span> <span id="coupon-discount-text">(-0 Khoai)</span>
                                             </span>
                                             <button type="button" onClick={() => { window.removeCoupon() }} className="text-emerald-600 dark:text-emerald-400 hover:text-rose-500 transition-colors">
                                                 <i className="ph-bold ph-x"></i>

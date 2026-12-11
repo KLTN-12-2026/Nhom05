@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useLegacyAdminPage } from './legacy-runtime';
 import { getAdminCommercePolicy, saveCommercePolicy } from '@/services/commercePolicyService';
 import { confirmDialog } from '@/components/common/CustomConfirmModal';
+
+const STANDARD_PLAN_KEYS = ['1', '3', '7', '14', '15', '30', '90', 'forever'];
 
 const PRESET_ICONS = [
   { icon: '🌱', label: 'Thợ Cày (Mầm Non)' },
@@ -59,10 +62,13 @@ function renderTierIcon(iconStr, className = '') {
 
 export default function QLHangVaGia() {
   useLegacyAdminPage('QuanLyHangVaGia.html', null, false);
+  const location = useLocation();
 
   const [policy, setPolicy] = useState(null);
   const [originalPolicy, setOriginalPolicy] = useState(null);
-  const [activeTab, setActiveTab] = useState('tiers'); // 'tiers' | 'rules'
+  const [activeTab, setActiveTab] = useState(() =>
+    location.pathname.includes('bieu-gia') ? 'plans' : 'tiers'
+  ); // 'tiers' | 'plans' | 'rules'
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -106,6 +112,18 @@ export default function QLHangVaGia() {
         data.tiers = uniqueTiers;
       }
 
+      if (data && Array.isArray(data.plans)) {
+        data.plans = [...data.plans]
+          .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))
+          .map((p) => ({
+            ...p,
+            label: p.label ?? '',
+            priceKhoai: Number(p.priceKhoai ?? 0),
+            useBookPrice: Boolean(p.useBookPrice),
+            active: Boolean(p.active),
+          }));
+      }
+
       setPolicy(data);
       setOriginalPolicy(JSON.parse(JSON.stringify(data)));
       setError('');
@@ -123,8 +141,31 @@ export default function QLHangVaGia() {
   // Kiểm tra xem có thay đổi chưa lưu hay không
   const isDirty = useMemo(() => {
     if (!policy || !originalPolicy) return false;
-    return JSON.stringify(policy.tiers) !== JSON.stringify(originalPolicy.tiers);
+    return (
+      JSON.stringify(policy.tiers) !== JSON.stringify(originalPolicy.tiers)
+      || JSON.stringify(policy.plans) !== JSON.stringify(originalPolicy.plans)
+    );
   }, [policy, originalPolicy]);
+
+  const handlePlanChange = (planKey, field, value) => {
+    setPolicy((prev) => {
+      if (!prev || !Array.isArray(prev.plans)) return prev;
+      return {
+        ...prev,
+        plans: prev.plans.map((p) => {
+          if (p.key !== planKey) return p;
+          if (field === 'priceKhoai') {
+            const parsed = value === '' ? 0 : Math.max(0, Math.round(Number(value) || 0));
+            return { ...p, priceKhoai: parsed };
+          }
+          if (field === 'useBookPrice') {
+            return { ...p, useBookPrice: p.key === 'forever' ? Boolean(value) : false };
+          }
+          return { ...p, [field]: value };
+        }),
+      };
+    });
+  };
 
   // Mở modal thêm hạng thành viên mới
   const openCreateTierModal = () => {
@@ -282,36 +323,58 @@ export default function QLHangVaGia() {
     );
   };
 
-  // Kiểm tra tính hợp lệ dữ liệu hạng trước khi lưu (Client-side validation)
+  // Kiểm tra tính hợp lệ dữ liệu hạng và biểu giá trước khi lưu (Client-side validation)
   const validationWarnings = useMemo(() => {
-    if (!policy?.tiers) return [];
+    if (!policy) return [];
     const warnings = [];
-    const sorted = [...policy.tiers].sort((a, b) => a.rankOrder - b.rankOrder);
 
-    let prevBooks = -1;
-    let prevXp = -1;
+    if (Array.isArray(policy.tiers)) {
+      const sorted = [...policy.tiers].sort((a, b) => a.rankOrder - b.rankOrder);
+      let prevBooks = -1;
+      let prevXp = -1;
 
-    sorted.forEach((tier, idx) => {
-      if (idx === 0) {
-        if (tier.minBooksRequired !== 0 || tier.minPotatoRequired !== 0) {
-          warnings.push(`Cấp 1 (${tier.tierName}): Hạng khởi đầu bắt buộc ngưỡng sách = 0 và ngưỡng XP = 0.`);
+      sorted.forEach((tier, idx) => {
+        if (idx === 0) {
+          if (tier.minBooksRequired !== 0 || tier.minPotatoRequired !== 0) {
+            warnings.push(`Cấp 1 (${tier.tierName}): Hạng khởi đầu bắt buộc ngưỡng sách = 0 và ngưỡng XP = 0.`);
+          }
+        } else {
+          if (tier.minBooksRequired <= prevBooks) {
+            warnings.push(`Cấp ${tier.rankOrder} (${tier.tierName}): Ngưỡng sách (${tier.minBooksRequired}) phải lớn hơn cấp trước (${prevBooks} sách).`);
+          }
+          if (tier.minPotatoRequired <= prevXp) {
+            warnings.push(`Cấp ${tier.rankOrder} (${tier.tierName}): Ngưỡng XP (${tier.minPotatoRequired}) phải lớn hơn cấp trước (${prevXp} XP).`);
+          }
         }
-      } else {
-        if (tier.minBooksRequired <= prevBooks) {
-          warnings.push(`Cấp ${tier.rankOrder} (${tier.tierName}): Ngưỡng sách (${tier.minBooksRequired}) phải lớn hơn cấp trước (${prevBooks} sách).`);
+        prevBooks = tier.minBooksRequired;
+        prevXp = tier.minPotatoRequired;
+
+        if (tier.discountPercent < 0 || tier.discountPercent > 100) {
+          warnings.push(`Cấp ${tier.rankOrder} (${tier.tierName}): Mức giảm phí thuê phải từ 0% đến 100%.`);
         }
-        if (tier.minPotatoRequired <= prevXp) {
-          warnings.push(`Cấp ${tier.rankOrder} (${tier.tierName}): Ngưỡng XP (${tier.minPotatoRequired}) phải lớn hơn cấp trước (${prevXp} XP).`);
+        if (!tier.tierName || !tier.tierName.trim()) {
+          warnings.push(`Cấp ${tier.rankOrder}: Tên hạng không được để trống.`);
         }
+      });
+    }
+
+    const plans = Array.isArray(policy.plans) ? policy.plans : [];
+    const keySet = new Set(plans.map((p) => p?.key));
+    if (plans.length !== STANDARD_PLAN_KEYS.length || !STANDARD_PLAN_KEYS.every((k) => keySet.has(k))) {
+      warnings.push('Biểu giá thuê cần đủ 8 kỳ hạn chuẩn (1, 3, 7, 14, 15, 30, 90 ngày và Mua đứt).');
+    }
+    if (!plans.some((p) => p?.active)) {
+      warnings.push('Phải có ít nhất 1 gói thuê đang mở (Hoạt động).');
+    }
+    plans.forEach((p) => {
+      if (!p?.label || !p.label.trim() || p.label.length > 80) {
+        warnings.push(`Gói "${p?.key}": Nhãn hiển thị không được để trống và tối đa 80 ký tự.`);
       }
-      prevBooks = tier.minBooksRequired;
-      prevXp = tier.minPotatoRequired;
-
-      if (tier.discountPercent < 0 || tier.discountPercent > 100) {
-        warnings.push(`Cấp ${tier.rankOrder} (${tier.tierName}): Mức giảm phí thuê phải từ 0% đến 100%.`);
+      if (!Number.isFinite(Number(p?.priceKhoai)) || Number(p?.priceKhoai) < 0 || Number(p?.priceKhoai) > 1000000) {
+        warnings.push(`Gói "${p?.label || p?.key}": Giá Khoai phải từ 0 đến 1.000.000.`);
       }
-      if (!tier.tierName || !tier.tierName.trim()) {
-        warnings.push(`Cấp ${tier.rankOrder}: Tên hạng không được để trống.`);
+      if (p?.useBookPrice && p?.key !== 'forever') {
+        warnings.push(`Gói "${p?.label || p?.key}": Chỉ gói Mua đứt (forever) mới hỗ trợ tính theo giá riêng của sách.`);
       }
     });
 
@@ -369,13 +432,16 @@ export default function QLHangVaGia() {
       }
       setPolicy(savedPolicy);
       setOriginalPolicy(JSON.parse(JSON.stringify(savedPolicy)));
-      const successMsg = `Đã lưu danh sách hạng thành viên thành công (Phiên bản ${savedPolicy.revision}).`;
+      const successMsg = `Đã lưu chính sách hạng và biểu giá thành công (Phiên bản ${savedPolicy.revision}).`;
       setNotice(successMsg);
       showToast(successMsg, 'success');
     } catch (e) {
-      const errorMsg = e?.response?.data?.message || 'Không thể lưu cấu hình hạng thành viên. Vui lòng thử lại.';
+      const isConflict = e?.response?.status === 409;
+      const errorMsg = isConflict
+        ? (e?.response?.data?.message || 'Cấu hình đã được cập nhật ở nơi khác (Rev xung đột). Vui lòng bấm "Làm mới" trước khi lưu.')
+        : (e?.response?.data?.message || 'Không thể lưu cấu hình hạng và biểu giá. Vui lòng thử lại.');
       setError(errorMsg);
-      showToast(errorMsg, 'danger');
+      showToast(errorMsg, isConflict ? 'warning' : 'danger');
     } finally {
       pending.current = false;
       setBusy(false);
@@ -557,6 +623,12 @@ export default function QLHangVaGia() {
                   label: 'Danh Sách Hạng Thành Viên',
                   icon: 'fa-crown',
                   count: policy?.tiers?.length || 0,
+                },
+                {
+                  key: 'plans',
+                  label: 'Biểu Giá Thuê Sách',
+                  icon: 'fa-tags',
+                  count: policy?.plans?.length || 0,
                 },
                 {
                   key: 'rules',
@@ -904,7 +976,106 @@ export default function QLHangVaGia() {
           )}
 
           {/* ========================================================
-             TAB 2: CƠ CHẾ VẬN HÀNH & NGUYÊN TẮC QUẢN LÝ
+             TAB 2: QUẢN LÝ BIỂU GIÁ THUÊ SÁCH (8 KỲ HẠN)
+             ======================================================== */}
+          {policy && activeTab === 'plans' && (
+            <div className="space-y-4">
+              <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-black text-sm md:text-base text-slate-800 dark:text-white flex items-center gap-2">
+                    <i className="fa-solid fa-tags text-blue-600"></i>
+                    <span>Biểu Giá 8 Kỳ Hạn Thuê & Mua Đứt ({policy.plans?.length || 0} gói)</span>
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Giá Khoai áp dụng thống nhất cho Chi tiết sách, Giỏ hàng và Checkout (có kiểm soát revision tránh ghi đè đồng thời)
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-black">
+                  Rev #{policy.revision}
+                </span>
+              </div>
+
+              <div className="w-full overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-xs">
+                <table className="w-full text-left text-xs md:text-sm">
+                  <thead className="bg-slate-50 dark:bg-slate-700/60 uppercase text-[11px] font-black text-slate-500 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="p-3.5">Mã Gói</th>
+                      <th className="p-3.5">Thời Hạn</th>
+                      <th className="p-3.5">Nhãn Hiển Thị</th>
+                      <th className="p-3.5">Giá Niêm Yết (Khoai)</th>
+                      <th className="p-3.5 text-center">Giá Riêng Theo Sách</th>
+                      <th className="p-3.5 text-center">Trạng Thái</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700 text-slate-800 dark:text-white">
+                    {(policy.plans || []).map((plan) => (
+                      <tr key={plan.key} className="hover:bg-blue-50/30 dark:hover:bg-slate-700/40 transition">
+                        <td className="p-3.5 font-mono font-black text-xs text-blue-600 dark:text-blue-400">
+                          {plan.key}
+                        </td>
+                        <td className="p-3.5 text-xs font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {plan.key === 'forever' ? 'Trọn đời (36.500 ngày)' : `${plan.durationDays} ngày`}
+                        </td>
+                        <td className="p-3.5">
+                          <input
+                            type="text"
+                            maxLength={80}
+                            value={plan.label}
+                            onChange={(e) => handlePlanChange(plan.key, 'label', e.target.value)}
+                            className="w-full min-w-[140px] px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-xs font-bold text-slate-800 dark:text-white outline-none focus:border-blue-500"
+                          />
+                        </td>
+                        <td className="p-3.5">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min={0}
+                              max={1000000}
+                              value={plan.priceKhoai}
+                              onChange={(e) => handlePlanChange(plan.key, 'priceKhoai', e.target.value)}
+                              className="w-28 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-xs font-black text-slate-800 dark:text-white outline-none focus:border-blue-500"
+                            />
+                            <span className="text-xs font-bold text-amber-600">🥔 Khoai</span>
+                          </div>
+                        </td>
+                        <td className="p-3.5 text-center">
+                          {plan.key === 'forever' ? (
+                            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(plan.useBookPrice)}
+                                onChange={(e) => handlePlanChange(plan.key, 'useBookPrice', e.target.checked)}
+                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                              />
+                              <span>Ưu tiên giá sách</span>
+                            </label>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="p-3.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handlePlanChange(plan.key, 'active', !plan.active)}
+                            className={`px-3 py-1 rounded-xl text-xs font-black border transition cursor-pointer ${
+                              plan.active
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                            }`}
+                          >
+                            {plan.active ? 'Đang mở' : 'Tạm tắt'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================
+             TAB 3: CƠ CHẾ VẬN HÀNH & NGUYÊN TẮC QUẢN LÝ
              ======================================================== */}
           {activeTab === 'rules' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
