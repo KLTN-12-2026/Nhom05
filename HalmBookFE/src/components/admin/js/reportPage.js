@@ -34,6 +34,7 @@ if (typeof MutationObserver !== 'undefined') {
 }
 
 async function loadReportData() {
+    analyticsData = null; allTopBooks = []; allLowRatedBooks = [];
     try {
         if (window.AdminAnalyticsAPI && typeof window.AdminAnalyticsAPI.getOverview === 'function') {
             analyticsData = await window.AdminAnalyticsAPI.getOverview(currentPeriod);
@@ -49,6 +50,8 @@ async function loadReportData() {
         allLowRatedBooks = analyticsData.lowRatedBooks || [];
     } else {
         renderSummaryCardsFallback();
+        if (revChartInstance) { revChartInstance.destroy(); revChartInstance = null; }
+        if (pkgChartInstance) { pkgChartInstance.destroy(); pkgChartInstance = null; }
     }
 
     currentTopBooksPage = 1;
@@ -62,7 +65,7 @@ function renderSummaryCards(cards) {
 
     // 1. TĂNG TRƯỞNG DOANH THU
     const elGrowth = document.getElementById('statRevenueGrowth');
-    if (elGrowth) elGrowth.innerText = cards.revenueGrowth || '+24.5%';
+    if (elGrowth) elGrowth.innerText = cards.revenueGrowth || 'Coming soon';
 
     const elGrowthNote = document.getElementById('statRevenueNote');
     if (elGrowthNote) {
@@ -70,33 +73,33 @@ function renderSummaryCards(cards) {
         const icon = isNegative ? 'fa-arrow-down' : 'fa-arrow-up';
         const colorClass = isNegative ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400';
         elGrowthNote.className = `text-xs font-bold mt-1 ${colorClass}`;
-        elGrowthNote.innerHTML = `<i class="fa-solid ${icon}"></i> <span>${cards.revenueGrowthNote || 'Tăng trưởng ổn định'}</span>`;
+        elGrowthNote.innerHTML = `<i class="fa-solid ${icon}"></i> <span>${cards.revenueGrowthNote || 'Coming soon'}</span>`;
     }
 
     // 2. THỜI GIAN ĐỌC TRUNG BÌNH
     const elReadTime = document.getElementById('statAvgReadingTime');
-    if (elReadTime) elReadTime.innerText = cards.avgReadingTime || '42 Phút / Ngày';
+    if (elReadTime) elReadTime.innerText = cards.avgReadingTime || 'Coming soon';
 
     const elReadTimeNote = document.getElementById('statAvgReadingTimeNote');
     if (elReadTimeNote) {
         const isDown = String(cards.avgReadingTimeNote || '').startsWith('-');
         const colorClass = isDown ? 'text-slate-500 dark:text-slate-400' : 'text-blue-600 dark:text-blue-400';
         elReadTimeNote.className = `text-xs font-bold mt-1 ${colorClass}`;
-        elReadTimeNote.innerHTML = `<i class="fa-solid fa-clock"></i> <span>${cards.avgReadingTimeNote || '+8.2 phút so với kỳ trước'}</span>`;
+        elReadTimeNote.innerHTML = `<i class="fa-solid fa-clock"></i> <span>${cards.avgReadingTimeNote || 'Coming soon'}</span>`;
     }
 
     // 3. TỶ LỆ GIỮ CHÂN ĐỘC GIẢ
     const elRetention = document.getElementById('statRetentionRate');
-    if (elRetention) elRetention.innerText = cards.retentionRate || '87.3%';
+    if (elRetention) elRetention.innerText = cards.retentionRate || 'Coming soon';
 
     const elRetentionNote = document.getElementById('statRetentionRateNote');
     if (elRetentionNote) {
-        elRetentionNote.innerText = cards.retentionRateNote || 'Mức gắn kết độc giả cao';
+        elRetentionNote.innerText = cards.retentionRateNote || 'Coming soon';
     }
 
     // 4. CỦ KHOAI LƯU HÀNH
     const elPotatoes = document.getElementById('statCirculatingPotatoes');
-    if (elPotatoes) elPotatoes.innerText = cards.circulatingPotatoesFormatted || '112,525 🥔';
+    if (elPotatoes) elPotatoes.innerText = cards.circulatingPotatoesFormatted || 'Coming soon';
 
     const elPotatoesNote = document.getElementById('statCirculatingPotatoesNote');
     if (elPotatoesNote && cards.circulatingPotatoesNote) {
@@ -105,14 +108,12 @@ function renderSummaryCards(cards) {
 }
 
 function renderSummaryCardsFallback() {
-    const elGrowth = document.getElementById('statRevenueGrowth');
-    if (elGrowth) elGrowth.innerText = '+24.5%';
-    const elReadTime = document.getElementById('statAvgReadingTime');
-    if (elReadTime) elReadTime.innerText = '42 Phút / Ngày';
-    const elRetention = document.getElementById('statRetentionRate');
-    if (elRetention) elRetention.innerText = '87.3%';
-    const elPotatoes = document.getElementById('statCirculatingPotatoes');
-    if (elPotatoes) elPotatoes.innerText = '112,525 🥔';
+    for (const id of ['statRevenueGrowth', 'statCirculatingPotatoes', 'statRevenueNote', 'statCirculatingPotatoesNote']) {
+        const el = document.getElementById(id); if (el) el.textContent = 'Chưa tải được dữ liệu';
+    }
+    for (const id of ['statAvgReadingTime', 'statAvgReadingTimeNote', 'statRetentionRate', 'statRetentionRateNote']) {
+        const el = document.getElementById(id); if (el) el.textContent = 'Coming soon';
+    }
 }
 
 function renderReportCharts(charts) {
@@ -142,16 +143,15 @@ function renderReportCharts(charts) {
         grad.addColorStop(0, 'rgba(37, 99, 235, 0.35)');
         grad.addColorStop(1, 'rgba(37, 99, 235, 0.0)');
 
-        const revLabels = charts.revenueChart?.labels || ['Tuần 1', 'Tuần 2', 'Tuần 3', 'Tuần 4'];
-        const revData = charts.revenueChart?.revenueData || [0.65, 1.15, 0.85, 1.35];
-        const costData = charts.revenueChart?.costData || [0.12, 0.21, 0.15, 0.24];
+        const revLabels = charts.revenueChart?.labels || [];
+        const revData = charts.revenueChart?.revenueData || [];
+        const costData = charts.revenueChart?.costData || [];
 
         revChartInstance = new Chart(revCtx, {
             type: 'line',
             data: {
                 labels: revLabels,
-                datasets: [
-                    {
+                datasets: [{
                         label: 'Doanh thu thuần (Triệu VNĐ)',
                         data: revData,
                         borderColor: '#2563eb',
@@ -163,20 +163,7 @@ function renderReportCharts(charts) {
                         pointBackgroundColor: '#2563eb',
                         pointBorderColor: '#ffffff',
                         pointBorderWidth: 2,
-                    },
-                    {
-                        label: 'Chi phí bản quyền & vận hành',
-                        data: costData,
-                        borderColor: '#0d9488',
-                        borderWidth: 2,
-                        borderDash: [5, 5],
-                        fill: false,
-                        tension: 0.35,
-                        pointRadius: 4,
-                        pointBackgroundColor: '#0d9488',
-                        pointBorderColor: '#ffffff',
-                    },
-                ],
+                    }],
             },
             options: {
                 responsive: true,
@@ -228,10 +215,10 @@ function renderReportCharts(charts) {
             pkgChartInstance = null;
         }
 
-        const pkgLabels = charts.packageChart?.labels || ['Tuần 1', 'Tuần 2', 'Tuần 3', 'Tuần 4'];
-        const stData = charts.packageChart?.starterData || [3, 5, 4, 6];
-        const vpData = charts.packageChart?.vipData || [1, 3, 2, 4];
-        const rcData = charts.packageChart?.richData || [1, 2, 1, 3];
+        const pkgLabels = charts.packageChart?.labels || [];
+        const stData = charts.packageChart?.starterData || [];
+        const vpData = charts.packageChart?.vipData || [];
+        const rcData = charts.packageChart?.richData || [];
 
         pkgChartInstance = new Chart(ctx2.getContext('2d'), {
             type: 'bar',
@@ -239,19 +226,19 @@ function renderReportCharts(charts) {
                 labels: pkgLabels,
                 datasets: [
                     {
-                        label: 'Gói Khởi Động (≤50k)',
+                        label: 'Nạp đến 50k',
                         data: stData,
                         backgroundColor: '#0284c7',
                         borderRadius: 6,
                     },
                     {
-                        label: 'Gói VIP Tháng (100k-200k)',
+                        label: 'Nạp trên 50k đến 200k',
                         data: vpData,
                         backgroundColor: '#2563eb',
                         borderRadius: 6,
                     },
                     {
-                        label: 'Gói Đại Gia (>200k)',
+                        label: 'Nạp trên 200k',
                         data: rcData,
                         backgroundColor: '#6366f1',
                         borderRadius: 6,
@@ -423,59 +410,8 @@ function changeTopBooksPage(newPage) {
 // ============================================================================
 function renderLowRatedBooksTable() {
     const container = document.getElementById('reviewedBooksList');
-    if (!container) return;
-
-    const items = allLowRatedBooks || [];
-    const totalItems = items.length;
-    const totalPages = Math.ceil(totalItems / REPORT_PAGE_SIZE) || 1;
-
-    if (currentLowBooksPage > totalPages) currentLowBooksPage = totalPages;
-    if (currentLowBooksPage < 1) currentLowBooksPage = 1;
-
-    const startIndex = (currentLowBooksPage - 1) * REPORT_PAGE_SIZE;
-    const endIndex = Math.min(startIndex + REPORT_PAGE_SIZE, totalItems);
-    const pageItems = items.slice(startIndex, endIndex);
-
-    renderLowBooksPagination(totalItems, currentLowBooksPage, totalPages, startIndex, endIndex);
-
-    if (pageItems.length === 0) {
-        container.innerHTML = '<p class="text-xs text-slate-400 py-6 text-center italic">Không có đầu sách nào cần lưu ý trong kỳ này.</p>';
-        return;
-    }
-
-    container.innerHTML = pageItems
-        .map((b) => {
-            const isCritical = (b.rating || 5) < 3.8;
-            const badgeClass = isCritical
-                ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border-rose-300 dark:border-rose-800'
-                : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border-amber-300 dark:border-amber-800';
-
-            return `
-                <div class="flex items-center justify-between p-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xs hover:shadow-md transition">
-                    <div class="flex items-center space-x-3 min-w-0">
-                        <img src="${b.coverUrl}" alt="${b.title}" class="w-9 h-12 object-cover rounded border border-slate-200 dark:border-slate-700 shadow-xs shrink-0" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=600&q=80'">
-                        <div class="min-w-0">
-                            <h4 class="font-bold text-xs text-slate-800 dark:text-white truncate" title="${b.title}">${b.title}</h4>
-                            <div class="flex items-center mt-0.5 space-x-1.5">
-                                <span class="text-amber-500 text-xs"><i class="fa-solid fa-star"></i></span>
-                                <span class="text-xs font-black text-slate-700 dark:text-gray-200 font-mono">${Number(b.rating || 4.0).toFixed(1)}</span>
-                                <span class="text-[10px] text-slate-400 font-semibold">(${b.reviewCount || 0} nhận xét)</span>
-                            </div>
-                            <span class="inline-block mt-1 text-[9px] font-bold px-2 py-0.5 rounded-md border ${badgeClass}">
-                                <i class="fa-solid fa-circle-exclamation text-[8px] mr-1"></i>${b.needAttentionNote || 'Cần theo dõi phản hồi'}
-                            </span>
-                        </div>
-                    </div>
-                    <div class="shrink-0 ml-2">
-                        <a href="/admin/quan-ly-sach?search=${encodeURIComponent(b.title || '')}&bookId=${b.id || ''}" data-admin-route="true" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-blue-600 dark:text-blue-400 rounded-lg text-[10px] font-bold border border-slate-300 dark:border-slate-600 flex items-center space-x-1 transition cursor-pointer">
-                            <i class="fa-solid fa-pen-to-square text-[9px]"></i>
-                            <span>Chi Tiết</span>
-                        </a>
-                    </div>
-                </div>
-            `;
-        })
-        .join('');
+    if (container) container.textContent = 'Coming soon — cảnh báo chất lượng sách đang được hoàn thiện.';
+    renderLowBooksPagination(0, 1, 1, 0, 0);
 }
 
 function renderLowBooksPagination(totalItems, currentPage, totalPages, startIndex, endIndex) {
@@ -534,19 +470,13 @@ function changeLowBooksPage(newPage) {
 function exportReport(type = 'excel') {
     const defaultFormat = String(type).toLowerCase() === 'pdf' ? 'pdf' : 'excel';
 
-    const columns = [
-        { key: 'periodLabel', label: 'Thời Gian / Mốc Báo Cáo', isPrimary: true },
-        { key: 'revenueMil', label: 'Doanh Thu Thuần (Triệu VNĐ)', isPrimary: true },
-        { key: 'revenueVnd', label: 'Doanh Thu Quy Đổi (VNĐ)', isPrimary: true },
-        { key: 'costMil', label: 'Chi Phí Vận Hành (Triệu VNĐ)', isPrimary: true },
-        { key: 'netProfitMil', label: 'Lợi Nhuận Ròng (Triệu VNĐ)', isPrimary: true },
-        { key: 'starterPack', label: 'Gói Khởi Động (Lượt nạp)', isPrimary: true },
-        { key: 'vipPack', label: 'Gói VIP Tháng (Lượt nạp)', isPrimary: true },
-        { key: 'richPack', label: 'Gói Đại Gia (Lượt nạp)', isPrimary: true },
-        { key: 'totalPackTopups', label: 'Tổng Lượt Nạp Gói', isPrimary: false },
-        { key: 'readingRetention', label: 'Tỷ Lệ Giữ Chân Độc Giả', isPrimary: false },
-        { key: 'avgReadingTime', label: 'Thời Gian Đọc TB', isPrimary: false },
-    ];
+    const columns = [{ key: 'periodLabel', label: 'Thời Gian / Mốc Báo Cáo', isPrimary: true },
+{ key: 'revenueMil', label: 'Doanh Thu Thuần (Triệu VNĐ)', isPrimary: true },
+{ key: 'revenueVnd', label: 'Doanh Thu Quy Đổi (VNĐ)', isPrimary: true },
+{ key: 'starterPack', label: 'Gói Khởi Động (Lượt nạp)', isPrimary: true },
+{ key: 'vipPack', label: 'Gói VIP Tháng (Lượt nạp)', isPrimary: true },
+{ key: 'richPack', label: 'Gói Đại Gia (Lượt nạp)', isPrimary: true },
+{ key: 'totalPackTopups', label: 'Tổng Lượt Nạp Gói', isPrimary: false }];
 
     const revChart = analyticsData?.charts?.revenueChart || {};
     const pkgChart = analyticsData?.charts?.packageChart || {};
@@ -568,8 +498,8 @@ function exportReport(type = 'excel') {
         vipPack: (r) => r.vipPack,
         richPack: (r) => r.richPack,
         totalPackTopups: (r) => r.starterPack + r.vipPack + r.richPack,
-        readingRetention: (r) => `"${analyticsData?.summaryCards?.retentionRate || '87.3%'}"`,
-        avgReadingTime: (r) => `"${analyticsData?.summaryCards?.avgReadingTime || '42 Phút / Ngày'}"`,
+        readingRetention: (r) => `"${analyticsData?.summaryCards?.retentionRate || 'Coming soon'}"`,
+        avgReadingTime: (r) => `"${analyticsData?.summaryCards?.avgReadingTime || 'Coming soon'}"`,
     };
 
     const filteredRecords = labels.map((lbl, idx) => {
@@ -588,8 +518,8 @@ function exportReport(type = 'excel') {
             vipPack: vp,
             richPack: rc,
             totalPackTopups: st + vp + rc,
-            readingRetention: analyticsData?.summaryCards?.retentionRate || '87.3%',
-            avgReadingTime: analyticsData?.summaryCards?.avgReadingTime || '42 Phút / Ngày',
+            readingRetention: analyticsData?.summaryCards?.retentionRate || 'Coming soon',
+            avgReadingTime: analyticsData?.summaryCards?.avgReadingTime || 'Coming soon',
         };
     });
 
@@ -714,26 +644,26 @@ function printReportStyledDoc(targetList, chosenCols, formatters, filename) {
                 <div class="meta">
                     <div>Mã báo cáo: <strong>RP-${Date.now().toString().slice(-6)}</strong></div>
                     <div>Người lập biểu: Ban Quản Trị HalmBook</div>
-                    <div>Trạng thái: Đã kiểm duyệt</div>
+                    <div>Trạng thái: Trích xuất dữ liệu đã ghi nhận</div>
                 </div>
             </div>
 
             <div class="cards">
                 <div class="card">
                     <div class="card-label">Tăng Trưởng Doanh Thu</div>
-                    <div class="card-val">${summary.revenueGrowth || '+24.5%'}</div>
+                    <div class="card-val">${summary.revenueGrowth || 'Coming soon'}</div>
                 </div>
                 <div class="card">
                     <div class="card-label">Thời Gian Đọc TB</div>
-                    <div class="card-val">${summary.avgReadingTime || '42 Phút / Ngày'}</div>
+                    <div class="card-val">${summary.avgReadingTime || 'Coming soon'}</div>
                 </div>
                 <div class="card">
                     <div class="card-label">Tỷ Lệ Giữ Chân Độc Giả</div>
-                    <div class="card-val">${summary.retentionRate || '87.3%'}</div>
+                    <div class="card-val">${summary.retentionRate || 'Coming soon'}</div>
                 </div>
                 <div class="card">
                     <div class="card-label">Củ Khoai Lưu Hành</div>
-                    <div class="card-val">${summary.circulatingPotatoesFormatted || '112,525 🥔'}</div>
+                    <div class="card-val">${summary.circulatingPotatoesFormatted || 'Coming soon'}</div>
                 </div>
             </div>
 

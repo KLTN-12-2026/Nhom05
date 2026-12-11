@@ -56,10 +56,7 @@ public class UserSupportController {
             c = customerRepository.findByEmail(t.getSenderEmail().trim()).orElse(null);
         }
         if (c == null && t.getSenderName() != null && !t.getSenderName().trim().isEmpty()) {
-            String nameLower = t.getSenderName().trim().toLowerCase();
-            c = customerRepository.findAll().stream()
-                    .filter(cust -> cust.getCustomerName() != null && cust.getCustomerName().trim().toLowerCase().equals(nameLower))
-                    .findFirst().orElse(null);
+            c = customerRepository.findFirstByCustomerNameIgnoreCase(t.getSenderName().trim()).orElse(null);
         }
         if (c != null) {
             String av1 = c.getAvatar() != null ? c.getAvatar().trim() : "";

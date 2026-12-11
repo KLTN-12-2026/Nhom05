@@ -70,16 +70,15 @@ const DynamicWatermark = ({
         return parts.length > 0 ? parts.join(' • ') : 'Độc giả HALM BOOK';
     }, [readerInfo]);
 
-    // 2. Timestamp động thời gian thực (Cập nhật định kỳ)
+    // 2. Timestamp cập nhật định kỳ (15s/lần để giảm số lần re-render khi đang đọc sách)
     const [currentTime, setCurrentTime] = useState(() => formatTimestamp(new Date()));
 
-    // 4. Trạng thái kích hoạt Màn hình bảo vệ bản quyền (Privacy Shield) khi chụp màn hình
+    // 4. Trạng thái kích hoạt Màn hình bảo vệ bản quyền (Privacy Shield) khi chụp màn hình hoặc sao chép
     const [privacyShieldActive, setPrivacyShieldActive] = useState(false);
+    const [blurShieldActive, setBlurShieldActive] = useState(false);
     const [shieldMessage, setShieldMessage] = useState('');
     const shieldTimerRef = useRef(null);
-
-    // 5. Trạng thái che mờ khi chuyển cửa sổ / mở Snipping Tool
-    // window blur guard removed to allow smooth iframe/EPUB and tab interaction
+    const blurTimerRef = useRef(null);
 
     // 6. Ref watermark container & MutationObserver để chống can thiệp DevTools
     const watermarkRef = useRef(null);
@@ -111,15 +110,14 @@ const DynamicWatermark = ({
         return () => { isMounted = false; };
     }, [readerInfo.email]);
 
-    // Cập nhật timestamp mỗi giây và trôi nổi vị trí floating watermark mỗi 12 giây
+    // Cập nhật timestamp mỗi 15 giây để tiết kiệm CPU/pin khi đọc dài
     useEffect(() => {
         const timeInterval = setInterval(() => {
             setCurrentTime(formatTimestamp(new Date()));
-        }, 1000);
+        }, 15000);
 
         return () => {
             clearInterval(timeInterval);
-            
         };
     }, []);
 
@@ -143,71 +141,145 @@ const DynamicWatermark = ({
         }, 2200);
     }, []);
 
-    // Lắng nghe các phím tắt chụp màn hình & in ấn
+    // Lắng nghe các phím tắt chụp màn hình, sao chép (Ctrl+C), in ấn & mất tiêu điểm cửa sổ (Snipping Tool)
     useEffect(() => {
+        if (!enabled) return;
+
+        const isEditableTarget = (target) => {
+            if (!target || !(target instanceof Element)) return false;
+            const tag = target.tagName;
+            return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+        };
+
         const handleKeyDown = (e) => {
+            const key = (e.key || '').toLowerCase();
+
             // 1. Phím PrintScreen
-            if (e.key === 'PrintScreen' || e.keyCode === 44) {
+            if (e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44) {
                 e.preventDefault();
+                e.stopPropagation();
                 triggerPrivacyShield('🔒 Phát hiện thao tác PrintScreen! Bản quyền số sách được bảo vệ.');
                 return false;
             }
 
-            // 2. Ctrl + P hoặc Cmd + P (Lệnh in ấn)
-            if ((e.ctrlKey || e.metaKey) && (e.key === 'p' || e.key === 'P' || e.keyCode === 80)) {
+            // 2. Windows Snipping Tool (Win + Shift + S / Win + Shift) & MacOS Screen Capture (Cmd + Shift + 3/4/5)
+            if (((e.ctrlKey || e.metaKey) && e.shiftKey && ['s', '3', '4', '5'].includes(key))
+                || (e.metaKey && e.shiftKey)) {
                 e.preventDefault();
+                e.stopPropagation();
+                triggerPrivacyShield('🔒 Phím tắt chụp màn hình trên máy tính đã bị chặn.');
+                return false;
+            }
+
+            // 3. Ctrl + P hoặc Cmd + P (Lệnh in ấn)
+            if ((e.ctrlKey || e.metaKey) && (key === 'p' || e.keyCode === 80)) {
+                e.preventDefault();
+                e.stopPropagation();
                 triggerPrivacyShield('🔒 Chức năng in tài liệu bị vô hiệu hóa để bảo vệ bản quyền tác giả.');
                 return false;
             }
 
-            // 3. Ctrl + S hoặc Cmd + S (Lưu trang web)
-            if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S' || e.keyCode === 83)) {
+            // 4. Ctrl + S hoặc Cmd + S (Lưu trang web)
+            if ((e.ctrlKey || e.metaKey) && (key === 's' || e.keyCode === 83)) {
                 e.preventDefault();
+                e.stopPropagation();
                 triggerPrivacyShield('🔒 Không thể tải bản sao trang sách trực tiếp.');
                 return false;
             }
 
-            // 4. Windows Snipping Tool (Win + Shift + S) & MacOS Screen Capture (Cmd + Shift + 3/4/5)
-            if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'S' || e.key === 's' || ['3', '4', '5'].includes(e.key))) {
+            if (isEditableTarget(e.target)) return;
+
+            // 5. Chặn Ctrl+C / Cmd+C / Ctrl+X / Cmd+X / Ctrl+Insert / Ctrl+A / Ctrl+U
+            if (((e.ctrlKey || e.metaKey) && ['c', 'x', 'a', 'u'].includes(key))
+                || (e.ctrlKey && e.key === 'Insert')) {
                 e.preventDefault();
-                triggerPrivacyShield('🔒 Phím tắt chụp màn hình đã bị chặn.');
+                e.stopPropagation();
+                triggerPrivacyShield('🔒 Sao chép (Ctrl+C) bị vô hiệu hóa để bảo vệ bản quyền số. Hãy dùng nút "Bôi đậm" hoặc "Ghi chú"!');
+                return false;
+            }
+
+            // 6. Chặn DevTools shortcuts (F12, Ctrl+Shift+I/J/C)
+            if (e.key === 'F12' || e.keyCode === 123
+                || ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c'].includes(key))) {
+                e.preventDefault();
+                e.stopPropagation();
+                triggerPrivacyShield('🔒 Công cụ kiểm tra mã nguồn bị hạn chế trong trình đọc bản quyền.');
                 return false;
             }
         };
 
         const handleKeyUp = (e) => {
-            if (e.key === 'PrintScreen' || e.keyCode === 44) {
+            if (e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44) {
                 triggerPrivacyShield('🔒 Bản quyền số: Vui lòng không chụp ảnh màn hình trang sách.');
             }
         };
 
-        // Chống sao chép hàng loạt & Tự động gắn Watermark bản quyền vào trích đoạn copy
-        const handleCopy = (e) => {
-            const selection = window.getSelection();
-            if (!selection) return;
-            const text = selection.toString();
-            if (text && text.trim().length > 0) {
-                const maxLen = 300;
-                const snippet = text.length > maxLen ? text.substring(0, maxLen) + '...' : text;
-                const attribution = `\n\n--- [Trích từ tác phẩm "${bookTitle || 'Sách số'}" - Nền tảng HALM BOOK. Bản quyền số được bảo vệ. Độc giả: ${readerDisplay} • ${currentTime}] ---`;
-                if (e.clipboardData) {
-                    e.clipboardData.setData('text/plain', snippet + attribution);
-                    e.preventDefault();
-                }
+        // Chặn tuyệt đối sự kiện Copy / Cut ngoài ô nhập liệu
+        const handleCopyOrCut = (e) => {
+            if (isEditableTarget(e.target)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.clipboardData) {
+                try {
+                    e.clipboardData.setData('text/plain', '');
+                } catch {}
             }
+            triggerPrivacyShield('🔒 Sao chép nội dung sách bị vô hiệu hóa để bảo vệ bản quyền số.');
+        };
+
+        // Che màn hình ngay khi mất tiêu điểm (mở Snipping Tool / phần mềm chụp màn hình PC), trừ khi focus vào iframe EPUB
+        const handleWindowBlur = () => {
+            if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+            blurTimerRef.current = setTimeout(() => {
+                const activeEl = document.activeElement;
+                if (activeEl && activeEl.tagName === 'IFRAME') return;
+                setShieldMessage('🔒 Nội dung sách tạm thời được che để chống chụp màn hình khi chuyển cửa sổ.');
+                setBlurShieldActive(true);
+            }, 0);
+        };
+
+        const handleWindowFocus = () => {
+            if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+            if (!document.hidden) {
+                setBlurShieldActive(false);
+            }
+        };
+
+        const handleVisibilityChange = () => {
+            if (document.hidden) {
+                setShieldMessage('🔒 Nội dung sách được bảo vệ khi cửa sổ trình duyệt bị ẩn.');
+                setBlurShieldActive(true);
+            } else if (document.hasFocus()) {
+                setBlurShieldActive(false);
+            }
+        };
+
+        const handleExternalDrmShield = (e) => {
+            triggerPrivacyShield(e?.detail?.message);
         };
 
         window.addEventListener('keydown', handleKeyDown, { capture: true });
         window.addEventListener('keyup', handleKeyUp, { capture: true });
-        window.addEventListener('copy', handleCopy);
+        document.addEventListener('copy', handleCopyOrCut, { capture: true });
+        document.addEventListener('cut', handleCopyOrCut, { capture: true });
+        window.addEventListener('blur', handleWindowBlur);
+        window.addEventListener('focus', handleWindowFocus);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        window.addEventListener('halm-drm-shield', handleExternalDrmShield);
 
         return () => {
             window.removeEventListener('keydown', handleKeyDown, { capture: true });
             window.removeEventListener('keyup', handleKeyUp, { capture: true });
-            window.removeEventListener('copy', handleCopy);
+            document.removeEventListener('copy', handleCopyOrCut, { capture: true });
+            document.removeEventListener('cut', handleCopyOrCut, { capture: true });
+            window.removeEventListener('blur', handleWindowBlur);
+            window.removeEventListener('focus', handleWindowFocus);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            window.removeEventListener('halm-drm-shield', handleExternalDrmShield);
             if (shieldTimerRef.current) clearTimeout(shieldTimerRef.current);
+            if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
         };
-    }, [triggerPrivacyShield, bookTitle, readerDisplay, currentTime]);
+    }, [enabled, triggerPrivacyShield]);
 
     // MutationObserver: Tự động khôi phục nếu watermark bị ẩn hoặc gỡ bỏ qua DevTools
     useEffect(() => {
@@ -332,8 +404,8 @@ const DynamicWatermark = ({
 
 
 
-            {/* 4. PRIVACY SHIELD OVERLAY (Khi bấm PrintScreen hoặc phím tắt chụp màn hình) */}
-            {privacyShieldActive && (
+            {/* 4. PRIVACY SHIELD OVERLAY (Khi bấm PrintScreen, Ctrl+C hoặc mở công cụ chụp màn hình PC) */}
+            {(privacyShieldActive || blurShieldActive) && (
                 <div
                     className="fixed inset-0 z-9999 flex flex-col items-center justify-center bg-black/95 text-white p-6 text-center select-none animate-fadeIn"
                     style={{ backdropFilter: 'blur(20px)' }}

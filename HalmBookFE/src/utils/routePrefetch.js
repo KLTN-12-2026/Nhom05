@@ -6,11 +6,16 @@ let isPrefetching = false;
  * Giúp chuyển màn TỨC THÌ (0ms), loại bỏ hoàn toàn hiện tượng nhấp nháy spinner PageLoader.
  */
 export const prefetchUserRoutes = () => {
-  if (isPrefetching) return;
+  if (isPrefetching || typeof window === 'undefined') return;
+  const conn = navigator.connection;
+  if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') {
+    return;
+  }
   isPrefetching = true;
 
   const doPrefetch = () => {
     try {
+      import('@/components/user/ChiTietSach');
       import('@/components/user/CaNhan');
       import('@/components/user/TuSachCn');
       import('@/components/user/HangTv');
@@ -21,11 +26,9 @@ export const prefetchUserRoutes = () => {
     }
   };
 
-  if (typeof window !== 'undefined') {
-    if ('requestIdleCallback' in window) {
-      window.requestIdleCallback(doPrefetch, { timeout: 1200 });
-    } else {
-      setTimeout(doPrefetch, 250);
-    }
+  if ('requestIdleCallback' in window) {
+    window.requestIdleCallback(doPrefetch, { timeout: 2500 });
+  } else {
+    setTimeout(doPrefetch, 1200);
   }
 };

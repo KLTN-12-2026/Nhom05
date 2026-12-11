@@ -1,9 +1,9 @@
-import { profileTailwindConfig, inlinePageStyle1 } from './styles/CaNhan.styles.js';
+import { inlinePageStyle1 } from './styles/CaNhan.styles.js';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { Link, useLocation, useSearchParams, useNavigate } from 'react-router-dom';
 import UserLayout from './layout/UserLayout';
 import * as customerService from '@/services/customerService';
-import { getPotatoPackages, getPotatoTransactions, topupPotato, transferPotato } from '@/services/potatoService';
+import { getPotatoPackages, getPotatoTransactions, getMyTopupRequests, topupPotato, transferPotato } from '@/services/potatoService';
 import { getCustomerBookshelf } from '@/services/orderService';
 import { isDarkMode, applyTheme } from '@/utils/theme';
 import { getTierInfo, formatCustomerId, getTierBadgeClass } from '@/utils/tierUtils';
@@ -295,12 +295,16 @@ export default function Profile() {
     const navigate = useNavigate();
 
     const loadWalletAndBookshelf = async () => {
-        const [packageResult, transactionResult, bookResult, voucherResult, sentResult, recvResult] = await Promise.allSettled([
-            getPotatoPackages(), getPotatoTransactions(), getCustomerBookshelf(),
+        const [packageResult, transactionResult, topupReqResult, bookResult, voucherResult, sentResult, recvResult] = await Promise.allSettled([
+            getPotatoPackages(), getPotatoTransactions(), getMyTopupRequests(), getCustomerBookshelf(),
             getMyVouchers(), getGiftsSent(), getGiftsReceived()
         ]);
         if (packageResult.status === 'fulfilled') setPackages(Array.isArray(packageResult.value) ? packageResult.value : []);
-        if (transactionResult.status === 'fulfilled') setTransactions(Array.isArray(transactionResult.value) ? transactionResult.value : []);
+        const settledTxs = transactionResult.status === 'fulfilled' && Array.isArray(transactionResult.value) ? transactionResult.value : [];
+        const pendingTopups = topupReqResult.status === 'fulfilled' && Array.isArray(topupReqResult.value) ? topupReqResult.value : [];
+        if (transactionResult.status === 'fulfilled' || topupReqResult.status === 'fulfilled') {
+            setTransactions([...pendingTopups, ...settledTxs]);
+        }
         if (bookResult.status === 'fulfilled' && Array.isArray(bookResult.value)) {
             setBookshelf(bookResult.value);
             setRentedCount(bookResult.value.filter(book => !book.expired && book.status === 'ACTIVE').length);
@@ -449,32 +453,49 @@ export default function Profile() {
         };
 
         const handleDbUpdated = () => {
+            fetchCustomerData(true);
             loadWalletAndBookshelf();
-            try {
-                const cached = localStorage.getItem('halm_customer_cache');
-                if (cached) {
-                    const parsed = JSON.parse(cached);
-                    setCustomer(prev => ({ ...prev, ...parsed }));
-                }
-            } catch {
-                // ignore
-            }
         };
 
         const handleBookshelfUpdated = () => {
             loadWalletAndBookshelf();
         };
 
+        const handleVisibilitySync = () => {
+            if (document.visibilityState === 'visible' && isTokenValid()) {
+                fetchCustomerData(true);
+                loadWalletAndBookshelf();
+            }
+        };
+
+        const handleStorageSync = (e) => {
+            if (!e || e.key === 'halm_finance_sync' || e.key === 'halm_customer_cache') {
+                handleDbUpdated();
+            }
+        };
+
         window.addEventListener('halm-potato-updated', handlePotatoUpdated);
         window.addEventListener('halm-bookshelf-updated', handleBookshelfUpdated);
         window.addEventListener('halm_db_updated', handleDbUpdated);
-        window.addEventListener('storage', handleDbUpdated);
+        window.addEventListener('storage', handleStorageSync);
+        window.addEventListener('focus', handleVisibilitySync);
+        document.addEventListener('visibilitychange', handleVisibilitySync);
+
+        const syncInterval = setInterval(() => {
+            if (document.visibilityState === 'visible' && isTokenValid()) {
+                fetchCustomerData(true);
+                loadWalletAndBookshelf();
+            }
+        }, 5000);
 
         return () => {
+            clearInterval(syncInterval);
             window.removeEventListener('halm-potato-updated', handlePotatoUpdated);
             window.removeEventListener('halm-bookshelf-updated', handleBookshelfUpdated);
             window.removeEventListener('halm_db_updated', handleDbUpdated);
-            window.removeEventListener('storage', handleDbUpdated);
+            window.removeEventListener('storage', handleStorageSync);
+            window.removeEventListener('focus', handleVisibilitySync);
+            document.removeEventListener('visibilitychange', handleVisibilitySync);
         };
     }, []);
 
@@ -633,15 +654,6 @@ export default function Profile() {
             iconScript.async = true;
             iconScript.dataset.profilePhosphor = 'true';
             document.head.appendChild(iconScript);
-        }
-        window.tailwind = window.tailwind || {};
-        window.tailwind.config = profileTailwindConfig;
-        if (!document.querySelector('script[src*="cdn.tailwindcss.com"]')) {
-            const tailwindScript = document.createElement('script');
-            tailwindScript.src = PROFILE_ASSETS.tailwind;
-            tailwindScript.async = true;
-            tailwindScript.dataset.profileTailwind = 'true';
-            document.head.appendChild(tailwindScript);
         }
     }, []);
 
@@ -1129,8 +1141,8 @@ export default function Profile() {
                                                 <i className="ph-bold ph-shield-check"></i>
                                             </div>
                                             <div>
-                                                <span className="font-metadata-spec text-[10px] text-ink-muted dark:text-night-muted block">Bảo Mật 2 Lớp</span>
-                                                <span className="font-display font-bold text-xs text-ink dark:text-night-text">Đã Kích Hoạt</span>
+                                                <span className="font-metadata-spec text-[10px] text-ink-muted dark:text-night-muted block">Bảo Mật Tài Khoản</span>
+                                                <span className="font-display font-bold text-xs text-ink dark:text-night-text">Mật khẩu & OTP Email</span>
                                             </div>
                                         </div>
 
@@ -1171,8 +1183,8 @@ export default function Profile() {
                                                 <i className="ph-bold ph-calendar-check"></i>
                                             </div>
                                             <div>
-                                                <span className="font-metadata-spec text-[10px] text-ink-muted dark:text-night-muted block">Ngày Gia Nhập</span>
-                                                <span className="font-display font-bold text-xs text-ink dark:text-night-text">15/01/2026</span>
+                                                <span className="font-metadata-spec text-[10px] text-ink-muted dark:text-night-muted block">Hạng Hội Viên</span>
+                                                <span className="font-display font-bold text-xs text-ink dark:text-night-text">{customer?.membershipTier?.tierName || 'Thành viên HALM'}</span>
                                             </div>
                                         </div>
                                     </div>
@@ -2070,20 +2082,16 @@ export default function Profile() {
                                     <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
                                         {/* Cột QR */}
                                         <div className="md:col-span-5 flex flex-col items-center">
-                                            <div className="p-3 bg-white rounded-2xl shadow-md border border-paper-border inline-block">
+                                            <div className="p-2 bg-white rounded-2xl shadow-md border border-paper-border inline-block overflow-hidden">
                                                 <img
-                                                    src={`https://api.vietqr.io/image/970422-0345678999-compact2.png?amount=${selectedPkg?.priceVnd || 200000}&addInfo=${encodeURIComponent(`HALM C${String(customer?.customerId || customer?.customer_id || 7).replace(/^C/i, '').padStart(5, '0')} NAP`)}&accountName=${encodeURIComponent('HALM BOOK CO LTD')}`}
-                                                    alt="VietQR HalmBook"
-                                                    onError={(e) => {
-                                                        e.target.onerror = null;
-                                                        e.target.src = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(`HALM-NAP-C${String(customer?.customerId || customer?.customer_id || 7).replace(/^C/i, '').padStart(5, '0')}-${selectedPkg?.priceVnd || 200000}`)}`;
-                                                    }}
-                                                    className="w-48 h-48 sm:w-52 sm:h-52 object-contain"
+                                                    src="/qr-nap-khoai.jpg"
+                                                    alt="VietQR BIDV - TRAN VINH AN"
+                                                    className="w-52 h-auto sm:w-56 object-contain rounded-xl"
                                                 />
                                             </div>
                                             <div className="mt-2 text-center text-[11px] text-ink-muted dark:text-night-muted font-metadata-spec flex items-center gap-1">
                                                 <i className="ph-fill ph-lightning text-amber-500"></i>
-                                                <span>Xử lý & cộng khoai tức thì</span>
+                                                <span>Quét mã BIDV • Xác nhận cộng Khoai nhanh</span>
                                             </div>
                                         </div>
 
@@ -2092,20 +2100,20 @@ export default function Profile() {
                                             <div className="p-3 rounded-2xl bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border flex items-center justify-between">
                                                 <div>
                                                     <span className="text-[10px] text-ink-muted dark:text-night-muted block">Ngân Hàng Thụ Hưởng</span>
-                                                    <span className="font-bold text-ink dark:text-night-text">MB Bank (Ngân Hàng Quân Đội)</span>
+                                                    <span className="font-bold text-ink dark:text-night-text">BIDV - PGD Chư Prông</span>
                                                 </div>
-                                                <span className="text-xs font-black text-blue-600 bg-blue-50 dark:bg-blue-950/40 px-2 py-1 rounded-lg">MB</span>
+                                                <span className="text-xs font-black text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 px-2 py-1 rounded-lg">BIDV</span>
                                             </div>
 
                                             <div className="p-3 rounded-2xl bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border flex items-center justify-between">
                                                 <div>
                                                     <span className="text-[10px] text-ink-muted dark:text-night-muted block">Số Tài Khoản</span>
-                                                    <span className="font-mono font-black text-sm text-ink dark:text-night-text">0345678999</span>
+                                                    <span className="font-mono font-black text-sm text-ink dark:text-night-text">6261335973</span>
                                                 </div>
                                                 <button
                                                     type="button"
-                                                    onClick={() => copyToClipboard('0345678999', 'Số tài khoản')}
-                                                    className="px-2.5 py-1 rounded-lg bg-wine/10 text-wine dark:bg-gold/15 dark:text-gold hover:opacity-80 transition-opacity font-bold flex items-center gap-1"
+                                                    onClick={() => copyToClipboard('6261335973', 'Số tài khoản')}
+                                                    className="px-2.5 py-1 rounded-lg bg-wine/10 text-wine dark:bg-gold/15 dark:text-gold hover:opacity-80 transition-opacity font-bold flex items-center gap-1 cursor-pointer"
                                                 >
                                                     <i className="ph-bold ph-copy"></i>
                                                     <span>Chép</span>
@@ -2115,7 +2123,7 @@ export default function Profile() {
                                             <div className="p-3 rounded-2xl bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border flex items-center justify-between">
                                                 <div>
                                                     <span className="text-[10px] text-ink-muted dark:text-night-muted block">Chủ Tài Khoản</span>
-                                                    <span className="font-bold text-ink dark:text-night-text uppercase">HALM BOOK CO LTD</span>
+                                                    <span className="font-bold text-ink dark:text-night-text uppercase">TRAN VINH AN</span>
                                                 </div>
                                                 <i className="ph-bold ph-shield-check text-emerald-500 text-lg"></i>
                                             </div>

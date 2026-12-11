@@ -255,6 +255,16 @@ public class OrderServiceImpl implements OrderService {
                 throw new RuntimeException("Tác phẩm '" + (b.getBookName() != null ? b.getBookName() : bookId) + "' hiện đang tạm ngưng phát hành hoặc không khả dụng để thuê!");
             }
 
+            if (accessRecordRepository != null) {
+                var existingAccess = accessRecordRepository.findByCustomerIdAndBookId(customer.getCustomer_id(), b.getBook_id());
+                if (existingAccess.isPresent() && isForeverAccess(existingAccess.get(), LocalDateTime.now())) {
+                    throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.BAD_REQUEST,
+                        "Bạn đã sở hữu vĩnh viễn tác phẩm '" + (b.getBookName() != null ? b.getBookName() : b.getBook_id()) + "' trong Tủ sách cá nhân!"
+                    );
+                }
+            }
+
             // Xác thực tính hợp lệ của mã gói thuê
             validatePlanKey(item.getPlanKey());
 
@@ -312,7 +322,10 @@ public class OrderServiceImpl implements OrderService {
         // 4. Sinh mã giao dịch duy nhất, ngắn gọn và thanh lịch chuẩn E-commerce (HLM-YYMMDD-XXXXXX)
         String datePart = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyMMdd"));
         String randomPart = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
-        String txCode = "HLM-" + datePart + "-" + randomPart;
+        // Persist the same key used by the replay lookup. A fresh random number here
+        // makes a retried request look unpaid and debits the wallet again.
+        String txCode = cleanIdempotencyKey == null ? "HLM-" + datePart + "-" + randomPart
+                : (cleanIdempotencyKey.startsWith("IDEM-") ? cleanIdempotencyKey : "IDEM-" + cleanIdempotencyKey);
 
         PotatoTransaction potatoTx = new PotatoTransaction();
         potatoTx.setCustomer(customer);
@@ -388,16 +401,21 @@ public class OrderServiceImpl implements OrderService {
 
             if (existingRecordOpt.isPresent()) {
                 accessRecord = existingRecordOpt.get();
-                // Nếu bản ghi cũ vẫn còn hạn, cộng dồn thêm ngày; nếu đã hết hạn, tính từ hiện tại
-                LocalDateTime currentEndDate = accessRecord.getEnd_date();
-                if (currentEndDate != null && currentEndDate.isAfter(now) && !isForever) {
-                    accessRecord.setEnd_date(currentEndDate.plusDays(durationDays));
+                // Bảo vệ quyền sở hữu vĩnh viễn: không bao giờ ghi đè end_date về thời hạn thuê tạm thời
+                if (isForeverAccess(accessRecord, now)) {
+                    accessRecord.setStatus("ACTIVE");
                 } else {
-                    accessRecord.setStart_date(now);
-                    accessRecord.setEnd_date(now.plusDays(durationDays));
+                    // Nếu bản ghi cũ vẫn còn hạn, cộng dồn thêm ngày; nếu đã hết hạn, tính từ hiện tại
+                    LocalDateTime currentEndDate = accessRecord.getEnd_date();
+                    if (currentEndDate != null && currentEndDate.isAfter(now) && !isForever) {
+                        accessRecord.setEnd_date(currentEndDate.plusDays(durationDays));
+                    } else {
+                        accessRecord.setStart_date(now);
+                        accessRecord.setEnd_date(now.plusDays(durationDays));
+                    }
+                    accessRecord.setStatus("ACTIVE");
+                    accessRecord.setRenewCount((accessRecord.getRenewCount() != null ? accessRecord.getRenewCount() : 0) + 1);
                 }
-                accessRecord.setStatus("ACTIVE");
-                accessRecord.setRenewCount((accessRecord.getRenewCount() != null ? accessRecord.getRenewCount() : 0) + 1);
             } else {
                 accessRecord = new Access_Record();
                 accessRecord.setCustomer(customer);
@@ -602,6 +620,12 @@ public class OrderServiceImpl implements OrderService {
             throw new IllegalStateException("SHA-256 không khả dụng.", impossible);
         }
     }
+    public static boolean isForeverAccess(Access_Record ar, LocalDateTime now) {
+        if (ar == null || !"ACTIVE".equalsIgnoreCase(ar.getStatus())) return false;
+        LocalDateTime end = ar.getEnd_date();
+        return end == null || (end.isAfter(now) && java.time.temporal.ChronoUnit.DAYS.between(now, end) > 1000);
+    }
+
     private int resolveDurationDays(String planKey) { return RentalPricing.duration(planKey); }
     private double legacySubtotal(Orders order) {
         // Pre-policy rental receipts used the immutable original tariff and have no subtotal snapshot.

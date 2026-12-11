@@ -21,6 +21,8 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
 
     Optional<Customer> findByEmail(String email);
 
+    Optional<Customer> findFirstByCustomerNameIgnoreCase(String customerName);
+
     Optional<Customer> findByPhoneNumber(String phoneNumber);
 
     @Query("SELECT c FROM Customer c WHERE c.account.account_id = :accountId")

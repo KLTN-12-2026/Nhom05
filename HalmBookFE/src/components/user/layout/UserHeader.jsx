@@ -59,6 +59,7 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
   const [liveResults, setLiveResults] = useState([]);
   const [allBooksCache, setAllBooksCache] = useState([]);
   const searchContainerRef = useRef(null);
+  const seenNotiIdsRef = useRef(null);
   const isHomePage = location.pathname === "/" || location.pathname === "/trangchu";
   const sectionHref = (id) => isHomePage ? `#${id}` : `/#${id}`;
 
@@ -168,12 +169,22 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
   useEffect(() => {
     if (location.state?.openLoginModal && !isLoggedIn) {
       const message = location.state?.loginMessage || 'Vui lòng đăng nhập để tiếp tục!';
+      const from = typeof location.state?.from === 'string' && location.state.from.startsWith('/') && !location.state.from.startsWith('//')
+        ? location.state.from
+        : null;
       const timer = setTimeout(() => {
-        openAuthModal({ mode: 'login', message });
+        openAuthModal({
+          mode: 'login',
+          message,
+          onSuccess: from ? (authData) => {
+            const role = (authData?.role || '').replace(/^ROLE_/, '').toUpperCase();
+            if (role !== 'ADMIN') navigate(from, { replace: true });
+          } : undefined,
+        });
       }, 60);
       return () => clearTimeout(timer);
     }
-  }, [location.state, isLoggedIn]);
+  }, [location.state, isLoggedIn, navigate]);
 
   useEffect(() => {
     const navbar = document.getElementById("navbar");
@@ -209,9 +220,9 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
       return;
     }
     const fetchCartCount = () => {
-      axiosInstance.get("/api/home/cart/items")
+      axiosInstance.get("/api/home/cart/count")
         .then(({ data }) => {
-          if (isMounted && Array.isArray(data)) setCartCount(data.length);
+          if (isMounted) setCartCount(Number(data?.cartCount ?? 0));
         })
         .catch(() => {
           if (isMounted) setCartCount(0);
@@ -254,15 +265,13 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
 
     fetchCustomer();
 
-    // Lắng nghe sự kiện cập nhật số dư khoai thời gian thực
     const handlePotatoUpdated = (event) => {
-      if (event?.detail) {
+      if (event?.detail?.potatoBalance !== undefined || event?.detail?.balance !== undefined) {
+        const nextBalance = event.detail.potatoBalance ?? event.detail.balance;
         setCustomer((prev) => {
           if (!prev) return prev;
-          const updated = {
-            ...prev,
-            potatoBalance: event.detail.potatoBalance ?? event.detail.balance ?? prev?.potatoBalance,
-          };
+          if (prev.potatoBalance === nextBalance) return prev;
+          const updated = { ...prev, potatoBalance: nextBalance };
           try {
             localStorage.setItem("halm_customer_cache", JSON.stringify(updated));
           } catch (_) {}
@@ -273,7 +282,26 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
       }
     };
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible" && isTokenValid()) {
+        fetchCustomer();
+      }
+    };
+    const handleStorageSync = (e) => {
+      if (e.key === "halm_finance_sync" && isTokenValid()) {
+        fetchCustomer();
+      }
+    };
+
     window.addEventListener("halm-potato-updated", handlePotatoUpdated);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("storage", handleStorageSync);
+    const balancePollTimer = setInterval(() => {
+      if (document.visibilityState === "visible" && isTokenValid()) {
+        fetchCustomer();
+      }
+    }, 20000);
 
     if (isLoggedIn) {
       prefetchUserRoutes();
@@ -281,7 +309,11 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
 
     return () => {
       isMounted = false;
+      clearInterval(balancePollTimer);
       window.removeEventListener("halm-potato-updated", handlePotatoUpdated);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("storage", handleStorageSync);
     };
   }, [isLoggedIn]);
 
@@ -298,27 +330,63 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
     return () => document.removeEventListener("click", closeAccountMenu);
   }, []);
 
-  // Tải danh sách thông báo & tự động làm mới
+  // Tải danh sách thông báo & tự động làm mới + đồng bộ ví khi Admin duyệt nạp Khoai
   useEffect(() => {
     if (!isLoggedIn) {
       setNotifications([]);
       setUnreadNotiCount(0);
+      seenNotiIdsRef.current = null;
       return;
     }
     const fetchNotis = () => {
+      if (!isTokenValid()) return;
       getNotifications().then((data) => {
-        if (data) {
-          setNotifications(data.notifications || []);
-          setUnreadNotiCount(data.unreadCount || 0);
+        if (!data) return;
+        const list = data.notifications || [];
+        setNotifications(list);
+        setUnreadNotiCount(data.unreadCount || 0);
+
+        if (seenNotiIdsRef.current === null) {
+          seenNotiIdsRef.current = new Set(list.map((n) => n.notificationId));
+          return;
+        }
+        const newlyArrived = list.filter((n) => !seenNotiIdsRef.current.has(n.notificationId));
+        newlyArrived.forEach((n) => seenNotiIdsRef.current.add(n.notificationId));
+
+        const topupNoti = newlyArrived.find((n) => (n.type || "").toUpperCase() === "TOPUP");
+        if (topupNoti) {
+          getCurrentCustomer()
+            .then((fresh) => {
+              if (fresh) {
+                setCustomer(fresh);
+                try {
+                  localStorage.setItem("halm_customer_cache", JSON.stringify(fresh));
+                } catch (_) {}
+                window.dispatchEvent(new CustomEvent("halm-potato-updated", {
+                  detail: { potatoBalance: fresh.potatoBalance }
+                }));
+              }
+            })
+            .catch(() => {});
+          if (window.halmToast && !topupNoti.isRead) {
+            window.halmToast.success(topupNoti.title || "Cập nhật Ví Khoai", topupNoti.message || "");
+          }
         }
       }).catch(() => {});
     };
     fetchNotis();
-    const interval = setInterval(fetchNotis, 25000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") fetchNotis();
+    }, 15000);
+    const handleSync = () => fetchNotis();
     window.addEventListener("halm-notification-refresh", fetchNotis);
+    window.addEventListener("focus", handleSync);
+    window.addEventListener("storage", handleSync);
     return () => {
       clearInterval(interval);
       window.removeEventListener("halm-notification-refresh", fetchNotis);
+      window.removeEventListener("focus", handleSync);
+      window.removeEventListener("storage", handleSync);
     };
   }, [isLoggedIn]);
 
@@ -515,7 +583,14 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
 
   const handleCartClick = () => {
     if (!isTokenValid()) {
-      openAuthModal({ mode: 'login', message: 'Vui lòng đăng nhập để xem và quản lý giỏ hàng!' });
+      openAuthModal({
+        mode: 'login',
+        message: 'Vui lòng đăng nhập để xem và quản lý giỏ hàng!',
+        onSuccess: (authData) => {
+          const role = (authData?.role || '').replace(/^ROLE_/, '').toUpperCase();
+          if (role !== 'ADMIN') navigate('/giohang');
+        },
+      });
       return;
     }
     navigate("/giohang");
@@ -909,13 +984,13 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
         <div id="airplane-stage-layer" className="pointer-events-none fixed inset-0 z-[1] overflow-hidden" aria-hidden="true">
           <canvas id="airplane-effects-canvas"></canvas>
         </div>
-        <div id="header-content-wrapper" className="relative z-20 mx-auto flex min-h-14 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 2xl:px-12">
-          <Link to="/" className="group flex shrink-0 items-center gap-2.5" aria-label="HALM BOOK Homepage">
-            <img src={HEADER_LOGO} alt="Halm Book mascot" className="h-12 w-12 object-contain transition-transform duration-300 group-hover:scale-105 sm:h-[52px] sm:w-[52px]" />
-            <span className="font-nunito text-2xl font-black tracking-tight text-[#f4f2ec] transition-colors group-hover:text-[#D4AF37] sm:text-[27px]">HALM BOOK</span>
+        <div id="header-content-wrapper" className="relative z-20 mx-auto flex min-h-14 w-full items-center justify-between gap-2 px-4 sm:px-5 lg:gap-3 lg:px-6 2xl:px-10">
+          <Link to="/" className="group flex shrink-0 items-center gap-2" aria-label="HALM BOOK Homepage">
+            <img src={HEADER_LOGO} alt="Halm Book mascot" className="h-11 w-11 object-contain transition-transform duration-300 group-hover:scale-105 sm:h-[48px] sm:w-[48px]" />
+            <span className="font-nunito text-xl font-black tracking-tight text-[#f4f2ec] transition-colors group-hover:text-[#D4AF37] sm:text-2xl xl:text-[27px] whitespace-nowrap">HALM BOOK</span>
           </Link>
 
-          <div className="hidden min-w-0 flex-1 items-center gap-4 px-3 lg:flex lg:px-6 2xl:px-8">
+          <div className="hidden min-w-0 flex-1 items-center gap-2.5 px-2 lg:flex xl:gap-4 xl:px-4 2xl:px-6">
             <div className="group/cat relative shrink-0">
               <button id="category-nav-btn" type="button" className="flex h-12 items-center justify-center gap-2 rounded-[18px] border px-4 text-[#D6B64C] transition-all" aria-label="Danh mục sách" title="Danh mục sách">
                 <i className="ph-bold ph-squares-four text-base"></i>
@@ -1449,6 +1524,14 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
             >
               <span>Nhiệm vụ & Điểm danh</span>
               <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">Streak 🔥</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setIsMobileMenuOpen(false); handleCartClick(); }}
+              className="col-span-2 rounded-lg px-2 py-2 font-bold text-[#F4F2EC] hover:bg-[#D4AF37]/10 flex items-center justify-between border border-[#D4AF37]/40 bg-[#111210] text-left cursor-pointer"
+            >
+              <span className="flex items-center gap-2"><i className="ph-bold ph-shopping-cart text-base text-[#D4AF37]"></i>Giỏ hàng của tôi</span>
+              <span className="rounded bg-[#8B3038] px-2 py-0.5 text-[10px] font-bold text-white">{cartCount}</span>
             </button>
             <Link to="/uudai" onClick={() => handleNavClick("/uudai")} className={`col-span-2 rounded-lg px-2 py-2 font-bold hover:bg-[#D4AF37]/10 flex items-center justify-between border border-[#D4AF37]/40 ${location.pathname === "/uudai" ? "bg-[#C28807] text-[#111210]" : "text-[#D4AF37] bg-[#111210]"}`}><span className="flex items-center gap-1.5"><i className="ph-bold ph-crown text-sm"></i>Ưu Đãi Đặc Quyền</span><span className="rounded bg-[#D4AF37]/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide">Hot 🔥</span></Link>
             <button

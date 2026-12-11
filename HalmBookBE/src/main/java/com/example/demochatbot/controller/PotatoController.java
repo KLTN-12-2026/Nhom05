@@ -1,8 +1,12 @@
 package com.example.demochatbot.controller;
 
 import com.example.demochatbot.dto.*;
+import com.example.demochatbot.model.Customer;
+import com.example.demochatbot.model.Orders;
 import com.example.demochatbot.model.PotatoPackage;
 import com.example.demochatbot.model.PotatoTransaction;
+import com.example.demochatbot.repository.CustomerRepository;
+import com.example.demochatbot.repository.OrdersRepository;
 import com.example.demochatbot.repository.PotatoPackageRepository;
 import com.example.demochatbot.service.customer.CustomerService;
 import com.example.demochatbot.service.potato.PotatoService;
@@ -48,6 +52,12 @@ public class PotatoController {
 
     @Autowired
     private MomoTopupPaymentService momoTopupPaymentService;
+
+    @Autowired
+    private OrdersRepository ordersRepository;
+
+    @Autowired
+    private CustomerRepository customerRepository;
 
     /**
      * API 1: Lấy số dư Khoai thực tế và thông tin Ví Khoai Tây của người dùng đăng nhập
@@ -214,6 +224,53 @@ public class PotatoController {
             }
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(createErrorMap("Lỗi khi lấy lịch sử giao dịch: " + e.getMessage()));
+        }
+    }
+
+    /**
+     * API 3.1: Lấy danh sách yêu cầu nạp Khoai (PENDING / REJECTED) của khách hàng hiện tại
+     */
+    @GetMapping("/topup-requests")
+    public ResponseEntity<?> getMyTopupRequests() {
+        try {
+            int accountId = customerService.getCurrentAccountId();
+            if (accountId <= 0) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body(createErrorMap("Vui lòng đăng nhập để xem yêu cầu nạp Khoai!"));
+            }
+            Customer customer = customerRepository.findCustomerById(accountId);
+            if (customer == null) {
+                return ResponseEntity.ok(List.of());
+            }
+            List<Orders> orders = ordersRepository.findByCustomerIdOrderByOrderDateDesc(customer.getCustomer_id());
+            List<Map<String, Object>> result = new java.util.ArrayList<>();
+            for (Orders o : orders) {
+                if (!"TOPUP_POTATO".equalsIgnoreCase(o.getOrderType())) continue;
+                String rawStatus = o.getPayment_status() != null ? o.getPayment_status().toUpperCase() : "PENDING";
+                String status = "pending";
+                if ("APPROVED".equals(rawStatus) || "COMPLETED".equals(rawStatus) || "SUCCESS".equals(rawStatus)) {
+                    status = "approved";
+                } else if ("REJECTED".equals(rawStatus) || "FAILED".equals(rawStatus) || "CANCELLED".equals(rawStatus)) {
+                    status = "rejected";
+                }
+                if ("approved".equals(status)) continue; // Đã có bản ghi PotatoTransaction chính thức
+                Map<String, Object> row = new HashMap<>();
+                row.put("id", "ORDER-" + o.getOrders_id());
+                row.put("code", o.getTransaction_no() != null ? o.getTransaction_no() : "TX-" + o.getOrders_id());
+                row.put("type", "NẠP KHOAI");
+                row.put("note", o.getTopupPackageName() != null ? "Nạp " + o.getTopupPackageName() : "Yêu cầu nạp Khoai");
+                row.put("amount", o.getTopupPotatoAmount() != null ? o.getTopupPotatoAmount() : Math.round(o.getTotal_amount() / 1000.0));
+                row.put("priceVnd", o.getTotal_amount());
+                row.put("status", status);
+                row.put("createdAt", o.getOrder_date());
+                result.add(row);
+            }
+            return ResponseEntity.ok()
+                    .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "private, no-store")
+                    .body(result);
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(createErrorMap("Lỗi khi lấy danh sách yêu cầu nạp: " + e.getMessage()));
         }
     }
 

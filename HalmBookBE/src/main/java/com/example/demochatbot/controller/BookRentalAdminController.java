@@ -50,6 +50,26 @@ public class BookRentalAdminController {
 
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
+    private String normalizeRentalStatus(Access_Record ar, LocalDateTime now) {
+        String rawStatus = ar != null && ar.getStatus() != null ? ar.getStatus().trim().toUpperCase(Locale.ROOT) : "ACTIVE";
+        if ("PENDING".equals(rawStatus) || "WAITING".equals(rawStatus)) {
+            return "pending";
+        }
+        if ("REVOKED".equals(rawStatus)) {
+            return "revoked";
+        }
+        if ("REJECTED".equals(rawStatus)) {
+            return "rejected";
+        }
+        if ("EXPIRED".equals(rawStatus) || "RETURNED".equals(rawStatus)) {
+            return "expired";
+        }
+        if (ar != null && ar.getEnd_date() != null && !ar.getEnd_date().isAfter(now)) {
+            return "expired";
+        }
+        return "active";
+    }
+
     /**
      * 1. Lấy dữ liệu tổng hợp và biểu đồ lượt thuê sách 7 ngày gần nhất
      */
@@ -57,6 +77,7 @@ public class BookRentalAdminController {
     public ResponseEntity<?> getRentalSummary() {
         try {
             List<Access_Record> allRecords = accessRecordRepository.findAll();
+            LocalDateTime now = LocalDateTime.now();
 
             long activeCount = 0;
             long pendingCount = 0;
@@ -64,21 +85,21 @@ public class BookRentalAdminController {
             long totalPotatoesSpent = 0;
 
             for (Access_Record ar : allRecords) {
-                String st = ar.getStatus() != null ? ar.getStatus().toUpperCase() : "ACTIVE";
+                String normalized = normalizeRentalStatus(ar, now);
                 Book b = ar.getBook();
                 long cost = 15;
                 if (b != null && b.getRent_price() != null) {
                     cost = b.getRent_price() > 500 ? Math.round(b.getRent_price() / 1000.0) : Math.round(b.getRent_price());
                 }
 
-                if ("ACTIVE".equals(st)) {
+                if ("active".equals(normalized)) {
                     activeCount++;
                     totalPotatoesSpent += cost;
-                } else if ("PENDING".equals(st) || "WAITING".equals(st)) {
+                } else if ("pending".equals(normalized)) {
                     pendingCount++;
-                } else if ("REVOKED".equals(st) || "REJECTED".equals(st)) {
+                } else if ("revoked".equals(normalized) || "rejected".equals(normalized)) {
                     revokedCount++;
-                } else if ("EXPIRED".equals(st)) {
+                } else if ("expired".equals(normalized)) {
                     totalPotatoesSpent += cost;
                 }
             }
@@ -140,22 +161,8 @@ public class BookRentalAdminController {
             LocalDateTime now = LocalDateTime.now();
 
             for (Access_Record ar : allRecords) {
-                // Chuẩn hóa trạng thái
-                String rawStatus = ar.getStatus() != null ? ar.getStatus().toUpperCase() : "ACTIVE";
-                String normalizedStatus = "active";
-
-                // Kiểm tra hết hạn nếu đang active
-                if ("ACTIVE".equals(rawStatus) && ar.getEnd_date() != null && ar.getEnd_date().isBefore(now)) {
-                    normalizedStatus = "expired";
-                } else if ("PENDING".equals(rawStatus) || "WAITING".equals(rawStatus)) {
-                    normalizedStatus = "pending";
-                } else if ("REVOKED".equals(rawStatus)) {
-                    normalizedStatus = "revoked";
-                } else if ("REJECTED".equals(rawStatus)) {
-                    normalizedStatus = "rejected";
-                } else if ("EXPIRED".equals(rawStatus)) {
-                    normalizedStatus = "expired";
-                }
+                // Chuẩn hóa trạng thái nhất quán với /summary (tính cả hạn end_date)
+                String normalizedStatus = normalizeRentalStatus(ar, now);
 
                 if (status != null && !status.isEmpty() && !normalizedStatus.equalsIgnoreCase(status)) {
                     continue;

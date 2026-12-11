@@ -1,5 +1,5 @@
 import { useReadingMission } from '@/hooks/useMissionTracking';
-import { tailwindConfig, externalStylesheets, pageStyles } from './styles/DocSach.styles.js';
+import { externalStylesheets, pageStyles } from './styles/DocSach.styles.js';
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import axiosInstance from '@/services/axiosClient';
@@ -130,9 +130,12 @@ export default function DocSach() {
     const [pdfDoc, setPdfDoc] = useState(null);
     const [currentPage, setCurrentPage] = useState(1);
     const [numPages, setNumPages] = useState(0);
+    const [trialPagesCap, setTrialPagesCap] = useState(null);
     // Tính số trang tối đa đọc thử: tối thiểu 3 trang, tối đa 10 trang hoặc 10% tổng số trang của cuốn sách
     const maxTrialPages = isTrialMode
-        ? Math.min(10, Math.max(3, Math.ceil((numPages || 10) * 0.1)))
+        ? (trialPagesCap && trialPagesCap > 0
+            ? trialPagesCap
+            : Math.min(10, Math.max(3, Math.ceil((numPages || 10) * 0.1))))
         : (numPages || 1);
     const [zoomLevel, setZoomLevel] = useState(1.0);
     const [isRendering, setIsRendering] = useState(false);
@@ -184,6 +187,9 @@ export default function DocSach() {
     const currentTrack = playlist[currentTrackIndex] || playlist[0];
 
     const canvasRef = useRef(null);
+    const canvasViewportRef = useRef(null);
+    const textLayerRef = useRef(null);
+    const textLayerTaskRef = useRef(null);
     const renderTaskRef = useRef(null);
     const audioRef = useRef(null);
     const toastTimerRef = useRef(null);
@@ -193,6 +199,9 @@ export default function DocSach() {
     const epubViewerRef = useRef(null);
     const renditionRef = useRef(null);
     const epubBookRef = useRef(null);
+    const selectedCfiRangeRef = useRef(null);
+    const notesRef = useRef(notes);
+    notesRef.current = notes;
 
     const getThemeColors = useCallback((theme) => {
         if (theme === 'starry') {
@@ -239,11 +248,15 @@ export default function DocSach() {
                         padding: 24px 32px !important;
                         margin: 0 !important;
                         box-sizing: border-box !important;
+                        -webkit-user-select: text !important;
+                        user-select: text !important;
                     }
                     p, span, div, li, blockquote, dd, dt, article, section {
                         color: ${fg} !important;
                         font-family: ${selectedFont} !important;
                         line-height: ${lineH || 1.85} !important;
+                        -webkit-user-select: text !important;
+                        user-select: text !important;
                     }
                     h1, h2, h3, h4, h5, h6 {
                         color: ${fg} !important;
@@ -370,15 +383,6 @@ export default function DocSach() {
                 document.head.appendChild(link);
             });
 
-        window.tailwind = window.tailwind || {};
-        window.tailwind.config = tailwindConfig;
-        if (!document.querySelector('script[data-halm-tailwind]')) {
-            const script = document.createElement('script');
-            script.src = 'https://cdn.tailwindcss.com';
-            script.dataset.halmTailwind = 'true';
-            document.head.appendChild(script);
-        }
-
         return () => {
             // Giữ lại font và phosphor icons cho các trang người dùng khác
             if (document.fullscreenElement) {
@@ -402,9 +406,10 @@ export default function DocSach() {
         };
     }, []);
 
-    // Tự động ẩn nút lưu trích dẫn khi đã hủy bôi đen văn bản
+    // Tự động ẩn nút lưu trích dẫn khi đã hủy bôi đen văn bản (trừ chế độ EPUB dùng selection trong iframe)
     useEffect(() => {
         const handleSelectionChange = () => {
+            if (readMode === 'epub' || isNoteModalOpen) return;
             const sel = window.getSelection();
             const text = sel ? sel.toString().trim() : '';
             if (!text || text.length < 3) {
@@ -415,7 +420,7 @@ export default function DocSach() {
         return () => {
             document.removeEventListener('selectionchange', handleSelectionChange);
         };
-    }, []);
+    }, [readMode, isNoteModalOpen]);
 
     // Create Twinkling Stars in starry mode
     useEffect(() => {
@@ -561,6 +566,9 @@ export default function DocSach() {
                 } catch {}
             }
 
+            const hasSession = isTokenValid() || isAdminLoggedIn;
+            let hasFullAccess = isAdminLoggedIn;
+
             // Nạp danh sách ghi chú & bookmarks
             if (effectiveId) {
                 if (isPersonalBook) {
@@ -568,7 +576,7 @@ export default function DocSach() {
                         const localBm = localStorage.getItem(`halm-book-notes-${effectiveId}`);
                         if (localBm) setNotes(JSON.parse(localBm));
                     } catch {}
-                } else {
+                } else if (hasSession) {
                     try {
                         const bmRes = await axiosInstance.get(`/api/home/books/${encodeURIComponent(effectiveId)}/bookmarks`);
                         if (Array.isArray(bmRes.data) && bmRes.data.length > 0) {
@@ -584,6 +592,7 @@ export default function DocSach() {
                     try {
                         const accessDetail = await getBookAccessDetail(effectiveId);
                         if ((accessDetail?.hasAccess || isAdminLoggedIn) && !isCancelled) {
+                            hasFullAccess = true;
                             setIsTrialMode(false);
                             if (accessDetail?.currentPage && Number(accessDetail.currentPage) > 1) {
                                 resumePageNumber = Number(accessDetail.currentPage);
@@ -592,6 +601,8 @@ export default function DocSach() {
                             setToastMessage("Không thể xác thực quyền đọc do lỗi kết nối mạng. Vui lòng tải lại trang.");
                         }
                     } catch {}
+                } else if (!isCancelled) {
+                    setIsTrialMode(true);
                 }
             }
 
@@ -616,10 +627,10 @@ export default function DocSach() {
                 }
             }
 
-            // Lấy URL đọc sách từ backend (nếu không phải sách cá nhân)
+            // Lấy URL đọc sách từ backend (chỉ gọi khi đã xác thực quyền đọc toàn văn)
             let resolvedUrl = "";
             let metaFormat = (currentBook?.fileFormat || '').toUpperCase();
-            if (effectiveId && !isPersonalBook) {
+            if (effectiveId && !isPersonalBook && hasFullAccess) {
                 try {
                     const readUrlRes = await axiosInstance.get(`/api/home/books/${encodeURIComponent(effectiveId)}/read-url`);
                     if (readUrlRes.data?.readUrl) {
@@ -633,27 +644,49 @@ export default function DocSach() {
                 }
             }
 
-            if (!resolvedUrl && currentBook?.pdf_url) {
+            if (!resolvedUrl && hasFullAccess && currentBook?.pdf_url) {
                 resolvedUrl = currentBook.pdf_url;
             }
 
             if (isCancelled) return;
 
             // 1. Tải nhị phân (ArrayBuffer) vào RAM: Không bao giờ dùng iframe để tránh trình duyệt tải file về máy
-            if (!arrayBuffer && effectiveId && !isPersonalBook) {
+            if (!arrayBuffer && effectiveId && !isPersonalBook && hasFullAccess) {
                 try {
                     const contentRes = await axiosInstance.get(`/api/home/books/${encodeURIComponent(effectiveId)}/content`, {
                         responseType: 'arraybuffer'
                     });
                     if (contentRes.data && contentRes.data.byteLength > 0) {
                         arrayBuffer = contentRes.data;
+                        setTrialPagesCap(null);
                     }
                 } catch (cErr) {
-                    console.warn("Không thể tải buffer từ /content, fallback sang URL:", cErr);
+                    console.warn("Không thể tải buffer từ /content, thử bản đọc thử:", cErr);
                 }
             }
 
-            if (!arrayBuffer && resolvedUrl) {
+            // Khách vãng lai hoặc chưa thuê sách: tải bản đọc thử công khai từ /trial-content
+            if (!arrayBuffer && effectiveId && !isPersonalBook) {
+                try {
+                    const trialRes = await axiosInstance.get(`/api/home/books/${encodeURIComponent(effectiveId)}/trial-content`, {
+                        responseType: 'arraybuffer'
+                    });
+                    if (trialRes.data && trialRes.data.byteLength > 0) {
+                        arrayBuffer = trialRes.data;
+                        if (!isCancelled) {
+                            setIsTrialMode(true);
+                            const hdrTrialPages = Number(trialRes.headers?.['x-trial-pages']);
+                            if (Number.isFinite(hdrTrialPages) && hdrTrialPages > 0) {
+                                setTrialPagesCap(hdrTrialPages);
+                            }
+                        }
+                    }
+                } catch (tErr) {
+                    console.warn("Không thể tải bản đọc thử từ /trial-content:", tErr);
+                }
+            }
+
+            if (!arrayBuffer && resolvedUrl && hasFullAccess) {
                 try {
                     const directRes = await axiosInstance.get(resolvedUrl, { responseType: 'arraybuffer' });
                     if (directRes.data && directRes.data.byteLength > 0) {
@@ -706,33 +739,8 @@ export default function DocSach() {
 
             const wantsEpub = metaFormat === 'EPUB' || (resolvedUrl && resolvedUrl.toLowerCase().includes('.epub'));
 
-            // Fallback đọc thử mẫu: Nếu sách trên hệ thống chưa có file PDF / EPUB thực tế hoặc chưa mở khóa
-            if (!arrayBuffer) {
-                const samplePath = wantsEpub ? '/sample.epub' : '/sample.pdf';
-                try {
-                    const sampleRes = await fetch(samplePath);
-                    if (sampleRes.ok) {
-                        const sBuf = await sampleRes.arrayBuffer();
-                        if (sBuf && sBuf.byteLength > 0 && !isCancelled) {
-                            arrayBuffer = sBuf;
-                            if (wantsEpub) {
-                                isEpub = true;
-                                isPdf = false;
-                            } else {
-                                isPdf = true;
-                                isEpub = false;
-                            }
-                            if (serverErrorMsg) {
-                                showToast(`${serverErrorMsg} (Đang mở bản đọc thử)`);
-                            } else {
-                                showToast(`Đang hiển thị bản đọc thử mô phỏng ${wantsEpub ? 'EPUB' : 'PDF'} của cuốn sách.`);
-                            }
-                        }
-                    }
-                } catch (sErr) {
-                    console.warn(`Không thể tải ${samplePath} fallback:`, sErr);
-                }
-            }
+            // Report missing content rather than replacing it with a different book.
+            if (!arrayBuffer) { throw new Error(serverErrorMsg || 'File sách chưa sẵn sàng hoặc không tải được. Vui lòng thử lại hoặc liên hệ hỗ trợ.'); }
 
             if (isCancelled) return;
 
@@ -812,8 +820,13 @@ export default function DocSach() {
                 const epubBook = window.ePub(epubInput);
                 epubBookRef.current = epubBook;
 
+                const withTimeout = (promise, ms, message) => Promise.race([
+                    promise,
+                    new Promise((_, reject) => setTimeout(() => reject(new Error(message)), ms))
+                ]);
+
                 // Chờ đợi spine, manifest, metadata giải nén và nạp đầy đủ vào RAM trước khi hiển thị
-                await epubBook.ready;
+                await withTimeout(epubBook.ready, 12000, 'Tệp EPUB bị lỗi cấu trúc hoặc phản hồi quá chậm.');
                 if (isCancelled) return;
 
                 let retries = 0;
@@ -841,11 +854,72 @@ export default function DocSach() {
 
                 rendition.hooks.content.register((contents) => {
                     applyStylesToContents(contents, paperTheme, fontFamily, fontSize, lineHeight);
+                    try {
+                        const cWin = contents.window;
+                        const cDoc = contents.document || contents.content?.document;
+                        const emitShield = (message) => {
+                            window.dispatchEvent(new CustomEvent('halm-drm-shield', { detail: { message } }));
+                        };
+                        const handleIframeKeyDown = (e) => {
+                            const key = (e.key || '').toLowerCase();
+                            if (e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44) {
+                                e.preventDefault();
+                                emitShield('🔒 Phát hiện thao tác PrintScreen! Bản quyền số sách được bảo vệ.');
+                                return false;
+                            }
+                            if ((e.ctrlKey || e.metaKey) && ['c', 'x', 'a', 'p', 's', 'u'].includes(key)) {
+                                e.preventDefault();
+                                const msg = key === 'p'
+                                    ? '🔒 Chức năng in tài liệu bị vô hiệu hóa để bảo vệ bản quyền tác giả.'
+                                    : key === 's'
+                                        ? '🔒 Không thể tải bản sao trang sách trực tiếp.'
+                                        : '🔒 Sao chép nội dung (Ctrl+C) bị chặn để bảo vệ bản quyền số.';
+                                emitShield(msg);
+                                return false;
+                            }
+                            if ((e.ctrlKey || e.metaKey) && e.shiftKey && ['s', 'i', 'j', 'c', '3', '4', '5'].includes(key)) {
+                                e.preventDefault();
+                                emitShield('🔒 Phím tắt chụp màn hình hoặc kiểm tra mã nguồn đã bị chặn.');
+                                return false;
+                            }
+                            if (e.key === 'F12' || e.keyCode === 123) {
+                                e.preventDefault();
+                                emitShield('🔒 Công cụ nhà phát triển bị hạn chế trong trình đọc bản quyền.');
+                                return false;
+                            }
+                        };
+                        const handleIframeKeyUp = (e) => {
+                            if (e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44) {
+                                emitShield('🔒 Bản quyền số: Vui lòng không chụp ảnh màn hình trang sách.');
+                            }
+                        };
+                        const handleIframeCopy = (e) => {
+                            e.preventDefault();
+                            if (e.clipboardData) {
+                                try { e.clipboardData.setData('text/plain', ''); } catch {}
+                            }
+                            emitShield('🔒 Sao chép nội dung sách bị vô hiệu hóa để bảo vệ bản quyền số.');
+                        };
+                        const handleIframeContextMenu = (e) => {
+                            e.preventDefault();
+                        };
+                        if (cWin) {
+                            cWin.addEventListener('keydown', handleIframeKeyDown, true);
+                            cWin.addEventListener('keyup', handleIframeKeyUp, true);
+                            cWin.addEventListener('copy', handleIframeCopy, true);
+                            cWin.addEventListener('cut', handleIframeCopy, true);
+                        }
+                        if (cDoc) {
+                            cDoc.addEventListener('contextmenu', handleIframeContextMenu, true);
+                            cDoc.addEventListener('copy', handleIframeCopy, true);
+                            cDoc.addEventListener('cut', handleIframeCopy, true);
+                        }
+                    } catch {}
                 });
 
                 applyEpubStyling(rendition, paperTheme, fontFamily, fontSize);
 
-                await rendition.display();
+                await withTimeout(rendition.display(), 12000, 'Không thể hiển thị nội dung chương EPUB.');
                 if (isCancelled) return;
 
                 setCurrentPage(1);
@@ -892,32 +966,38 @@ export default function DocSach() {
                         const selection = contents.window.getSelection();
                         const text = selection ? selection.toString().trim() : '';
                         if (text.length >= 3) {
+                            selectedCfiRangeRef.current = cfiRange;
                             setSelectedQuoteText(text);
+                            let top = Math.max(65, window.innerHeight / 2 - 45);
+                            let left = Math.max(16, window.innerWidth / 2 - 80);
+                            try {
+                                if (selection.rangeCount > 0) {
+                                    const rangeRect = selection.getRangeAt(0).getBoundingClientRect();
+                                    const iframeEl = epubViewerRef.current?.querySelector('iframe');
+                                    const iframeRect = iframeEl ? iframeEl.getBoundingClientRect() : { top: 0, left: 0 };
+                                    top = Math.max(65, iframeRect.top + rangeRect.top - 48);
+                                    left = Math.min(
+                                        Math.max(12, window.innerWidth - 210),
+                                        Math.max(12, iframeRect.left + rangeRect.left + rangeRect.width / 2 - 90)
+                                    );
+                                }
+                            } catch {}
                             setFloatingBtnPos({
-                                top: Math.max(60, window.innerHeight / 2 - 40),
-                                left: Math.max(20, window.innerWidth / 2 - 50),
-                                selectedText: text
+                                top,
+                                left,
+                                selectedText: text,
+                                cfiRange
                             });
+                        } else {
+                            selectedCfiRangeRef.current = null;
+                            setFloatingBtnPos(null);
                         }
                     } catch {}
                 });
             } catch (err) {
                 if (isCancelled) return;
                 console.error("Lỗi khởi tạo sách EPUB:", err);
-                if (!source?.isSampleFallback) {
-                    try {
-                        const sampleRes = await fetch('/sample.epub');
-                        if (sampleRes.ok) {
-                            const fallbackBuf = await sampleRes.arrayBuffer();
-                            if (fallbackBuf && fallbackBuf.byteLength > 0 && !isCancelled) {
-                                fallbackBuf.isSampleFallback = true;
-                                showToast("Đang hiển thị bản đọc thử mô phỏng EPUB.");
-                                await renderEpubDoc(fallbackBuf);
-                                return;
-                            }
-                        }
-                    } catch {}
-                }
+
                 setIsLoading(false);
                 setErrorMessage("Không thể hiển thị nội dung sách EPUB. Vui lòng kiểm tra lại tính hợp lệ của tệp.");
             }
@@ -989,27 +1069,19 @@ export default function DocSach() {
             } catch (err) {
                 if (isCancelled) return;
                 console.error("Lỗi khởi tạo PDF:", err);
-                // Thử tải sample.pdf dự phòng nếu file tải về bị lỗi
-                if (!arrayBuffer?.isSampleFallback) {
-                    try {
-                        const sampleRes = await fetch('/sample.pdf');
-                        if (sampleRes.ok) {
-                            const fallbackBuf = await sampleRes.arrayBuffer();
-                            if (fallbackBuf && fallbackBuf.byteLength > 0 && !isCancelled) {
-                                fallbackBuf.isSampleFallback = true;
-                                showToast("Đang hiển thị bản đọc thử mô phỏng của cuốn sách.");
-                                await renderPdfDoc(fallbackBuf, null);
-                                return;
-                            }
-                        }
-                    } catch {}
-                }
+
+
                 setIsLoading(false);
                 setErrorMessage("Không thể hiển thị tệp PDF. Tệp có thể đã bị hỏng hoặc chưa được tải lên đầy đủ.");
             }
         };
 
-        loadAndRenderBook();
+        loadAndRenderBook().catch(error => {
+            if (!isCancelled) {
+                setIsLoading(false);
+                setErrorMessage(error?.message || 'Không thể mở file sách. Vui lòng thử lại hoặc liên hệ hỗ trợ.');
+            }
+        });
 
         return () => {
             isCancelled = true;
@@ -1028,7 +1100,48 @@ export default function DocSach() {
         };
     }, [bookId, applyEpubStyling]);
 
-    // 3. Render Canvas (Trang in PDF gốc)
+    const applyPdfTextHighlights = useCallback((layerEl, pageNum, notesList) => {
+        if (!layerEl) return;
+        const spans = Array.from(layerEl.querySelectorAll('span'));
+        if (spans.length === 0) return;
+        spans.forEach((sp) => sp.classList.remove('halm-pdf-highlight'));
+
+        const pageQuotes = (notesList || [])
+            .filter((n) => Number(n.pageNumber) === Number(pageNum))
+            .map((n) => (n.selectedText || '').replace(/\s+/g, ' ').trim())
+            .filter((t) => t.length >= 3);
+        if (pageQuotes.length === 0) return;
+
+        let fullText = '';
+        const spanRanges = [];
+        for (const sp of spans) {
+            const raw = (sp.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!raw) continue;
+            if (fullText.length > 0) fullText += ' ';
+            const start = fullText.length;
+            fullText += raw;
+            spanRanges.push({ sp, start, end: fullText.length });
+        }
+
+        const lowerFull = fullText.toLowerCase();
+        for (const quote of pageQuotes) {
+            const needle = quote.toLowerCase();
+            let searchFrom = 0;
+            while (searchFrom < lowerFull.length) {
+                const idx = lowerFull.indexOf(needle, searchFrom);
+                if (idx === -1) break;
+                const matchEnd = idx + needle.length;
+                for (const item of spanRanges) {
+                    if (item.end > idx && item.start < matchEnd) {
+                        item.sp.classList.add('halm-pdf-highlight');
+                    }
+                }
+                searchFrom = matchEnd;
+            }
+        }
+    }, []);
+
+    // 3. Render Canvas (Trang in PDF gốc) + Selectable Text Layer
     const renderCanvasPage = useCallback(async (pageNum) => {
         if (!pdfDoc) return;
         let canvas = canvasRef.current;
@@ -1043,6 +1156,10 @@ export default function DocSach() {
 
         try {
             setIsRendering(true);
+            if (textLayerTaskRef.current) {
+                try { textLayerTaskRef.current.cancel(); } catch {}
+                textLayerTaskRef.current = null;
+            }
             if (renderTaskRef.current) {
                 try {
                     renderTaskRef.current.cancel();
@@ -1058,7 +1175,7 @@ export default function DocSach() {
             const context = activeCanvas.getContext('2d');
             const unscaledViewport = page.getViewport({ scale: 1.0 });
 
-            const container = activeCanvas.parentElement;
+            const container = canvasViewportRef.current || activeCanvas.parentElement?.parentElement || activeCanvas.parentElement;
             const containerW = container && container.clientWidth > 0 ? container.clientWidth - 40 : window.innerWidth * 0.8;
             const containerH = container && container.clientHeight > 0 ? container.clientHeight - 40 : window.innerHeight * 0.82;
 
@@ -1087,6 +1204,32 @@ export default function DocSach() {
             renderTaskRef.current = renderTask;
             await renderTask.promise;
             renderTaskRef.current = null;
+
+            // Render transparent selectable text layer over canvas so Bôi đậm & Ghi chú work in Trang In mode too
+            const layerEl = textLayerRef.current;
+            if (layerEl && window.pdfjsLib?.renderTextLayer) {
+                layerEl.innerHTML = '';
+                layerEl.style.width = Math.floor(viewport.width) + 'px';
+                layerEl.style.height = Math.floor(viewport.height) + 'px';
+                layerEl.style.setProperty('--scale-factor', String(viewport.scale));
+                try {
+                    const textLayerTask = window.pdfjsLib.renderTextLayer({
+                        textContentSource: page.streamTextContent(),
+                        container: layerEl,
+                        viewport,
+                        textDivs: [],
+                    });
+                    textLayerTaskRef.current = textLayerTask;
+                    await textLayerTask.promise;
+                    textLayerTaskRef.current = null;
+                    applyPdfTextHighlights(layerEl, pageNum, notesRef.current);
+                } catch (tlErr) {
+                    if (tlErr?.name !== 'AbortException') {
+                        console.warn('Không thể render text layer PDF:', tlErr);
+                    }
+                }
+            }
+
             setIsRendering(false);
         } catch (err) {
             if (err?.name !== 'RenderingCancelledException') {
@@ -1094,7 +1237,14 @@ export default function DocSach() {
             }
             setIsRendering(false);
         }
-    }, [pdfDoc, zoomLevel]);
+    }, [pdfDoc, zoomLevel, applyPdfTextHighlights]);
+
+    // Sync PDF text-layer highlights when notes change without re-rendering canvas
+    useEffect(() => {
+        if (readMode === 'canvas' && textLayerRef.current) {
+            applyPdfTextHighlights(textLayerRef.current, currentPage, notes);
+        }
+    }, [notes, currentPage, readMode, applyPdfTextHighlights]);
 
     // Always render canvas when on canvas mode OR when text mode needs fallback
     useEffect(() => {
@@ -1134,10 +1284,10 @@ export default function DocSach() {
             try {
                 const page = await pdfDoc.getPage(currentPage);
                 const textContent = await page.getTextContent();
-                
+
                 let lastY = null;
                 let fullText = '';
-                
+
                 for (const item of textContent.items) {
                     if (!item.str) continue;
                     if (lastY !== null && Math.abs(item.transform[5] - lastY) > 8) {
@@ -1268,34 +1418,42 @@ export default function DocSach() {
     };
 
     // Keyboard navigation
+    const changePageRef = useRef(changePage);
+    changePageRef.current = changePage;
+
     useEffect(() => {
         const handleKeyDown = (e) => {
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
             if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
                 e.preventDefault();
-                changePage(1);
+                changePageRef.current(1);
             }
             if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
                 e.preventDefault();
-                changePage(-1);
+                changePageRef.current(-1);
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    });
+    }, []);
 
-    // Text selection & highlight
-    const handleMouseUpText = () => {
+    // Text selection & highlight (supports both Text Reflow mode and PDF Canvas Text Layer)
+    const handleMouseUpText = useCallback(() => {
+        if (readMode === 'epub') return;
         const selection = window.getSelection();
-        const text = selection ? selection.toString().trim() : '';
+        const text = selection ? selection.toString().replace(/\s+/g, ' ').trim() : '';
 
-        if (text.length >= 3 && textViewportRef.current) {
+        if (text.length >= 3 && (textViewportRef.current || textLayerRef.current)) {
             try {
+                const anchor = selection.anchorNode;
+                const insideReader = (textViewportRef.current && anchor && textViewportRef.current.contains(anchor))
+                    || (textLayerRef.current && anchor && textLayerRef.current.contains(anchor));
+                if (!insideReader) return;
                 const range = selection.getRangeAt(0);
                 const rect = range.getBoundingClientRect();
                 setFloatingBtnPos({
-                    top: Math.max(65, rect.top - 45),
-                    left: Math.max(20, rect.left + rect.width / 2 - 70),
+                    top: Math.max(65, rect.top - 48),
+                    left: Math.min(Math.max(12, window.innerWidth - 210), Math.max(12, rect.left + rect.width / 2 - 85)),
                     selectedText: text,
                 });
             } catch {
@@ -1304,12 +1462,22 @@ export default function DocSach() {
         } else {
             setFloatingBtnPos(null);
         }
-    };
+    }, [readMode]);
+
+    useEffect(() => {
+        if (readMode !== 'text' && readMode !== 'canvas') return;
+        const onDocMouseUp = () => {
+            setTimeout(() => handleMouseUpText(), 10);
+        };
+        document.addEventListener('mouseup', onDocMouseUp);
+        return () => document.removeEventListener('mouseup', onDocMouseUp);
+    }, [readMode, handleMouseUpText]);
 
     // Đánh dấu & bôi đậm trực tiếp (1-click Instant Highlight & Bold)
     const handleQuickHighlight = async (textToHighlight) => {
         const text = (textToHighlight || floatingBtnPos?.selectedText || '').trim();
         if (!text) return;
+        const cfiRange = floatingBtnPos?.cfiRange || selectedCfiRangeRef.current || null;
         const targetId = bookId || (book ? (book.book_id || book.id) : '');
         const localId = `note_${Date.now()}`;
         const newNote = {
@@ -1317,6 +1485,7 @@ export default function DocSach() {
             bookId: targetId || 'default',
             pageNumber: currentPage,
             subPage: textSubPageIndex + 1,
+            cfi: cfiRange || undefined,
             selectedText: text,
             personalNote: 'Đoạn văn tâm đắc đã đánh dấu',
             isHighlight: true,
@@ -1326,10 +1495,23 @@ export default function DocSach() {
         };
 
         setNotes(prev => [newNote, ...prev]);
+        if (readMode === 'epub' && cfiRange && renditionRef.current?.annotations) {
+            try {
+                renditionRef.current.annotations.add('highlight', cfiRange, {}, undefined, 'halm-epub-hl', {
+                    fill: '#FBBF24',
+                    'fill-opacity': '0.35',
+                });
+            } catch {}
+        }
+        selectedCfiRangeRef.current = null;
         setFloatingBtnPos(null);
         if (window.getSelection) {
             window.getSelection().removeAllRanges();
         }
+        try {
+            const epubIframe = epubViewerRef.current?.querySelector('iframe');
+            epubIframe?.contentWindow?.getSelection()?.removeAllRanges();
+        } catch {}
         showToast("Đã bôi đậm đoạn văn & lưu vào sổ tay!");
 
         if (targetId) {
@@ -1350,6 +1532,7 @@ export default function DocSach() {
 
     const handleSaveNote = async () => {
         if (!selectedQuoteText) return;
+        const cfiRange = selectedCfiRangeRef.current || floatingBtnPos?.cfiRange || null;
         const targetId = bookId || (book ? (book.book_id || book.id) : '');
         const localId = `note_${Date.now()}`;
         const newNote = {
@@ -1357,6 +1540,7 @@ export default function DocSach() {
             bookId: targetId || 'default',
             pageNumber: currentPage,
             subPage: textSubPageIndex + 1,
+            cfi: cfiRange || undefined,
             selectedText: selectedQuoteText,
             personalNote: noteDraftText.trim(),
             createdAt: new Date().toLocaleDateString('vi-VN', {
@@ -1365,6 +1549,15 @@ export default function DocSach() {
         };
 
         setNotes(prev => [newNote, ...prev]);
+        if (readMode === 'epub' && cfiRange && renditionRef.current?.annotations) {
+            try {
+                renditionRef.current.annotations.add('highlight', cfiRange, {}, undefined, 'halm-epub-hl', {
+                    fill: '#FBBF24',
+                    'fill-opacity': '0.35',
+                });
+            } catch {}
+        }
+        selectedCfiRangeRef.current = null;
         setIsNoteModalOpen(false);
         setNoteDraftText("");
         setSelectedQuoteText("");
@@ -1372,6 +1565,10 @@ export default function DocSach() {
         if (window.getSelection) {
             window.getSelection().removeAllRanges();
         }
+        try {
+            const epubIframe = epubViewerRef.current?.querySelector('iframe');
+            epubIframe?.contentWindow?.getSelection()?.removeAllRanges();
+        } catch {}
         showToast("Đã bôi đậm trích dẫn & lưu ghi chú!");
 
         if (targetId) {
@@ -1516,7 +1713,7 @@ export default function DocSach() {
     // Audio Player phát nhạc nền đọc sách (Lofi, Mưa, Không gian đọc)
     const toggleMusic = (trackIdx = null) => {
         if (!audioRef.current) return;
-        
+
         // Nhấp vào một track cụ thể từ danh sách
         if (trackIdx !== null && typeof trackIdx === 'number') {
             const target = playlist[trackIdx];
@@ -1659,13 +1856,13 @@ export default function DocSach() {
         <>
             <style>{pageStyles}</style>
             <div className="halm-reader-root fixed inset-0 z-50 flex flex-col selection:bg-amber-200 overflow-hidden select-none bg-[#FAF7F2] dark:bg-[#111210]">
-                
+
                 {/* Fullscreen hover zone */}
                 <div id="headerHoverZone" className="fixed top-0 inset-x-0 h-16 hidden"></div>
 
                 {/* HALM Signature Header matching TrangChu / ChiTietSach */}
                 <header id="mainHeader" className="w-full halm-reader-header px-3 sm:px-6 py-2 sticky top-0 z-50 flex items-center justify-between transition-all duration-300 h-[56px] gap-2">
-                    
+
                     {/* Left Controls: Back, TOC, Book Title */}
                     <div className="flex items-center gap-2.5 flex-1 min-w-0">
                         <button 
@@ -1738,7 +1935,7 @@ export default function DocSach() {
 
                     {/* Right Tools: Mode Switch, Aa, Audio, Fullscreen */}
                     <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 flex-1 relative shrink-0">
-                        
+
                         {isTrialMode && (
                             <button
                                 type="button"
@@ -1750,7 +1947,7 @@ export default function DocSach() {
                                 <span>Mở khóa sách</span>
                             </button>
                         )}
-                        
+
                         {/* Switch Mode: Trang In vs Chữ (Text Mode) - Chỉ hiện khi là sách PDF */}
                         {bookFormat !== 'EPUB' && (
                             <div className="flex items-center bg-[#222420] rounded-xl p-0.5 border border-[#2F322B]">
@@ -1875,7 +2072,7 @@ export default function DocSach() {
 
                 {/* Main Content Area */}
                 <main className="flex-grow w-full flex flex-col relative h-[calc(100vh-56px)] overflow-hidden">
-                    
+
                     <section 
                         className={`flex-grow w-full flex flex-col relative transition-colors duration-400 h-full overflow-hidden ${
                             paperTheme === 'starry' 
@@ -1925,7 +2122,7 @@ export default function DocSach() {
                                     <button 
                                         type="button" 
                                         onClick={() => navigate(-1)} 
-                                        className="px-5 py-2.5 rounded-xl bg-paper-200 hover:bg-paper-border text-ink text-xs font-bold transition cursor-pointer"
+                                        className="px-5 py-2.5 rounded-xl bg-[#222420] hover:bg-[#2C2E29] text-[#EDE9DF] border border-[#2F322B] text-xs font-bold transition cursor-pointer"
                                     >
                                         Quay lại trang chi tiết
                                     </button>
@@ -1965,21 +2162,32 @@ export default function DocSach() {
                             </>
                         )}
 
-                        {/* MODE 1: CANVAS PDF MODE (Mặc định - Hiển thị 100% tất cả các trang chuẩn xuất bản) */}
+                        {/* MODE 1: CANVAS PDF MODE (Mặc định - Hiển thị 100% tất cả các trang chuẩn xuất bản + lớp text bôi đậm/ghi chú) */}
                         {!isLoading && !errorMessage && readMode === 'canvas' && (
-                            <div className="relative overflow-auto flex-grow flex items-center justify-center w-full h-full p-4 sm:p-6 z-10">
-                                <canvas 
-                                    ref={canvasRef} 
-                                    className={`transition-all duration-200 ${
-                                        paperTheme === 'starry' 
-                                            ? 'canvas-filter-starry' 
-                                            : paperTheme === 'night' 
-                                                ? 'canvas-filter-night' 
-                                                : paperTheme === 'sepia' 
-                                                    ? 'canvas-filter-sepia' 
-                                                    : 'canvas-filter-default'
-                                    }`}
-                                />
+                            <div
+                                ref={canvasViewportRef}
+                                onContextMenu={(e) => e.preventDefault()}
+                                className="relative overflow-auto flex-grow flex items-center justify-center w-full h-full p-4 sm:p-6 z-10"
+                            >
+                                <div
+                                    className="halm-pdf-page-wrap select-text"
+                                    onMouseUp={handleMouseUpText}
+                                    onTouchEnd={handleMouseUpText}
+                                >
+                                    <canvas 
+                                        ref={canvasRef} 
+                                        className={`transition-all duration-200 ${
+                                            paperTheme === 'starry' 
+                                                ? 'canvas-filter-starry' 
+                                                : paperTheme === 'night' 
+                                                    ? 'canvas-filter-night' 
+                                                    : paperTheme === 'sepia' 
+                                                        ? 'canvas-filter-sepia' 
+                                                        : 'canvas-filter-default'
+                                        }`}
+                                    />
+                                    <div ref={textLayerRef} className="halm-text-layer select-text" />
+                                </div>
                                 {isRendering && (
                                     <div className="absolute top-4 right-4 bg-black/60 text-white text-[11px] px-3 py-1 rounded-full backdrop-blur-md flex items-center gap-1.5 shadow-md">
                                         <i className="ph-bold ph-spinner animate-spin text-[#D4AF37]"></i>
@@ -2000,7 +2208,9 @@ export default function DocSach() {
                                     <div 
                                         ref={textViewportRef}
                                         onMouseUp={handleMouseUpText}
-                                        className="relative w-full h-full overflow-hidden"
+                                        onTouchEnd={handleMouseUpText}
+                                        onContextMenu={(e) => e.preventDefault()}
+                                        className="relative w-full h-full overflow-hidden select-text"
                                         style={{ padding: 0, margin: 0 }}
                                     >
                                         {currentPageText ? (
@@ -2818,7 +3028,7 @@ export default function DocSach() {
                 {isTrialModalOpen && (
                     <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[9999999] flex items-center justify-center p-4">
                         <div className="w-full max-w-md bg-gradient-to-b from-[#1C1D19] to-[#121310] border-2 border-[#D4AF37]/60 rounded-3xl p-6 sm:p-7 text-center relative shadow-2xl space-y-5">
-                            
+
                             {/* Nút Đóng Modal */}
                             <button 
                                 type="button" 

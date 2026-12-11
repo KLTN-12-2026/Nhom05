@@ -83,6 +83,8 @@ class OfferIntegrationTests {
         MembershipTier tier = new MembershipTier(); tier.setTierId(99); tier.setDiscountPercent(50); f.reader.setMembershipTier(tier);
         var quote = f.quote(List.of(f.item("b1", null), f.item("b3", null)), "real");
         assertEquals(9, quote.tierDiscount()); assertEquals(4.5, quote.couponDiscount()); assertEquals(5, quote.total()); assertArrayEquals(new int[]{0, 5}, quote.netPrices());
+        assertEquals(4.5, quote.view().get("couponDiscountAmount"));
+        assertEquals(quote.total(), Math.round(quote.subtotal() - quote.offerDiscount() - quote.tierDiscount() - quote.couponDiscount()));
         assertThrows(ResponseStatusException.class, () -> f.quote(List.of(f.item("b3", null)), "REAL"));
     }
     @Test void categoryScopeUsesDatabaseIdentityAndCannotReduceAnUnrelatedBook() {
@@ -161,5 +163,64 @@ class OfferIntegrationTests {
         when(f.promotions.findByStatusIgnoreCase("ACTIVE")).thenReturn(List.of(current, future, expired));
         PromotionController controller = new PromotionController(); ReflectionTestUtils.setField(controller, "promotionRepository", f.promotions); ReflectionTestUtils.setField(controller, "bookRepository", f.books);
         var response = controller.getActivePromotions(); assertEquals(List.of(current), response.getBody()); assertEquals("b1", current.getBookDetails().get("book_id")); assertEquals("private, no-store", response.getHeaders().getFirst("Cache-Control"));
+    }
+    @Test void usedOrExpiredCustomerVoucherCannotBeReapplied() {
+        Fixture f = new Fixture(); Promotion p = f.coupon();
+        var vouchers = mock(CustomerVoucherRepository.class);
+        ReflectionTestUtils.setField(f.pricing, "customerVouchers", vouchers);
+        CustomerVoucher used = CustomerVoucher.builder().customer(f.reader).promotion(p).code("REAL").isUsed(true).build();
+        when(vouchers.findByCustomerIdAndCode("reader", "REAL")).thenReturn(Optional.of(used));
+        assertThrows(ResponseStatusException.class, () -> f.quote(List.of(f.item("b1", null)), "REAL"));
+    }
+    @Test void quoteAvoidsWriteLocksAndOffersBlockAlreadyForeverOwnedBooks() {
+        CartFixture f = new CartFixture();
+        var access = mock(AccessRecordRepository.class);
+        ReflectionTestUtils.setField(f.service, "accessRecords", access);
+        Cart_Item item = new Cart_Item(); item.setCart_item_id(10); item.setCart(f.cart); item.setBook(f.book("b1")); item.setPlanKey("7");
+        f.stored.add(item);
+        var quote = f.service.quote(1, List.of(10));
+        assertEquals(9, quote.get("totalKhoaiPaid"));
+        verify(f.customers, never()).findByIdForUpdate(any());
+        verify(f.tiers, never()).calculateAndUpdateCustomerTier(any());
+
+        Access_Record owned = new Access_Record(); owned.setStatus("ACTIVE"); owned.setEnd_date(null);
+        when(access.findByCustomerIdAndBookId("reader", "b1")).thenReturn(Optional.of(owned));
+        assertEquals(400, assertThrows(ResponseStatusException.class, () -> f.service.addOffer(1, "combo")).getStatusCode().value());
+    }
+    @Test void legacyNumericForeverPlanKeyInCartLoadsAndQuotesCleanly() {
+        CartFixture f = new CartFixture();
+        Cart_Item legacyForever = new Cart_Item();
+        legacyForever.setCart_item_id(11);
+        legacyForever.setCart(f.cart);
+        legacyForever.setBook(f.book("b1"));
+        legacyForever.setPlanKey("36500");
+        legacyForever.setRentalDays(36500);
+        Cart_Item blankPlan = new Cart_Item();
+        blankPlan.setCart_item_id(12);
+        blankPlan.setCart(f.cart);
+        blankPlan.setBook(f.book("b2"));
+        blankPlan.setPlanKey("");
+        blankPlan.setRentalDays(7);
+        f.stored.add(legacyForever);
+        f.stored.add(blankPlan);
+
+        var cartService = new com.example.demochatbot.service.cart.CartServiceImpl();
+        var identity = mock(com.example.demochatbot.service.customer.CustomerService.class);
+        when(identity.getCurrentAccountId()).thenReturn(1);
+        when(identity.findCustomerById(1)).thenReturn(f.reader);
+        ReflectionTestUtils.setField(cartService, "customerService", identity);
+        ReflectionTestUtils.setField(cartService, "cartRepository", f.carts);
+        ReflectionTestUtils.setField(cartService, "cartItemRepository", f.rows);
+        ReflectionTestUtils.setField(cartService, "commercePolicy", f.policy);
+        ReflectionTestUtils.setField(cartService, "bookOffers", f.offerRows);
+
+        var items = cartService.getCartItems();
+        assertEquals(2, items.size());
+        assertEquals("forever", items.get(0).getPlanKey());
+        assertEquals(36500, items.get(0).getRentalDays());
+        assertEquals("7", items.get(1).getPlanKey());
+
+        var quote = f.service.quote(1, List.of(11, 12));
+        assertEquals(70, quote.get("totalKhoaiPaid"));
     }
 }

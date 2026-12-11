@@ -1,26 +1,36 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import ProtectedRoute from '@/components/guards/ProtectedRoute';
 import { ROUTES, ROUTE_ALIASES } from '@/constants/routes';
-import { prefetchUserRoutes } from '@/utils/routePrefetch';
 
-// ==================== EAGER IMPORT CRITICAL PAGES (Cho tốc độ tải trang chủ & đăng nhập nhanh nhất) ====================
+// ==================== EAGER IMPORT CRITICAL PAGE (Trang chủ tải tức thì) ====================
 import TrangChu from '@/components/user/TrangChu';
-import DangNhap from '@/components/user/DangNhap';
-import ChiTietSach from '@/components/user/ChiTietSach';
+
+const lazyWithRetry = (importer) =>
+  lazy(async () => {
+    try {
+      return await importer();
+    } catch (err) {
+      console.warn('Retrying lazy route chunk load:', err);
+      await new Promise((r) => setTimeout(r, 250));
+      return await importer();
+    }
+  });
 
 // ==================== CODE-SPLITTING / LAZY LOAD CÁC TRANG CÒN LẠI ====================
 // User & Auth Pages
-const QuenMatKhau = lazy(() => import('@/components/user/QuenMatKhau'));
-const HangTv = lazy(() => import('@/components/user/HangTv'));
-const TuSachCn = lazy(() => import('@/components/user/TuSachCn'));
-const DocSach = lazy(() => import('@/components/user/DocSach'));
-const GioHang = lazy(() => import('@/components/user/GioHang'));
-const UuDai = lazy(() => import('@/components/user/UuDai'));
-const ThanhToan = lazy(() => import('@/components/user/ThanhToan'));
-const CaNhan = lazy(() => import('@/components/user/CaNhan'));
-const NhiemVu = lazy(() => import('@/components/user/NhiemVu'));
-const DanhMucSach = lazy(() => import('@/components/user/DanhMucSach'));
+const DangNhap = lazyWithRetry(() => import('@/components/user/DangNhap'));
+const ChiTietSach = lazyWithRetry(() => import('@/components/user/ChiTietSach'));
+const QuenMatKhau = lazyWithRetry(() => import('@/components/user/QuenMatKhau'));
+const HangTv = lazyWithRetry(() => import('@/components/user/HangTv'));
+const TuSachCn = lazyWithRetry(() => import('@/components/user/TuSachCn'));
+const DocSach = lazyWithRetry(() => import('@/components/user/DocSach'));
+const GioHang = lazyWithRetry(() => import('@/components/user/GioHang'));
+const UuDai = lazyWithRetry(() => import('@/components/user/UuDai'));
+const ThanhToan = lazyWithRetry(() => import('@/components/user/ThanhToan'));
+const CaNhan = lazyWithRetry(() => import('@/components/user/CaNhan'));
+const NhiemVu = lazyWithRetry(() => import('@/components/user/NhiemVu'));
+const DanhMucSach = lazyWithRetry(() => import('@/components/user/DanhMucSach'));
 
 // Admin Pages (Tách riêng biệt hoàn toàn khỏi bundle người dùng)
 const AdminLayout = lazy(() => import('@/components/admin/AdminLayout'));
@@ -43,10 +53,6 @@ const PageLoader = () => (
 );
 
 export default function AppRoutes() {
-  useEffect(() => {
-    prefetchUserRoutes();
-  }, []);
-
   return (
     <Suspense fallback={<PageLoader />}>
       <Routes>

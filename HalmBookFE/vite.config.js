@@ -34,6 +34,15 @@ export default defineConfig({
             if (id.includes('axios')) {
               return 'vendor-axios';
             }
+            if (id.includes('@react-oauth/google') || id.includes('react-facebook-login')) {
+              return 'vendor-oauth';
+            }
+            if (id.includes('react-markdown') || id.includes('remark') || id.includes('unified') || id.includes('mdast') || id.includes('micromark')) {
+              return 'vendor-markdown';
+            }
+            if (id.includes('react-toastify') || id.includes('bootstrap')) {
+              return 'vendor-ui';
+            }
           }
         }
       }

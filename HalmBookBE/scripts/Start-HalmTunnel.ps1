@@ -1,12 +1,25 @@
 param(
-    [string]$CloudflaredPath = 'D:\Tools\Cloudflared\cloudflared.exe'
+    [string]$CloudflaredPath = 'D:\Tools\Cloudflared\cloudflared.exe',
+    [switch]$CheckConfiguration
 )
 
 $ErrorActionPreference = 'Stop'
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$stateDirectory = Join-Path $projectRoot '.local-demo'
+$backendRoot = Split-Path -Parent $PSScriptRoot
+$projectRoot = Split-Path -Parent $backendRoot
+$stateDirectory = Join-Path $backendRoot '.local-demo'
 $stateFile = Join-Path $stateDirectory 'tunnel.json'
 $backendUrl = 'http://localhost:8082'
+
+if ($CheckConfiguration) {
+    [PSCustomObject]@{
+        ProjectRoot = $projectRoot
+        BackendRoot = $backendRoot
+        StateFile = $stateFile
+        FrontendEnvironment = Join-Path $projectRoot 'HalmBookFE/.env.local'
+        AppEnvironment = Join-Path $projectRoot 'HalmBookApp/.env.local'
+    }
+    return
+}
 
 function Confirm-Api([string]$BaseUrl) {
     $response = Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/api/home/books" -TimeoutSec 20
@@ -100,4 +113,4 @@ Write-Host 'Updated HalmBookFE/.env.local and HalmBookApp/.env.local.'
 Write-Host "Vercel Production environment: VITE_API_BASE_URL=$publicUrl"
 Write-Host 'Redeploy Vercel after changing its environment variable.'
 Write-Host 'Restart Expo from HalmBookApp with: npm.cmd run start -- --tunnel'
-Write-Host 'Stop only this tunnel with: .\scripts\Stop-HalmTunnel.ps1'
+Write-Host 'Stop only this tunnel from the repo root with: .\HalmBookBE\scripts\Stop-HalmTunnel.ps1'

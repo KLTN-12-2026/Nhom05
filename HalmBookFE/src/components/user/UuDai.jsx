@@ -1,3 +1,4 @@
+import { MANUAL_TOPUP_PATH } from '@/constants/featureAvailability';
 import { useNavigate } from 'react-router-dom';
 import { useMissionVisit } from '@/hooks/useMissionTracking';
 import React, { useState, useEffect, useRef } from 'react';
@@ -33,13 +34,13 @@ export default function OffersEnd() {
   const [khoaiBalance, setKhoaiBalance] = useState(0);
   const [isDark, setIsDark] = useState(() => isDarkMode());
   const [showScrollTop, setShowScrollTop] = useState(false);
-  
+
   // Toast State
   const [toast, setToast] = useState({ show: false, title: '', message: '' });
-  
+
   // Form Modal State (Xác nhận đổi ưu đãi)
   const [modalConfig, setModalConfig] = useState(null); // null means closed
-  
+
   // Combo Hover Popup State
   const [popupState, setPopupState] = useState({
     display: 'none', visibility: 'hidden', active: false,
@@ -195,34 +196,7 @@ export default function OffersEnd() {
     } catch {}
     window.dispatchEvent(new CustomEvent('halm-daily-task-completed', { detail: { task: 'offers' } }));
 
-    // 4. Inject Tailwind script dynamically
-    const tailwindScript = document.createElement('script');
-    tailwindScript.src = "https://cdn.tailwindcss.com";
-    tailwindScript.onload = () => {
-      window.tailwind.config = {
-        darkMode: 'class',
-        theme: {
-          extend: {
-            fontFamily: {
-              sans: ['var(--font-ui)', 'sans-serif'],
-              display: ['var(--font-display)', 'sans-serif'],
-              metadata: ['var(--font-metadata)', 'sans-serif'],
-              editorial: ['var(--font-editorial)', 'sans-serif'],
-            },
-            colors: {
-              paper: { 50: '#FAF8F5', 100: '#F5F2EB', 200: '#EAE5D9', DEFAULT: '#F7F4EE', surface: '#FFFEFA', border: '#E3DDD0' },
-              ink: { 50: '#F5F5F4', 300: '#A8A6A1', muted: '#66645E', DEFAULT: '#1E1F1D', pure: '#111210' },
-              wine: { DEFAULT: '#8E3038', light: '#A83B46', dark: '#6F252C' },
-              gold: { DEFAULT: '#B8860B', light: '#D4AF37' },
-              night: { bg: '#111210', surface: '#181916', card: '#20221E', border: '#2C2E29', text: '#EDE9DF', muted: '#96938B' }
-            }
-          }
-        }
-      };
-    };
-    document.head.appendChild(tailwindScript);
-
-    // 5. Scroll listener for Scroll To Top
+    // 4. Scroll listener for Scroll To Top
     const handleScroll = () => {
       setShowScrollTop(window.scrollY > 320);
     };
@@ -304,7 +278,7 @@ export default function OffersEnd() {
     try {
       if (modalConfig.offerId) await addOfferToCart(modalConfig.offerId);
       else if (modalConfig.couponCode) await applyCartCoupon(modalConfig.couponCode, modalConfig.bookId);
-      else { triggerToast('Ưu đãi', 'Vui lòng chọn gói nạp tại trang thanh toán.'); return; }
+      else { closeRedeemModal(); navigate(MANUAL_TOPUP_PATH); return; }
       closeRedeemModal(); navigate('/giohang');
     } catch (error) { triggerToast('Chưa áp dụng được ưu đãi', error?.response?.data?.message || 'Vui lòng thử lại.'); }
     finally { redeemPending.current = false; }
@@ -325,7 +299,7 @@ export default function OffersEnd() {
     const targetCover = item.querySelector('.book-cover-wrapper') || item;
     const rect = item.getBoundingClientRect();
     const coverRect = targetCover.getBoundingClientRect();
-    
+
     const popupWidth = 320;
     const popupHeight = 210;
     const spaceBelow = window.innerHeight - rect.bottom;
@@ -345,7 +319,7 @@ export default function OffersEnd() {
     const bookCenterX = coverRect.left + (coverRect.width / 2);
     const idealLeft = bookCenterX - (popupWidth / 2);
     const clampedLeft = Math.max(14, Math.min(idealLeft, window.innerWidth - popupWidth - 14));
-    
+
     const arrowLeft = bookCenterX - clampedLeft;
     const clampedArrowLeft = Math.max(20, Math.min(arrowLeft, popupWidth - 20));
 
@@ -435,7 +409,7 @@ export default function OffersEnd() {
 
       {/* Main Body Layout with HALM Header & Footer */}
       <UserLayout className="offers-page" onOpenChatbot={openChatbot} onThemeChange={setIsDark}>
-        
+
         {/* Background Stars (Dark mode only) */}
         {renderStars()}
 
@@ -569,7 +543,7 @@ export default function OffersEnd() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => openRedeemModal(item.name, item.potato || 0, `Đổi ${item.name} thành công!`)}
+                        onClick={() => navigate(MANUAL_TOPUP_PATH)}
                         className="w-full py-2.5 rounded-full bg-wine hover:bg-wine-dark text-white font-metadata-spec text-xs font-bold text-center transition-colors shadow-sm"
                       >
                         {item.action || 'Đổi Khoai Ngay'}
@@ -851,7 +825,7 @@ export default function OffersEnd() {
 
             <div id="cards-row-5" className="cards-scroll-container">
               {challengeOffers.length === 0 ? (
-                renderEmptySection('ph-medal', 'Chưa có thử thách đọc sách mới', 'Các sự kiện đọc sách và thử thách tích lũy điểm Khoai sẽ được cập nhật sớm.')
+                renderEmptySection('ph-medal', 'Chưa có thử thách đọc sách mới', 'Coming soon — sự kiện và thử thách đọc sách đang được hoàn thiện.')
               ) : (
                 challengeOffers.map((item) => (
                   <div key={item.id} className="offer-card rounded-2xl bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border p-5 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between relative group">
@@ -893,10 +867,10 @@ export default function OffersEnd() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => openRedeemModal(item.name, 0, `Đã tham gia thử thách "${item.name}"!`)}
+                        disabled title="Coming soon"
                         className="w-full py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-metadata-spec text-xs font-bold text-center transition-colors shadow-sm"
                       >
-                        {item.action || 'Tham Gia Ngay'}
+                        Coming soon
                       </button>
                     </div>
                   </div>

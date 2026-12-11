@@ -165,7 +165,7 @@ const themeToggleBtn = document.getElementById('themeToggleBtn');
                 coverBack.innerHTML = `
                     <div style={{position: "absolute", right: "0", top: "0", bottom: "0", width: "28px", background: "linear-gradient(to left, rgba(142,48,56,0.14) 0%, rgba(142,48,56,0.04) 55%, transparent 100%)", pointerEvents: "none", borderRadius: "0 2px 2px 0"}}></div>
                     <div id="left-page-content" style={{height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", padding: "2rem", opacity: "1", transition: "opacity 0.4s ease", position: "relative", zIndex: "2"}}>
-                        <img src="img/icon-removebg-preview.png" alt="HALM Logo" style={{width: "75px", height: "75px", objectFit: "contain", marginBottom: "16px", filter: "drop-shadow(0 4px 8px rgba(0,0,0,0.08))"}} />
+                        <img src="/mascot.png" alt="HALM Logo" style={{width: "75px", height: "75px", objectFit: "contain", marginBottom: "16px", filter: "drop-shadow(0 4px 8px rgba(0,0,0,0.08))"}} />
                         <h3 style={{fontFamily: "'Outfit', sans-serif", fontWeight: "900", color: "#8E3038", fontSize: "1.6rem", letterSpacing: "6px", marginBottom: "10px", textTransform: "uppercase"}}>HALM BOOK</h3>
                         <div style={{height: "2px", width: "40px", background: "#8E3038", margin: "0 auto 15px"}}></div>
                         <p style={{fontFamily: "'Inter', sans-serif", fontSize: "0.95rem", color: "#6E6D7A", fontStyle: "italic", maxWidth: "80%", lineHeight: "1.8"}}>
@@ -274,12 +274,24 @@ const themeToggleBtn = document.getElementById('themeToggleBtn');
         let currentRentalPlanKey = '7';
         let cartItems = [];
 
+        const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+        const safeCoverUrl = value => {
+            if (typeof value !== 'string') return '/logo.png';
+            const trimmed = value.trim();
+            return (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) ? trimmed : '/logo.png';
+        };
+
         function resolvePlanDisplay(planKey, rentalDays) {
             const p = rentalPlans[planKey];
             return { type: planKey === 'forever' ? 'Mua đứt' : 'Thuê đọc', plan: p?.name || (planKey === 'forever' ? 'Mua đứt' : rentalDays + ' ngày'), days: rentalDays, price: p?.price || 0 };
         }
 
         async function fetchServerCart() {
+            if (!isTokenValid()) {
+                cartItems = [];
+                updateCartUI();
+                return;
+            }
             try {
                 const res = await axiosInstance.get('/api/home/cart/items');
                 if (Array.isArray(res.data)) {
@@ -305,8 +317,10 @@ const themeToggleBtn = document.getElementById('themeToggleBtn');
             }
         }
 
-        // Tải giỏ hàng khi khởi tạo
+        // Tải giỏ hàng khi khởi tạo và đồng bộ lại ngay khi đăng nhập hoặc giỏ hàng thay đổi
         fetchServerCart();
+        scope.listen(window, 'halm-auth-success', fetchServerCart);
+        scope.listen(window, 'halm-cart-updated', fetchServerCart);
 
         window.openRentalModal = openRentalModal;
         window.closeRentalModal = closeRentalModal;
@@ -513,21 +527,26 @@ const themeToggleBtn = document.getElementById('themeToggleBtn');
                     '</div>';
                 } else {
                     listEl.innerHTML = cartItems.map((item) => {
+                        const safeTitle = escapeHtml(item.title);
+                        const safeCover = escapeHtml(safeCoverUrl(item.cover));
+                        const safeType = escapeHtml(item.type);
+                        const safePlan = escapeHtml(item.plan);
+                        const safeId = escapeHtml(item.id);
                         return '<div class="p-3 rounded-2xl bg-paper-50 dark:bg-night-surface border border-paper-border/80 dark:border-night-border/80 flex items-center gap-3 relative group">' +
-                            '<img src="' + (item.cover || '/logo.png') + '" alt="' + item.title + '" class="w-12 h-16 object-cover rounded-lg shrink-0 shadow-xs" onerror="this.onerror=null;this.src=\'/logo.png\'" />' +
+                            '<img src="' + safeCover + '" alt="' + safeTitle + '" class="w-12 h-16 object-cover rounded-lg shrink-0 shadow-xs" onerror="this.onerror=null;this.src=\'/logo.png\'" />' +
                             '<div class="flex-1 min-w-0">' +
-                                '<h5 class="font-outfit font-bold text-xs text-ink dark:text-night-text truncate mb-0.5">' + item.title + '</h5>' +
+                                '<h5 class="font-outfit font-bold text-xs text-ink dark:text-night-text truncate mb-0.5">' + safeTitle + '</h5>' +
                                 '<div class="flex items-center gap-1.5 text-[11px] mb-1">' +
                                     '<span class="px-2 py-0.5 rounded-md ' + (item.type === 'Mua Đứt' ? 'bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 font-bold' : 'bg-wine/10 dark:bg-gold/15 text-wine dark:text-gold font-semibold') + '">' +
-                                        item.type + ': ' + item.plan +
+                                        safeType + ': ' + safePlan +
                                     '</span>' +
                                 '</div>' +
                                 '<div class="flex items-center gap-1 font-outfit font-black text-xs text-wine dark:text-gold">' +
-                                    '<span>' + item.price + ' Khoai</span>' +
+                                    '<span>' + escapeHtml(item.price) + ' Khoai</span>' +
                                     '<i class="ph-fill ph-coins text-gold text-xs"></i>' +
                                 '</div>' +
                             '</div>' +
-                            '<button type="button" onclick="window.removeFromCart(' + item.id + ')" class="p-2 text-ink-muted hover:text-rose-500 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer" title="Xóa khỏi giỏ">' +
+                            '<button type="button" onclick="window.removeFromCart(\'' + safeId + '\')" class="p-2 text-ink-muted hover:text-rose-500 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer" title="Xóa khỏi giỏ">' +
                                 '<i class="ph-bold ph-trash text-base"></i>' +
                             '</button>' +
                         '</div>';
@@ -973,7 +992,7 @@ const themeToggleBtn = document.getElementById('themeToggleBtn');
                 const botMsg = document.createElement('div');
                 botMsg.className = 'flex gap-2 items-start';
                 botMsg.innerHTML = `
-                    <img src="img/icon-removebg-preview.png" className="w-6 h-6 object-contain shrink-0 mt-0.5" />
+                    <img src="/mascot.png" className="w-6 h-6 object-contain shrink-0 mt-0.5" />
                     <div className="p-3 rounded-2xl rounded-tl-sm bg-paper-100 dark:bg-night-surface text-ink dark:text-night-text leading-relaxed">
                         ${reply}
                     </div>

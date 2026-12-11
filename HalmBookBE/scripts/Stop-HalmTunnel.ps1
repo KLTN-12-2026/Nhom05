@@ -1,6 +1,13 @@
+param([switch]$CheckConfiguration)
+
 $ErrorActionPreference = 'Stop'
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$stateFile = Join-Path $projectRoot '.local-demo/tunnel.json'
+$backendRoot = Split-Path -Parent $PSScriptRoot
+$projectRoot = Split-Path -Parent $backendRoot
+$stateFile = Join-Path $backendRoot '.local-demo/tunnel.json'
+if ($CheckConfiguration) {
+    [PSCustomObject]@{ ProjectRoot=$projectRoot; BackendRoot=$backendRoot; StateFile=$stateFile }
+    return
+}
 if (!(Test-Path -LiteralPath $stateFile)) {
     Write-Host 'No HALM tunnel state was found.'
     return

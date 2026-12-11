@@ -19,6 +19,8 @@ public class OfferPricingService {
     private final BookRepository books;
     private final PromotionRepository promotions;
     private final CommercePolicyService policies;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CustomerVoucherRepository customerVouchers;
     @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager em;
     public record Quote(double subtotal, double offerDiscount, double tierDiscount, double couponDiscount, int total,
                         String couponCode, String fingerprint, Promotion promotion, List<Double> offerPrices, int[] netPrices,
@@ -29,7 +31,7 @@ public class OfferPricingService {
                 var item = items.get(i); Map<String, Object> row = new LinkedHashMap<>(); row.put("bookId", item.getBookId()); row.put("cartItemId", item.getCartItemId());
                 row.put("planKey", item.getPlanKey()); row.put("offerId", item.getOfferId()); row.put("priceKhoai", Math.round(offerPrices.get(i))); row.put("netPrice", netPrices[i]); lines.add(row);
             }
-            return Map.of("subtotal", Math.round(subtotal), "offerDiscountAmount", Math.round(offerDiscount), "tierDiscountAmount", Math.round(tierDiscount), "couponDiscountAmount", Math.round(couponDiscount),
+            return Map.of("subtotal", subtotal, "offerDiscountAmount", offerDiscount, "tierDiscountAmount", tierDiscount, "couponDiscountAmount", couponDiscount,
                 "totalKhoaiPaid", total, "couponCode", couponCode, "quoteFingerprint", fingerprint, "items", lines, "policyRevision", policyRevision);
         }
     }
@@ -74,6 +76,14 @@ public class OfferPricingService {
             promotion = promotions.findById(code).orElseThrow(() -> BookOfferService.bad("Mã ưu đãi không tồn tại hoặc đã bị xóa."));
             if (em != null) em.refresh(promotion, jakarta.persistence.LockModeType.PESSIMISTIC_READ);
             if (!BookOfferService.active(promotion.getStatus(), promotion.getStart_date(), promotion.getEnd_date())) throw BookOfferService.bad("Mã ưu đãi đã tắt, chưa bắt đầu hoặc đã hết hạn.");
+            if (customerVouchers != null && customer != null) {
+                var voucherOpt = customerVouchers.findByCustomerIdAndCode(customer.getCustomer_id(), code);
+                if (voucherOpt.isPresent()) {
+                    var voucher = voucherOpt.get();
+                    if (Boolean.TRUE.equals(voucher.getIsUsed())) throw BookOfferService.bad("Bạn đã sử dụng mã ưu đãi này rồi.");
+                    if (voucher.getEndDate() != null && voucher.getEndDate().isBefore(BookOfferService.now())) throw BookOfferService.bad("Mã ưu đãi trong ví của bạn đã hết hạn.");
+                }
+            }
             List<Integer> eligible = new ArrayList<>(); double eligiblePrice = 0;
             for (int i = 0; i < selected.size(); i++) {
                 if (items.get(i).getOfferId() != null && !items.get(i).getOfferId().isBlank()) continue;
@@ -94,7 +104,8 @@ public class OfferPricingService {
         List<String> canonical = new ArrayList<>();
         for (int i = 0; i < items.size(); i++) canonical.add(items.get(i).getBookId() + ":" + items.get(i).getPlanKey() + ":" + items.get(i).getOfferId() + ":" + prices.get(i) + ":" + net.get(i));
         Collections.sort(canonical); identity.append('|').append(canonical).append('|').append(total).append('|').append(discount);
-        return new Quote(Math.round(subtotal), Math.round(offerDiscount), Math.round(tierDiscount), Math.round(couponDiscount), total, code, RentalPricing.digest(identity.toString()), promotion,
+        // Keep the exact discount breakdown; only the final wallet debit is rounded.
+        return new Quote(subtotal, offerDiscount, tierDiscount, couponDiscount, total, code, RentalPricing.digest(identity.toString()), promotion,
             List.copyOf(prices), CheckoutPricing.allocateNetPayment(net, total), items, policy.revision());
     }
 }

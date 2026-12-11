@@ -176,14 +176,14 @@ export default function TongQuan() {
                   <span className="text-xs uppercase font-extrabold tracking-wider text-slate-400">Tổng doanh thu</span>
                   <i className="fa-solid fa-wallet text-lg bg-blue-50 dark:bg-blue-900/30 p-2 rounded-xl"></i>
                 </div>
-                <h4 id="statTotalRevenue" className="text-2xl font-black text-slate-800 dark:text-white font-mono">...</h4>
+                <h4 id="statTotalRevenue" className="text-2xl font-black text-slate-800 dark:text-white font-mono">Đang tải dữ liệu…</h4>
 
                 {/* Hover Details */}
                 <div className="absolute top-full left-0 w-full mt-2 bg-slate-900/95 backdrop-blur-md text-white rounded-xl p-4 opacity-0 invisible group-hover:opacity-100 group-hover:visible translate-y-2 group-hover:translate-y-0 transition-all duration-300 flex flex-col justify-center pointer-events-none z-50 shadow-2xl border border-slate-700">
                   <ul className="space-y-1.5 text-xs">
-                    <li className="flex justify-between"><span className="text-slate-300">Toàn thời gian:</span> <span id="statHoverTotalRev" className="font-bold">...</span></li>
-                    <li className="flex justify-between"><span className="text-slate-300">Năm nay:</span> <span id="statHoverYearRev" className="font-bold text-emerald-400">...</span></li>
-                    <li className="flex justify-between"><span className="text-slate-300">Tháng này:</span> <span id="statHoverMonthRev" className="font-bold text-blue-400">...</span></li>
+                    <li className="flex justify-between"><span className="text-slate-300">Toàn thời gian:</span> <span id="statHoverTotalRev" className="font-bold">Đang tải dữ liệu…</span></li>
+                    <li className="flex justify-between"><span className="text-slate-300">Năm nay:</span> <span id="statHoverYearRev" className="font-bold text-emerald-400">Đang tải dữ liệu…</span></li>
+                    <li className="flex justify-between"><span className="text-slate-300">Tháng này:</span> <span id="statHoverMonthRev" className="font-bold text-blue-400">Đang tải dữ liệu…</span></li>
                   </ul>
                 </div>
               </div>
@@ -194,14 +194,14 @@ export default function TongQuan() {
                   <span className="text-xs uppercase font-extrabold tracking-wider text-slate-400">Lượt đọc / thuê sách</span>
                   <i className="fa-solid fa-book-open text-lg bg-teal-50 dark:bg-teal-900/30 p-2 rounded-xl"></i>
                 </div>
-                <h4 id="statTotalReads" className="text-2xl font-black text-slate-800 dark:text-white font-mono">...</h4>
+                <h4 id="statTotalReads" className="text-2xl font-black text-slate-800 dark:text-white font-mono">Đang tải dữ liệu…</h4>
 
                 {/* Hover Details */}
                 <div className="absolute top-full left-0 w-full mt-2 bg-slate-900/95 backdrop-blur-md text-white rounded-xl p-4 opacity-0 invisible group-hover:opacity-100 group-hover:visible translate-y-2 group-hover:translate-y-0 transition-all duration-300 flex flex-col justify-center pointer-events-none z-50 shadow-2xl border border-slate-700">
                   <ul className="space-y-1.5 text-xs">
-                    <li className="flex justify-between"><span className="text-slate-300">Đọc trực tuyến:</span> <span id="statHoverOnlineReads" className="font-bold">...</span></li>
-                    <li className="flex justify-between"><span className="text-slate-300">Tải offline:</span> <span id="statHoverOfflineReads" className="font-bold">...</span></li>
-                    <li className="flex justify-between"><span className="text-slate-300">Trung bình/ngày:</span> <span id="statHoverDailyReads" className="font-bold text-teal-400">...</span></li>
+                    <li className="flex justify-between"><span className="text-slate-300">Đọc trực tuyến:</span> <span id="statHoverOnlineReads" className="font-bold">Coming soon</span></li>
+                    <li className="flex justify-between"><span className="text-slate-300">Tải offline:</span> <span id="statHoverOfflineReads" className="font-bold">Coming soon</span></li>
+                    <li className="flex justify-between"><span className="text-slate-300">Trung bình/ngày:</span> <span id="statHoverDailyReads" className="font-bold text-teal-400">Coming soon</span></li>
                   </ul>
                 </div>
               </div>
@@ -212,13 +212,13 @@ export default function TongQuan() {
                   <span className="text-xs uppercase font-extrabold tracking-wider text-slate-400">Độc giả hoạt động</span>
                   <i className="fa-solid fa-users text-lg bg-indigo-50 dark:bg-indigo-900/30 p-2 rounded-xl"></i>
                 </div>
-                <h4 id="statTotalUsers" className="text-2xl font-black text-slate-800 dark:text-white font-mono">...</h4>
+                <h4 id="statTotalUsers" className="text-2xl font-black text-slate-800 dark:text-white font-mono">Đang tải dữ liệu…</h4>
 
                 {/* Hover Details */}
                 <div className="absolute top-full left-0 w-full mt-2 bg-slate-900/95 backdrop-blur-md text-white rounded-xl p-4 opacity-0 invisible group-hover:opacity-100 group-hover:visible translate-y-2 group-hover:translate-y-0 transition-all duration-300 flex flex-col justify-center pointer-events-none z-50 shadow-2xl border border-slate-700">
                   <ul className="space-y-1.5 text-xs">
-                    <li className="flex justify-between"><span className="text-slate-300">Hạng VIP:</span> <span id="statVipUsers" className="font-bold text-indigo-400">...</span></li>
-                    <li className="flex justify-between"><span className="text-slate-300">Đăng nhập daily:</span> <span id="statDailyLogins" className="font-bold text-indigo-400">...</span></li>
+                    <li className="flex justify-between"><span className="text-slate-300">Hạng VIP:</span> <span id="statVipUsers" className="font-bold text-indigo-400">Đang tải dữ liệu…</span></li>
+                    <li className="flex justify-between"><span className="text-slate-300">Đăng nhập daily:</span> <span id="statDailyLogins" className="font-bold text-indigo-400">Coming soon</span></li>
                   </ul>
                 </div>
               </div>
@@ -229,12 +229,12 @@ export default function TongQuan() {
                   <span className="text-xs uppercase font-extrabold tracking-wider text-slate-400">Tổng Kho Sách</span>
                   <i className="fa-solid fa-book-bookmark text-lg bg-emerald-50 dark:bg-emerald-900/30 p-2 rounded-xl"></i>
                 </div>
-                <h4 id="statTotalBooks" className="text-2xl font-black text-slate-800 dark:text-white font-mono">...</h4>
+                <h4 id="statTotalBooks" className="text-2xl font-black text-slate-800 dark:text-white font-mono">Đang tải dữ liệu…</h4>
 
                 {/* Hover Details */}
                 <div className="absolute top-full left-0 w-full mt-2 bg-slate-900/95 backdrop-blur-md text-white rounded-xl p-4 opacity-0 invisible group-hover:opacity-100 group-hover:visible translate-y-2 group-hover:translate-y-0 transition-all duration-300 flex flex-col justify-center pointer-events-none z-50 shadow-2xl border border-slate-700">
                   <ul className="space-y-1.5 text-xs">
-                    <li className="flex justify-between"><span className="text-slate-300">Xuất bản:</span> <span id="statPublicBooks" className="font-bold text-emerald-400">...</span></li>
+                    <li className="flex justify-between"><span className="text-slate-300">Xuất bản:</span> <span id="statPublicBooks" className="font-bold text-emerald-400">Đang tải dữ liệu…</span></li>
                   </ul>
                 </div>
               </div>

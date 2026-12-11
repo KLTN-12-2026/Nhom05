@@ -1,5 +1,5 @@
 import useBookDetailInteractions from '@/hooks/useBookDetailInteractions';
-import { tailwindConfig, externalStylesheets, pageStyles, inlinePageStyle1 } from './styles/ChiTietSach.styles.js';
+import { externalStylesheets, pageStyles, inlinePageStyle1 } from './styles/ChiTietSach.styles.js';
 import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
 import axiosInstance from '@/services/axiosClient';
@@ -7,8 +7,9 @@ import { isTokenValid } from '@/services/authToken';
 import { openAuthModal } from '@/components/common/AuthModal';
 import UserLayout from './layout/UserLayout';
 import { openBookReaderTransition } from './bookReaderTransition';
-import { checkIsFavorite, toggleFavorite, searchGiftRecipient, giftBookToRecipient } from '@/services/userFeatureService';
+import { checkIsFavorite, toggleFavorite, searchGiftRecipient } from '@/services/userFeatureService';
 import { getCurrentCustomer } from '@/services/customerService';
+import { getCommercePolicy, rentalPlanPrice } from '@/services/commercePolicyService';
 
 const STAR_FEEDBACK_TEXTS = ["Rất tệ", "Tệ", "Bình thường", "Rất hay", "Tuyệt tác!"];
 
@@ -27,16 +28,6 @@ function useOriginalDesignAssets() {
                 document.head.appendChild(link);
                 return link;
             });
-
-        if (!document.querySelector('script[data-halm-tailwind]')) {
-            window.tailwind = window.tailwind || {};
-            window.tailwind.config = tailwindConfig;
-
-            const script = document.createElement('script');
-            script.src = 'https://cdn.tailwindcss.com';
-            script.dataset.halmTailwind = 'true';
-            document.head.appendChild(script);
-        }
 
         return () => {
             addedLinks.forEach((link) => link.remove());
@@ -58,6 +49,7 @@ function useOriginalDesignAssets() {
     const bookId = id || searchParams.get('id');
 
     const [book, setBook] = useState(null);
+    const [commercePolicy, setCommercePolicy] = useState(null);
     const { createStars, openRentalModal, closeRentalModal, selectRentalModalPlan, confirmRentalModalAddToCart, scrollAuthorBooks, toggleCartDrawer, handleCheckoutCart, switchTab, showToast } = useBookDetailInteractions(book, bookId);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState("");
@@ -87,8 +79,51 @@ function useOriginalDesignAssets() {
     const [isFavorite, setIsFavorite] = useState(false);
     const [isFavoriteLoading, setIsFavoriteLoading] = useState(false);
 
+    const syncRentStatus = React.useCallback(async (targetId, signal) => {
+        if (!targetId || !isTokenValid()) {
+            setRentStatus({ hasAccess: false, remainingDays: 0, isForever: false, status: '' });
+            return;
+        }
+        try {
+            const checkRes = await axiosInstance.get(`/api/home/bookshelf/check/${encodeURIComponent(targetId)}`, { signal });
+            if (checkRes.data?.hasAccess) {
+                let daysLeft = 0;
+                let isForeverOwned = false;
+                let statusText = 'ACTIVE';
+                try {
+                    const shelfRes = await axiosInstance.get('/api/home/bookshelf', { signal });
+                    if (Array.isArray(shelfRes.data)) {
+                        const match = shelfRes.data.find(b => String(b.bookId) === String(targetId) || String(b.id) === String(targetId));
+                        if (match) {
+                            daysLeft = match.remainingDays ?? 0;
+                            isForeverOwned = Boolean(match.isForever || match.remainingDays > 1000);
+                            statusText = match.status || 'ACTIVE';
+                        }
+                    }
+                } catch (_) {}
+                if (!signal?.aborted) {
+                    setRentStatus({
+                        hasAccess: true,
+                        remainingDays: daysLeft,
+                        isForever: isForeverOwned,
+                        status: statusText
+                    });
+                }
+            } else if (!signal?.aborted) {
+                setRentStatus({ hasAccess: false, remainingDays: 0, isForever: false, status: '' });
+            }
+        } catch (_) {
+            if (!signal?.aborted) {
+                setRentStatus({ hasAccess: false, remainingDays: 0, isForever: false, status: '' });
+            }
+        }
+    }, []);
+
     useEffect(() => {
-        if (!bookId || !isTokenValid()) return;
+        if (!bookId || !isTokenValid()) {
+            setIsFavorite(false);
+            return;
+        }
         checkIsFavorite(bookId).then(setIsFavorite).catch(() => {});
     }, [bookId]);
 
@@ -123,7 +158,7 @@ function useOriginalDesignAssets() {
     const [giftPlanKey, setGiftPlanKey] = useState('7');
     const [giftMessage, setGiftMessage] = useState('Chúc bạn đọc sách thật nhiều cảm hứng và niềm vui!');
     const [isSearchingRecipient, setIsSearchingRecipient] = useState(false);
-    const [isGiftingBook, setIsGiftingBook] = useState(false);
+    const [isGiftingBook] = useState(false);
     const [currentUserPotato, setCurrentUserPotato] = useState(0);
     const [giftSuccessModal, setGiftSuccessModal] = useState(null);
 
@@ -184,47 +219,8 @@ function useOriginalDesignAssets() {
     };
 
     const handleConfirmGiftBook = async () => {
-        if (!selectedRecipient) {
-            showToast('Vui lòng chọn người nhận quà tặng!');
-            return;
-        }
-        if (currentUserPotato < giftPlanPrice) {
-            showToast(`Số dư Khoai của bạn (${currentUserPotato} 🥔) không đủ ${giftPlanPrice} 🥔 để tặng sách!`);
-            return;
-        }
-
-        setIsGiftingBook(true);
-        try {
-            const res = await giftBookToRecipient(bookId, {
-                recipientIdentifier: selectedRecipient.customerId || selectedRecipient.username || selectedRecipient.emailMasked,
-                planKey: giftPlanKey,
-                message: giftMessage
-            });
-            window.dispatchEvent(new CustomEvent('halm-potato-updated', {
-                detail: { potatoBalance: res.remainingPotato }
-            }));
-            try {
-                const cached = JSON.parse(localStorage.getItem('halm_customer_cache') || '{}');
-                cached.potatoBalance = res.remainingPotato;
-                localStorage.setItem('halm_customer_cache', JSON.stringify(cached));
-            } catch (_) {}
-            setCurrentUserPotato(res.remainingPotato);
-            setIsGiftModalOpen(false);
-            setGiftSuccessModal({
-                recipientName: selectedRecipient.customerName,
-                bookTitle: book?.bookName || 'Tác phẩm',
-                planText: giftPlanKey === 'forever' ? 'Vĩnh viễn (Trọn đời)' : `${giftPlanKey} ngày`,
-                potatoSpent: giftPlanPrice,
-                message: giftMessage
-            });
-            showToast('Tặng Sách Thành Công!', `Đã gửi tặng sách cho ${selectedRecipient.customerName}.`);
-        } catch (err) {
-            const msg = err.response?.data?.message || 'Không thể tặng sách. Vui lòng thử lại!';
-            showToast(msg);
-        } finally {
-            setIsGiftingBook(false);
-        }
-    };
+        showToast('Coming soon — tặng sách đang được hoàn thiện.', 'info');
+};
 
     // ==========================================
     // STATE QUẢN LÝ SÁCH CÙNG TÁC GIẢ
@@ -553,37 +549,7 @@ function useOriginalDesignAssets() {
                     ]);
 
                     // Kiểm tra trạng thái đã sở hữu / thuê của người dùng
-                    try {
-                        const checkRes = await axiosInstance.get(`/api/home/bookshelf/check/${encodeURIComponent(targetId)}`, {
-                            signal: controller.signal
-                        });
-                        if (checkRes.data?.hasAccess) {
-                            let daysLeft = 0;
-                            let isForeverOwned = false;
-                            let statusText = 'ACTIVE';
-                            try {
-                                const shelfRes = await axiosInstance.get('/api/home/bookshelf', { signal: controller.signal });
-                                if (Array.isArray(shelfRes.data)) {
-                                    const match = shelfRes.data.find(b => String(b.bookId) === String(targetId) || String(b.id) === String(targetId));
-                                    if (match) {
-                                        daysLeft = match.remainingDays ?? 0;
-                                        isForeverOwned = Boolean(match.isForever || match.remainingDays > 1000);
-                                        statusText = match.status || 'ACTIVE';
-                                    }
-                                }
-                            } catch (_) {}
-                            setRentStatus({
-                                hasAccess: true,
-                                remainingDays: daysLeft,
-                                isForever: isForeverOwned,
-                                status: statusText
-                            });
-                        } else {
-                            setRentStatus({ hasAccess: false, remainingDays: 0, isForever: false, status: '' });
-                        }
-                    } catch (_) {
-                        setRentStatus({ hasAccess: false, remainingDays: 0, isForever: false, status: '' });
-                    }
+                    await syncRentStatus(targetId, controller.signal);
                 } else {
                     setError("Không nhận được dữ liệu sách từ máy chủ.");
                 }
@@ -599,40 +565,70 @@ function useOriginalDesignAssets() {
         };
 
         fetchBookDetail();
+        getCommercePolicy(controller.signal)
+            .then((policyData) => {
+                if (!controller.signal.aborted && policyData) {
+                    setCommercePolicy(policyData);
+                }
+            })
+            .catch(() => {});
 
         return () => controller.abort();
     }, [bookId]);
 
-    // Lắng nghe cập nhật Tủ Sách từ Giỏ Hàng hoặc Mua Sách
+    const activeRentalPlans = React.useMemo(() => {
+        const plans = Array.isArray(commercePolicy?.plans) ? commercePolicy.plans : [];
+        return plans.filter((p) => p?.active);
+    }, [commercePolicy]);
+
+    const shortestRentalPlan = React.useMemo(() => {
+        const tempPlans = activeRentalPlans.filter((p) => p.key !== 'forever');
+        if (tempPlans.length > 0) {
+            const sorted = [...tempPlans].sort((a, b) => (a.durationDays || 0) - (b.durationDays || 0));
+            const first = sorted[0];
+            return {
+                label: first.label || `${first.durationDays || 1} ngày`,
+                price: rentalPlanPrice(first, book?.rent_price),
+            };
+        }
+        return { label: '1 ngày', price: 2 };
+    }, [activeRentalPlans, book]);
+
+    const foreverOwnershipPrice = React.useMemo(() => {
+        const foreverPlan = activeRentalPlans.find((p) => p.key === 'forever')
+            || (Array.isArray(commercePolicy?.plans) ? commercePolicy.plans.find((p) => p.key === 'forever') : null);
+        if (foreverPlan) {
+            return rentalPlanPrice(foreverPlan, book?.rent_price);
+        }
+        return book?.rent_price && Number(book.rent_price) > 0 ? Math.round(Number(book.rent_price)) : 39;
+    }, [activeRentalPlans, commercePolicy, book]);
+
+    // Lắng nghe cập nhật Tủ Sách hoặc sự kiện đăng nhập thành công ngay trên màn chi tiết
     useEffect(() => {
-        const handleBookshelfUpdated = () => {
+        const refreshOnAuthOrBookshelf = () => {
             const targetId = bookId || (book ? (book.book_id || book.id) : '');
             if (targetId) {
-                axiosInstance.get(`/api/home/bookshelf/check/${encodeURIComponent(targetId)}`)
-                    .then(res => {
-                        if (res.data?.hasAccess) {
-                            axiosInstance.get('/api/home/bookshelf').then(shelfRes => {
-                                if (Array.isArray(shelfRes.data)) {
-                                    const match = shelfRes.data.find(b => String(b.bookId) === String(targetId) || String(b.id) === String(targetId));
-                                    if (match) {
-                                        setRentStatus({
-                                            hasAccess: true,
-                                            remainingDays: match.remainingDays ?? 0,
-                                            isForever: Boolean(match.isForever || match.remainingDays > 1000),
-                                            status: match.status || 'ACTIVE'
-                                        });
-                                    }
-                                }
-                            }).catch(() => {});
-                        } else {
-                            setRentStatus({ hasAccess: false, remainingDays: 0, isForever: false, status: '' });
-                        }
-                    }).catch(() => {});
+                void syncRentStatus(targetId);
+                if (isTokenValid()) {
+                    checkIsFavorite(targetId).then(setIsFavorite).catch(() => {});
+                } else {
+                    setIsFavorite(false);
+                }
             }
         };
-        window.addEventListener('halm-bookshelf-updated', handleBookshelfUpdated);
-        return () => window.removeEventListener('halm-bookshelf-updated', handleBookshelfUpdated);
-    }, [bookId, book]);
+        const handleAuthExpired = () => {
+            setRentStatus({ hasAccess: false, remainingDays: 0, isForever: false, status: '' });
+            setIsFavorite(false);
+        };
+        window.addEventListener('halm-bookshelf-updated', refreshOnAuthOrBookshelf);
+        window.addEventListener('halm-auth-success', refreshOnAuthOrBookshelf);
+        window.addEventListener('halm-auth-expired', handleAuthExpired);
+        return () => {
+            window.removeEventListener('halm-bookshelf-updated', refreshOnAuthOrBookshelf);
+            window.removeEventListener('halm-auth-success', refreshOnAuthOrBookshelf);
+            window.removeEventListener('halm-auth-expired', handleAuthExpired);
+        };
+    }, [bookId, book, syncRentStatus]);
 
     // Quản lý số dư Khoai thực tế của người dùng
     const [userKhoai, setUserKhoai] = useState(0);
@@ -640,6 +636,10 @@ function useOriginalDesignAssets() {
     useEffect(() => {
         let isMounted = true;
         const fetchUserKhoai = async () => {
+            if (!isTokenValid()) {
+                if (isMounted) setUserKhoai(0);
+                return;
+            }
             try {
                 const res = await axiosInstance.get('/api/home/customer/info');
                 if (isMounted && res.data && res.data.potatoBalance !== undefined) {
@@ -673,9 +673,11 @@ function useOriginalDesignAssets() {
             }
         };
         window.addEventListener('halm-potato-updated', handlePotatoUpdated);
+        window.addEventListener('halm-auth-success', fetchUserKhoai);
         return () => {
             isMounted = false;
             window.removeEventListener('halm-potato-updated', handlePotatoUpdated);
+            window.removeEventListener('halm-auth-success', fetchUserKhoai);
         };
     }, []);
 
@@ -705,7 +707,7 @@ function useOriginalDesignAssets() {
             >
             <div className="antialiased flex flex-col min-h-screen relative pt-24">
 {/* Màn chắn chống nháy giao diện khi quay lại từ trang đọc */}
-    
+
 
     {/* Starry background for Dark Mode */}
     <div id="starry-background"></div>
@@ -713,7 +715,7 @@ function useOriginalDesignAssets() {
     {/* ========================================================
          HEADER / NAVBAR (MATCHING HALM BOOK DESIGN SYSTEM)
          ======================================================== */}
-    
+
 
     {/* ========================================================
          MAIN CONTENT: BOOK DETAILS HERO
@@ -740,22 +742,22 @@ function useOriginalDesignAssets() {
             </div>
         )}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            
+
 
             {/* Book Hero Grid (2 Columns: Showcase & Specifications) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-                
+
                 {/* ================= LEFT COLUMN: BOOK 3D SHOWCASE ================= */}
                 <div className="lg:col-span-5 flex flex-col items-center">
-                    
+
                     <div className="sticky top-28 w-full max-w-sm flex flex-col items-center">
-                        
+
                         {/* 3D Interactive Book Stage */}
                         <div className="book-stage w-full flex justify-center py-4">
                             <div id="book-card" onClick={handleReadBook} role="button" tabIndex={0} onKeyDown={(event) => {
                                 if (event.key === 'Enter' || event.key === ' ') handleReadBook();
                             }} className="book-3d w-[270px] sm:w-[310px] aspect-[2/3] rounded-r-2xl rounded-l-sm relative cursor-pointer select-none shadow-book-real" aria-label="Mở sách để đọc">
-                                
+
                                 {/* Spine gradient & crease */}
                                 <div className="absolute left-0 top-0 bottom-0 w-5 bg-gradient-to-r from-black/50 via-black/10 to-transparent z-20 rounded-l-sm pointer-events-none"></div>
 
@@ -788,7 +790,7 @@ function useOriginalDesignAssets() {
 
                 {/* ================= RIGHT COLUMN: BOOK INFORMATION & ACTIONS ================= */}
                 <div className="lg:col-span-7 flex flex-col">
-                    
+
                     {/* Top Category & Reward Badges */}
                     <div className="flex flex-wrap items-center justify-between gap-2.5 mb-2.5">
                         <div className="flex items-center gap-2">
@@ -833,7 +835,7 @@ function useOriginalDesignAssets() {
 
                     {/* ================= BOOK ACTION SECTION ================= */}
                     <div id="tuy-chon-thue" className="bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border rounded-3xl p-6 mb-6 shadow-sm">
-                        
+
                         {/* Status notification when book is owned/rented */}
                         {rentStatus.hasAccess && (
                             <div className="mb-5 p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-xs font-outfit">
@@ -853,16 +855,16 @@ function useOriginalDesignAssets() {
                                 <span className="text-[11px] font-bold text-ink-muted dark:text-night-muted uppercase tracking-wider block mb-0.5">Quyền Đọc Ebook Bản Quyền</span>
                                 <div className="flex items-center gap-2">
                                     <span className="font-outfit font-black text-2xl sm:text-3xl text-wine dark:text-gold flex items-center gap-1.5 leading-none">
-                                        {book?.rent_price ? (Number(book.rent_price).toLocaleString('vi-VN') + ' đ') : '2'} {!book?.rent_price && <img src="img/icon-removebg-preview.png" alt="Khoai" className="w-7 h-7 sm:w-8 sm:h-8 object-contain inline-block -mt-1 hover:rotate-6 transition-transform" title="Khoai" />}
+                                        {shortestRentalPlan.price.toLocaleString('vi-VN')} <span className="text-xl sm:text-2xl leading-none inline-block -mt-0.5 hover:rotate-6 transition-transform" title="Khoai" aria-hidden="true">🥔</span>
                                     </span>
-                                    <span className="text-xs text-ink-muted dark:text-night-muted font-medium">/ ngày thuê</span>
+                                    <span className="text-xs text-ink-muted dark:text-night-muted font-medium">Khoai / {shortestRentalPlan.label}</span>
                                 </div>
                             </div>
 
                             <div className="text-right">
                                 <span className="text-[11px] font-medium text-ink-muted dark:text-night-muted block mb-0.5">Sở hữu trọn đời:</span>
                                 <span className="font-outfit font-black text-base text-amber-600 dark:text-gold flex items-center justify-end gap-1">
-                                    <i className="ph-fill ph-seal-check text-xs"></i> 39 <img src="img/icon-removebg-preview.png" alt="Khoai" className="w-4 h-4 object-contain inline-block -mt-0.5" title="Khoai" />
+                                    <i className="ph-fill ph-seal-check text-xs"></i> {foreverOwnershipPrice.toLocaleString('vi-VN')} <span className="text-sm leading-none inline-block" title="Khoai" aria-hidden="true">🥔</span>
                                 </span>
                             </div>
                         </div>
@@ -895,9 +897,9 @@ function useOriginalDesignAssets() {
                                         onClick={() => openRentalModal()} 
                                         className="flex-1 bg-wine hover:bg-wine-dark text-white font-outfit font-extrabold py-3.5 px-3 rounded-2xl transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer group shadow-sm whitespace-nowrap" 
                                         title="Gia hạn thời hạn thuê cuốn sách"
-                                    >
+                                     disabled aria-label="Coming soon">
                                         <i className="ph-bold ph-calendar-plus text-base text-amber-300 group-hover:scale-110 transition-transform"></i>
-                                        <span>Gia Hạn Thuê Thêm</span>
+                                        <span>Coming soon</span>
                                     </button>
                                 )}
 
@@ -908,9 +910,9 @@ function useOriginalDesignAssets() {
                                     onClick={openGiftModal}
                                     className="flex-1 bg-gradient-to-r from-amber-500/10 via-amber-500/15 to-amber-500/10 hover:from-amber-500/20 hover:to-amber-500/20 dark:from-gold/15 dark:to-gold/20 dark:hover:from-gold/25 dark:hover:to-gold/25 text-amber-700 dark:text-gold border-2 border-amber-500/40 dark:border-gold/50 font-outfit font-extrabold py-3.5 px-3 rounded-2xl transition-all shadow-xs hover:shadow-md flex items-center justify-center gap-1.5 text-xs sm:text-sm group cursor-pointer whitespace-nowrap"
                                     title="Tặng sách này cho bạn bè hoặc người thân"
-                                >
+                                 disabled aria-label="Coming soon">
                                     <i className="ph-bold ph-gift text-base text-amber-600 dark:text-gold group-hover:scale-125 transition-transform duration-300"></i>
-                                    <span>Tặng Sách</span>
+                                    <span>Coming soon</span>
                                 </button>
 
                                 {/* 4. Yêu Thích */}
@@ -962,9 +964,9 @@ function useOriginalDesignAssets() {
                                     onClick={openGiftModal}
                                     className="flex-1 bg-gradient-to-r from-amber-500/10 via-amber-500/15 to-amber-500/10 hover:from-amber-500/20 hover:to-amber-500/20 dark:from-gold/15 dark:to-gold/20 dark:hover:from-gold/25 dark:hover:to-gold/25 text-amber-700 dark:text-gold border-2 border-amber-500/40 dark:border-gold/50 font-outfit font-extrabold py-3.5 px-3 rounded-2xl transition-all shadow-xs hover:shadow-md flex items-center justify-center gap-1.5 text-xs sm:text-sm group cursor-pointer whitespace-nowrap"
                                     title="Tặng sách này cho bạn bè hoặc người thân"
-                                >
+                                 disabled aria-label="Coming soon">
                                     <i className="ph-bold ph-gift text-base text-amber-600 dark:text-gold group-hover:scale-125 transition-transform duration-300"></i>
-                                    <span>Tặng Sách</span>
+                                    <span>Coming soon</span>
                                 </button>
 
                                 {/* 4. Yêu Thích */}
@@ -1002,7 +1004,7 @@ function useOriginalDesignAssets() {
 
                     {/* ================= THÔNG TIN TÁC PHẨM ================= */}
                     <div className="bg-gradient-to-br from-paper-surface to-paper-50/70 dark:from-night-card dark:to-night-surface/60 border border-paper-border dark:border-night-border rounded-3xl p-5 sm:p-6 shadow-sm">
-                        
+
                         {/* Header with subtle badge */}
                         <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-paper-border/60 dark:border-night-border/60">
                             <h3 className="font-outfit font-black text-xs uppercase tracking-wider text-ink dark:text-night-text">
@@ -1015,7 +1017,7 @@ function useOriginalDesignAssets() {
 
                         {/* 3 Streamlined Specs Columns: Tác Giả, Nhà Xuất Bản, Phát Hành (Có icon) */}
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            
+
                             {/* 1. Tác giả */}
                             <div className="p-3.5 rounded-2xl bg-paper-50 dark:bg-night-surface border border-paper-border/60 dark:border-night-border/60 flex items-center gap-3 group hover:border-wine/30 dark:hover:border-gold/30 transition-all">
                                 <div className="w-9 h-9 rounded-xl bg-wine/10 dark:bg-gold/15 text-wine dark:text-gold flex items-center justify-center text-lg shrink-0 group-hover:scale-105 transition-transform">
@@ -1304,7 +1306,7 @@ function useOriginalDesignAssets() {
                  REVIEWS & RATINGS SECTION (CẢM NHẬN BẠN ĐỌC)
                  ======================================================== */}
             <section id="danh-gia" className="bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border rounded-3xl p-6 sm:p-10 shadow-sm mb-16">
-                
+
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
                     <div>
                         <h2 className="text-2xl sm:text-3xl font-serif font-bold text-ink dark:text-night-text">
@@ -1370,7 +1372,7 @@ function useOriginalDesignAssets() {
                                 placeholder="Bạn cảm nhận thế nào về câu chuyện này? Hãy chia sẻ nhé..."
                                 className="w-full bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border p-3.5 rounded-xl text-sm text-ink dark:text-night-text placeholder-ink-muted focus:outline-none focus:border-wine dark:focus:border-gold transition resize-none disabled:opacity-60"
                             ></textarea>
-                            
+
                             <div className="flex items-center justify-end gap-3 mt-3">
                                 <button
                                     type="button"
@@ -1554,20 +1556,20 @@ function useOriginalDesignAssets() {
     {/* ========================================================
          FOOTER
          ======================================================== */}
-    
+
 
     {/* ========================================================
          FLOATING AI CHATBOT MASCOT BUTTON (TÍCH HỢP TRỰC TIẾP API)
          ======================================================== */}
     <div className="fixed bottom-6 right-6 z-40 flex flex-col items-end">
-        
+
         {/* Chatbot Popup Window */}
         {isChatbotOpen && (
             <div id="chatbotPopup" className="w-80 sm:w-96 bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border rounded-3xl shadow-2xl overflow-hidden mb-3 transition-all duration-300 animate-fade-in flex flex-col">
                 {/* Header */}
                 <div className="bg-wine dark:bg-wine-dark p-4 text-white flex items-center justify-between shadow-xs">
                     <div className="flex items-center gap-2.5">
-                        <img src="img/icon-removebg-preview.png" alt="HALM AI" className="w-8 h-8 object-contain" />
+                        <img src="/mascot.png" alt="HALM AI" className="w-8 h-8 object-contain" />
                         <div>
                             <h4 className="font-outfit font-black text-sm">Trợ Lý Sách HALM AI</h4>
                             <span className="text-[10px] text-emerald-300 flex items-center gap-1">
@@ -1591,7 +1593,7 @@ function useOriginalDesignAssets() {
                         chatMessages.map((msg, idx) => (
                             <div key={idx} className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start items-start gap-2'} animate-fade-in`}>
                                 {msg.sender === 'bot' && (
-                                    <img src="img/icon-removebg-preview.png" className="w-6 h-6 object-contain shrink-0 mt-0.5" alt="AI" />
+                                    <img src="/mascot.png" className="w-6 h-6 object-contain shrink-0 mt-0.5" alt="AI" />
                                 )}
                                 <div className={`p-3 rounded-2xl text-xs leading-relaxed max-w-[85%] whitespace-pre-wrap ${
                                     msg.sender === 'user'
@@ -1664,14 +1666,14 @@ function useOriginalDesignAssets() {
             title="Mở Trợ lý Sách HALM AI"
         >
             <span className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-emerald-400 border-2 border-white dark:border-night-card rounded-full"></span>
-            <img src="img/icon-removebg-preview.png" alt="Chatbot" className="w-full h-full object-contain group-hover:rotate-12 transition-transform" />
+            <img src="/mascot.png" alt="Chatbot" className="w-full h-full object-contain group-hover:rotate-12 transition-transform" />
         </button>
     </div>
 
     {/* ================= RENTAL SELECTION MODAL ================= */}
     <div id="rentalModalBackdrop" onClick={() => { closeRentalModal() }} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[9999] opacity-0 pointer-events-none transition-opacity duration-300"></div>
     <div id="rentalModal" className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] sm:w-full max-w-lg bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border rounded-3xl z-[10000] opacity-0 pointer-events-none scale-95 transition-all duration-300 ease-out shadow-2xl p-6 sm:p-7 max-h-[90vh] overflow-y-auto">
-        
+
         {/* Modal Header */}
         <div className="flex items-start justify-between pb-4 border-b border-paper-border dark:border-night-border mb-5">
             <div className="flex items-center gap-3">
@@ -1697,7 +1699,7 @@ function useOriginalDesignAssets() {
             </div>
 
             <div className="space-y-3" id="rentalPlansContainer">
-                
+
                 {/* Plan 1: 1 Ngày */}
                 <div onClick={() => { selectRentalModalPlan('1') }} id="planCard_1" className="rental-modal-card p-3.5 rounded-2xl border-2 border-paper-border/80 dark:border-night-border/80 hover:border-wine/50 dark:hover:border-gold/50 bg-paper-50 dark:bg-night-surface flex items-center justify-between cursor-pointer transition-all group">
                     <div className="flex items-center gap-3">
@@ -1712,7 +1714,7 @@ function useOriginalDesignAssets() {
                         </div>
                     </div>
                     <div className="text-right flex items-center gap-2.5">
-                        <span className="font-outfit font-black text-base text-ink dark:text-night-text flex items-center gap-1">2 <img src="img/icon-removebg-preview.png" alt="Khoai" className="w-4 h-4 object-contain inline-block -mt-0.5" title="Khoai" /></span>
+                        <span className="font-outfit font-black text-base text-ink dark:text-night-text flex items-center gap-1">2 <span className="text-sm leading-none inline-block" title="Khoai" aria-hidden="true">🥔</span></span>
                         <div id="checkIcon_1" className="w-5 h-5 rounded-full border border-gray-300 dark:border-night-border flex items-center justify-center text-xs text-transparent transition-all">
                             <i className="ph-bold ph-check"></i>
                         </div>
@@ -1733,7 +1735,7 @@ function useOriginalDesignAssets() {
                         </div>
                     </div>
                     <div className="text-right flex items-center gap-2.5">
-                        <span className="font-outfit font-black text-base text-ink dark:text-night-text flex items-center gap-1">5 <img src="img/icon-removebg-preview.png" alt="Khoai" className="w-4 h-4 object-contain inline-block -mt-0.5" title="Khoai" /></span>
+                        <span className="font-outfit font-black text-base text-ink dark:text-night-text flex items-center gap-1">5 <span className="text-sm leading-none inline-block" title="Khoai" aria-hidden="true">🥔</span></span>
                         <div id="checkIcon_3" className="w-5 h-5 rounded-full border border-gray-300 dark:border-night-border flex items-center justify-center text-xs text-transparent transition-all">
                             <i className="ph-bold ph-check"></i>
                         </div>
@@ -1755,7 +1757,7 @@ function useOriginalDesignAssets() {
                         </div>
                     </div>
                     <div className="text-right flex items-center gap-2.5">
-                        <span className="font-outfit font-black text-base text-wine dark:text-gold flex items-center gap-1">9 <img src="img/icon-removebg-preview.png" alt="Khoai" className="w-4 h-4 object-contain inline-block -mt-0.5" title="Khoai" /></span>
+                        <span className="font-outfit font-black text-base text-wine dark:text-gold flex items-center gap-1">9 <span className="text-sm leading-none inline-block" title="Khoai" aria-hidden="true">🥔</span></span>
                         <div id="checkIcon_7" className="w-5 h-5 rounded-full bg-wine text-white dark:bg-gold dark:text-night flex items-center justify-center text-xs shadow-2xs">
                             <i className="ph-bold ph-check"></i>
                         </div>
@@ -1777,7 +1779,7 @@ function useOriginalDesignAssets() {
                         </div>
                     </div>
                     <div className="text-right flex items-center gap-2.5">
-                        <span className="font-outfit font-black text-base text-ink dark:text-night-text flex items-center gap-1">39 <img src="img/icon-removebg-preview.png" alt="Khoai" className="w-4 h-4 object-contain inline-block -mt-0.5" title="Khoai" /></span>
+                        <span className="font-outfit font-black text-base text-ink dark:text-night-text flex items-center gap-1">{foreverOwnershipPrice.toLocaleString('vi-VN')} <span className="text-sm leading-none inline-block" title="Khoai" aria-hidden="true">🥔</span></span>
                         <div id="checkIcon_forever" className="w-5 h-5 rounded-full border border-gray-300 dark:border-night-border flex items-center justify-center text-xs text-transparent transition-all">
                             <i className="ph-bold ph-check"></i>
                         </div>
@@ -2069,7 +2071,7 @@ function useOriginalDesignAssets() {
                     </button>
                     <button
                         type="button"
-                        disabled={isGiftingBook || !selectedRecipient || currentUserPotato < giftPlanPrice}
+                        disabled title="Coming soon — tặng sách chưa mở"
                         onClick={handleConfirmGiftBook}
                         className="flex-2 py-3 rounded-2xl bg-wine hover:bg-wine-dark dark:bg-gold dark:hover:bg-amber-400 text-white dark:text-[#111210] font-bold text-xs flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-md"
                     >
@@ -2081,7 +2083,7 @@ function useOriginalDesignAssets() {
                         ) : (
                             <>
                                 <i className="ph-bold ph-gift text-base"></i>
-                                <span>Xác Nhận Tặng ({giftPlanPrice} 🥔)</span>
+                                <span>Coming soon — Tặng sách</span>
                             </>
                         )}
                     </button>

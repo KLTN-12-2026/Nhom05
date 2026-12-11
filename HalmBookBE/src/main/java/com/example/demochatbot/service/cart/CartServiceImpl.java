@@ -9,6 +9,7 @@ import com.example.demochatbot.service.order.RentalPricing;
 import com.example.demochatbot.model.*;
 import com.example.demochatbot.repository.*;
 import com.example.demochatbot.service.customer.CustomerService;
+import com.example.demochatbot.service.policy.CommercePolicyService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -133,21 +134,75 @@ public class CartServiceImpl implements CartService {
         );
     }
 
+    private String resolvePlanKey(CommercePolicyService.Snapshot policy, String rawPlanKey, Integer rentalDays) {
+        String normalized = rawPlanKey == null ? "" : rawPlanKey.trim().toLowerCase(Locale.ROOT);
+        if (normalized.isEmpty()) {
+            int days = normalizeRentalDays(rentalDays);
+            normalized = days >= 3650 ? "forever" : String.valueOf(days);
+        } else if ("36500".equals(normalized) || "9999".equals(normalized) || "99999".equals(normalized)) {
+            normalized = "forever";
+        }
+        String candidate = normalized;
+        if (policy != null && policy.plans() != null && !policy.plans().isEmpty()) {
+            if (policy.plans().stream().anyMatch(p -> p.key().equals(candidate))) {
+                return candidate;
+            }
+            if (rentalDays != null && rentalDays >= 3650 && policy.plans().stream().anyMatch(p -> "forever".equals(p.key()))) {
+                return "forever";
+            }
+            int normalizedDays = normalizeRentalDays(rentalDays);
+            var byDays = policy.plans().stream()
+                    .filter(p -> p.durationDays() == normalizedDays)
+                    .findFirst();
+            if (byDays.isPresent()) {
+                return byDays.get().key();
+            }
+            return policy.plans().stream()
+                    .filter(CommercePolicyService.RentalPlan::active)
+                    .findFirst()
+                    .orElse(policy.plans().getFirst())
+                    .key();
+        }
+        return candidate;
+    }
+
     private CartItemDto toCartItemDto(Cart_Item item) {
+        Map<String, String> offerNames = Collections.emptyMap();
+        if (item.getOfferId() != null) {
+            offerNames = Map.of(item.getOfferId(), bookOffers.findById(item.getOfferId())
+                    .map(com.example.demochatbot.model.BookOffer::getName)
+                    .orElse("Ưu đãi đã ngừng"));
+        }
+        return toCartItemDto(item, commercePolicy.current(), offerNames);
+    }
+
+    private CartItemDto toCartItemDto(Cart_Item item, CommercePolicyService.Snapshot policy, Map<String, String> offerNames) {
         Book b = item.getBook();
-        String plan = item.getPlanKey() == null ? String.valueOf(normalizeRentalDays(item.getRentalDays())) : item.getPlanKey();
-        int days = commercePolicy.plan(commercePolicy.current(), plan, false).durationDays();
-        int baseKhoai = resolveBaseKhoai(b);
-        int priceKhoai = item.getOfferId() != null && item.getSelectedPrice() != null ? (int) Math.round(item.getSelectedPrice()) : commercePolicy.price(commercePolicy.current(), plan, b, false);
+        String plan = resolvePlanKey(policy, item.getPlanKey(), item.getRentalDays());
+        var resolvedPlan = commercePolicy.plan(policy, plan, false);
+        int days = resolvedPlan.durationDays();
+        int priceKhoai;
+        if (item.getOfferId() != null && item.getSelectedPrice() != null) {
+            priceKhoai = (int) Math.round(item.getSelectedPrice());
+        } else {
+            try {
+                priceKhoai = commercePolicy.price(policy, plan, b, false);
+            } catch (RuntimeException ex) {
+                priceKhoai = item.getSelectedPrice() != null && item.getSelectedPrice() >= 0
+                        ? (int) Math.round(item.getSelectedPrice())
+                        : resolvedPlan.priceKhoai();
+            }
+        }
         String title = b != null && b.getBookName() != null ? b.getBookName() : "";
         String author = b != null && b.getAuthor() != null ? b.getAuthor() : "HALM BOOK";
         String coverUrl = b != null && b.getImg_url() != null ? b.getImg_url() : "";
         String description = resolveDescription(b);
+        String offerName = item.getOfferId() == null ? null : offerNames.getOrDefault(item.getOfferId(), "Ưu đãi đã ngừng");
 
         return CartItemDto.builder()
                 .cartItemId(item.getCart_item_id())
                 .bookId(b != null ? b.getBook_id() : "")
-                .offerId(item.getOfferId()).offerName(item.getOfferId() == null ? null : bookOffers.findById(item.getOfferId()).map(com.example.demochatbot.model.BookOffer::getName).orElse("Ưu đãi đã ngừng"))
+                .offerId(item.getOfferId()).offerName(offerName)
                 .title(title)
                 .bookName(title)
                 .author(author)
@@ -165,6 +220,17 @@ public class CartServiceImpl implements CartService {
     @Override
     @Transactional
     public void addToCart(AddToCartRequest request) {
+        saveCartItem(request);
+    }
+
+    @Override
+    @Transactional
+    public Integer addToCartReturningId(AddToCartRequest request) {
+        Cart_Item saved = saveCartItem(request);
+        return saved != null ? saved.getCart_item_id() : null;
+    }
+
+    private Cart_Item saveCartItem(AddToCartRequest request) {
         if (request == null || request.getBookId() == null || request.getBookId().trim().isEmpty()) {
             throw new IllegalArgumentException("Mã sách không hợp lệ!");
         }
@@ -181,15 +247,11 @@ public class CartServiceImpl implements CartService {
 
         // Kiểm tra xem khách hàng đã sở hữu vĩnh viễn cuốn sách này chưa
         Optional<com.example.demochatbot.model.Access_Record> existingAccess = accessRecordRepository.findByCustomerIdAndBookId(customer.getCustomer_id(), book.getBook_id());
-        if (existingAccess.isPresent()) {
-            com.example.demochatbot.model.Access_Record ar = existingAccess.get();
-            boolean isForever = (ar.getEnd_date() == null || (ar.getEnd_date().isAfter(LocalDateTime.now()) && java.time.temporal.ChronoUnit.DAYS.between(LocalDateTime.now(), ar.getEnd_date()) > 1000));
-            if ("ACTIVE".equalsIgnoreCase(ar.getStatus()) && isForever) {
-                throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.BAD_REQUEST,
-                    "Bạn đã sở hữu vĩnh viễn cuốn sách này trong Tủ sách cá nhân!"
-                );
-            }
+        if (existingAccess.isPresent() && com.example.demochatbot.service.order.OrderServiceImpl.isForeverAccess(existingAccess.get(), LocalDateTime.now())) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST,
+                "Bạn đã sở hữu vĩnh viễn cuốn sách này trong Tủ sách cá nhân!"
+            );
         }
 
         Optional<Cart_Item> existingItem = cartItemRepository.findByCartIdAndBookId(cart.getCart_id(), book.getBook_id());
@@ -206,8 +268,7 @@ public class CartServiceImpl implements CartService {
             item.setRentalDays(days);
             item.setSelectedPrice(finalPrice);
             item.setUpdatedAt(LocalDateTime.now());
-            cartItemRepository.save(item);
-            return;
+            return cartItemRepository.save(item);
         }
 
         Cart_Item newItem = new Cart_Item();
@@ -218,18 +279,18 @@ public class CartServiceImpl implements CartService {
         newItem.setSelectedPrice(finalPrice);
         newItem.setCreatedAt(LocalDateTime.now());
         newItem.setUpdatedAt(LocalDateTime.now());
-        cartItemRepository.save(newItem);
+        return cartItemRepository.save(newItem);
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public List<CartItemDto> getCartItems() {
         Customer customer = getCurrentCustomer();
         return getCartForCustomer(customer);
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public List<CartItemDto> getCart(int userId) {
         Customer customer = resolveCustomer(userId);
         return getCartForCustomer(customer);
@@ -241,8 +302,19 @@ public class CartServiceImpl implements CartService {
             return new ArrayList<>();
         }
         List<Cart_Item> items = cartItemRepository.findByCartId(cartOpt.get().getCart_id());
+        var policy = commercePolicy.current();
+        Set<String> offerIds = items.stream()
+                .map(Cart_Item::getOfferId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<String, String> offerNames = new HashMap<>();
+        if (!offerIds.isEmpty()) {
+            bookOffers.findAllById(offerIds)
+                    .forEach(offer -> offerNames.put(offer.getId(), offer.getName()));
+        }
         return items.stream()
-                .map(this::toCartItemDto)
+                .filter(item -> item.getBook() != null)
+                .map(item -> toCartItemDto(item, policy, offerNames))
                 .collect(Collectors.toList());
     }
 

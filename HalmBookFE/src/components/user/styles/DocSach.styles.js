@@ -258,4 +258,44 @@ export const pageStyles = `
         border-color: rgba(212, 175, 55, 0.5);
         color: #D4AF37;
     }
+
+    /* Selectable transparent PDF Text Layer over Canvas */
+    .halm-pdf-page-wrap {
+        position: relative;
+        display: inline-block;
+        line-height: 0;
+    }
+    .halm-text-layer {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        opacity: 1;
+        line-height: 1;
+        -webkit-text-size-adjust: none;
+        -moz-text-size-adjust: none;
+        text-size-adjust: none;
+        forced-color-adjust: none;
+        transform-origin: 0 0;
+        z-index: 15;
+        pointer-events: auto;
+    }
+    .halm-text-layer span,
+    .halm-text-layer br {
+        color: transparent !important;
+        position: absolute;
+        white-space: pre;
+        cursor: text;
+        transform-origin: 0% 0%;
+        -webkit-user-select: text !important;
+        user-select: text !important;
+    }
+    .halm-text-layer ::selection {
+        background: rgba(212, 175, 55, 0.38);
+        color: transparent;
+    }
+    .halm-text-layer .halm-pdf-highlight {
+        background: rgba(251, 191, 36, 0.34) !important;
+        border-bottom: 2px solid rgba(217, 119, 6, 0.85);
+        border-radius: 2px;
+    }
 `;

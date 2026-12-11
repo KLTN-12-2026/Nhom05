@@ -93,31 +93,23 @@ export default function BaoCaoAndThongKe() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-shadow">
                 <span className="text-xs uppercase font-extrabold text-slate-400">Tăng Trưởng Doanh Thu</span>
-                <h4 id="statRevenueGrowth" className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1">+24.5%</h4>
-                <p id="statRevenueNote" className="text-xs text-emerald-600 dark:text-emerald-400 font-bold mt-1">
-                  <i className="fa-solid fa-arrow-up"></i> Vượt 12% chỉ tiêu kỳ
-                </p>
+                <h4 id="statRevenueGrowth" className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1">Đang tải dữ liệu…</h4>
+                <p id="statRevenueNote" className="text-xs text-emerald-600 dark:text-emerald-400 font-bold mt-1">Đang tải dữ liệu…</p>
               </div>
               <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-shadow">
                 <span className="text-xs uppercase font-extrabold text-slate-400">Thời Gian Đọc Trung Bình</span>
-                <h4 id="statAvgReadingTime" className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1">42 Phút / Ngày</h4>
-                <p id="statAvgReadingTimeNote" className="text-xs text-blue-600 dark:text-blue-400 font-bold mt-1">
-                  <i className="fa-solid fa-clock"></i> +8.2 phút so với kỳ trước
-                </p>
+                <h4 id="statAvgReadingTime" className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1">Coming soon</h4>
+                <p id="statAvgReadingTimeNote" className="text-xs text-blue-600 dark:text-blue-400 font-bold mt-1">Coming soon</p>
               </div>
               <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-shadow">
                 <span className="text-xs uppercase font-extrabold text-slate-400">Tỷ Lệ Giữ Chân Độc Giả</span>
-                <h4 id="statRetentionRate" className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1">87.3%</h4>
-                <p id="statRetentionRateNote" className="text-xs text-slate-500 dark:text-slate-400 font-bold mt-1">
-                  Mức gắn kết độc giả cao
-                </p>
+                <h4 id="statRetentionRate" className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1">Coming soon</h4>
+                <p id="statRetentionRateNote" className="text-xs text-slate-500 dark:text-slate-400 font-bold mt-1">Coming soon</p>
               </div>
               <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-shadow">
                 <span className="text-xs uppercase font-extrabold text-slate-400">Củ Khoai Lưu Hành</span>
-                <h4 id="statCirculatingPotatoes" className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1">42,500 🥔</h4>
-                <p id="statCirculatingPotatoesNote" className="text-xs text-slate-500 dark:text-slate-400 font-bold mt-1">
-                  Tổng điểm nạp trong hệ thống
-                </p>
+                <h4 id="statCirculatingPotatoes" className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1">Đang tải dữ liệu…</h4>
+                <p id="statCirculatingPotatoesNote" className="text-xs text-slate-500 dark:text-slate-400 font-bold mt-1">Đang tải dữ liệu…</p>
               </div>
             </div>
 
@@ -131,7 +123,7 @@ export default function BaoCaoAndThongKe() {
                       <i className="fa-solid fa-chart-area text-blue-600"></i>
                       <span>Tăng Trưởng Dòng Tiền & Doanh Số Nạp</span>
                     </h3>
-                    <p className="text-xs text-slate-400">Đơn vị: Triệu VNĐ theo từng mốc thời gian</p>
+                    <p className="text-xs text-slate-400">Doanh thu đã duyệt theo từng mốc. Chi phí/lợi nhuận: Coming soon.</p>
                   </div>
                 </div>
                 <div className="h-64 sm:h-72 w-full">
@@ -147,7 +139,7 @@ export default function BaoCaoAndThongKe() {
                       <i className="fa-solid fa-chart-column text-indigo-500"></i>
                       <span>Số Lượng Gói Khoai Tây Nạp Theo Kỳ</span>
                     </h3>
-                    <p className="text-xs text-slate-400">Đơn vị: Lượt nạp (So sánh Gói Khởi Động vs VIP vs Đại Gia)</p>
+                    <p className="text-xs text-slate-400">Lượt nạp đã duyệt theo ba mức: đến 50k, trên 50k đến 200k, trên 200k.</p>
                   </div>
                 </div>
                 <div className="h-64 sm:h-72 w-full">

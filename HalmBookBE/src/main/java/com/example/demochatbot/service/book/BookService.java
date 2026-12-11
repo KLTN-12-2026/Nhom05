@@ -24,6 +24,10 @@ public interface BookService {
 
     Page<BookBasicDto> findAllBasicBooks(Pageable pageable);
 
+    Page<BookBasicDto> findPublishedBasicBooks(Pageable pageable);
+
+    Page<Book> findPublishedBooks(Pageable pageable);
+
     String getBookReadUrl(String bookId);
 
     Boolean saveCloudinaryInfo(String bookId, CloudinaryResultDto dto);
