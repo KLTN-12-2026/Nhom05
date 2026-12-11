@@ -1,3 +1,4 @@
+import { getLibraryTheme } from './libraryTheme';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BookOpen, Check, ChevronDown, Clock, Infinity as InfinityIcon, RefreshCw } from 'lucide-react-native';
@@ -440,9 +441,9 @@ export default function RentBookModal({
       ? 20
       : 0;
 
-  const { subtotalKhoai, totalKhoai, savingsKhoai, allPricesValid } = useMemo(() => {
+  const { totalKhoai, savingsKhoai, allPricesValid } = useMemo(() => {
     if (!policy || selectedItems.length === 0) {
-      return { subtotalKhoai: 0, totalKhoai: 0, savingsKhoai: 0, allPricesValid: Boolean(policy) };
+      return { totalKhoai: 0, savingsKhoai: 0, allPricesValid: Boolean(policy) };
     }
     let sub = 0;
     let netSum = 0;
@@ -462,15 +463,11 @@ export default function RentBookModal({
     const finalTotal = Math.max(0, Math.round(netSum));
     const savings = Math.max(0, sub - finalTotal);
     return {
-      subtotalKhoai: sub,
       totalKhoai: finalTotal,
       savingsKhoai: savings,
       allPricesValid: valid,
     };
   }, [policy, selectedItems, getItemPriceKhoai, activeDiscountPercent]);
-
-  const insufficientBalance =
-    walletBalance !== null && selectedCount > 0 && allPricesValid && totalKhoai > walletBalance;
 
   const canConfirm =
     !loading &&
@@ -965,31 +962,13 @@ export default function RentBookModal({
               <Text style={styles.summaryCount}>
                 Đã chọn <Text style={styles.summaryCountStrong}>{selectedCount}</Text> cuốn
               </Text>
-              <View style={styles.summaryPriceRow}>
-                <Text style={styles.summaryTotal}>
-                  {policy && allPricesValid ? `${totalKhoai} Khoai 🥔` : '-- Khoai'}
-                </Text>
-                {savingsKhoai > 0 && (
-                  <Text style={styles.summarySubtotalStrike}>{subtotalKhoai} Khoai</Text>
-                )}
-              </View>
+              <Text style={styles.summaryTotal}>
+                {policy && allPricesValid ? `${totalKhoai} khoai` : '-- khoai'}
+              </Text>
               {savingsKhoai > 0 && (
                 <Text style={styles.savingsMutedText} numberOfLines={1}>
-                  Bạn vừa tiết kiệm được {savingsKhoai} khoai 🎉
+                  Bạn vừa tiết kiệm được {savingsKhoai} khoai
                 </Text>
-              )}
-              {insufficientBalance && (
-                <TouchableOpacity
-                  onPress={() => {
-                    onClose();
-                    onTopUpKhoai();
-                  }}
-                  activeOpacity={0.75}
-                >
-                  <Text style={styles.insufficientText} numberOfLines={1}>
-                    Số dư chưa đủ · Nạp thêm Khoai ›
-                  </Text>
-                </TouchableOpacity>
               )}
             </View>
 
@@ -1021,6 +1000,7 @@ export default function RentBookModal({
 }
 
 function createStyles(isDarkMode: boolean) {
+  const palette = getLibraryTheme(isDarkMode);
   return StyleSheet.create({
     overlay: {
       flex: 1,
@@ -1029,7 +1009,7 @@ function createStyles(isDarkMode: boolean) {
     },
     sheet: {
       width: '100%',
-      backgroundColor: isDarkMode ? '#181A20' : '#ffffff',
+      backgroundColor: palette.surface,
       borderTopLeftRadius: 24,
       borderTopRightRadius: 24,
       borderTopWidth: 1,
@@ -1065,7 +1045,7 @@ function createStyles(isDarkMode: boolean) {
     sheetTitle: {
       fontSize: 18,
       fontWeight: '800',
-      color: isDarkMode ? '#FAF7F0' : '#0F172A',
+      color: palette.text,
     },
     headerWalletBadge: {
       flexDirection: 'row',
@@ -1086,7 +1066,7 @@ function createStyles(isDarkMode: boolean) {
     walletHeaderValue: {
       fontSize: 13,
       fontWeight: '800',
-      color: isDarkMode ? '#F3DA7A' : '#9A5A16',
+      color: palette.warning,
     },
 
     centerStateBox: {
@@ -1099,13 +1079,13 @@ function createStyles(isDarkMode: boolean) {
     errorStateTitle: {
       fontSize: 15,
       fontWeight: '800',
-      color: isDarkMode ? '#FAF7F0' : '#0F172A',
+      color: palette.text,
       textAlign: 'center',
     },
     centerStateText: {
       fontSize: 13.5,
       lineHeight: 19,
-      color: isDarkMode ? '#A39F99' : '#64748B',
+      color: palette.secondary,
       textAlign: 'center',
     },
     retryBtn: {
@@ -1116,12 +1096,12 @@ function createStyles(isDarkMode: boolean) {
       paddingHorizontal: 16,
       paddingVertical: 10,
       borderRadius: 10,
-      backgroundColor: isDarkMode ? '#D4AF37' : '#387367',
+      backgroundColor: palette.accentFill,
     },
     retryBtnText: {
       fontSize: 13.5,
       fontWeight: '800',
-      color: isDarkMode ? '#111210' : '#ffffff',
+      color: palette.onAccent,
     },
 
     listScroll: {
@@ -1185,8 +1165,8 @@ function createStyles(isDarkMode: boolean) {
       justifyContent: 'center',
     },
     checkboxChecked: {
-      backgroundColor: isDarkMode ? '#D4AF37' : '#387367',
-      borderColor: isDarkMode ? '#D4AF37' : '#387367',
+      backgroundColor: palette.accentFill,
+      borderColor: palette.accent,
     },
     coverThumb: {
       width: 44,
@@ -1214,14 +1194,14 @@ function createStyles(isDarkMode: boolean) {
       fontSize: 14.5,
       fontWeight: '700',
       lineHeight: 19,
-      color: isDarkMode ? '#FAF7F0' : '#0F172A',
+      color: palette.text,
     },
     bookTitleMuted: {
       color: isDarkMode ? '#C8C3B8' : '#334155',
     },
     bookAuthor: {
       fontSize: 12.5,
-      color: isDarkMode ? '#A39F99' : '#64748B',
+      color: palette.secondary,
     },
     bookSubtitleRow: {
       flexDirection: 'row',
@@ -1231,7 +1211,7 @@ function createStyles(isDarkMode: boolean) {
     bookContextText: {
       fontSize: 11.5,
       fontWeight: '600',
-      color: isDarkMode ? '#D4AF37' : '#387367',
+      color: palette.accent,
     },
     priceCol: {
       alignItems: 'flex-end',
@@ -1241,7 +1221,7 @@ function createStyles(isDarkMode: boolean) {
     itemPriceText: {
       fontSize: 16,
       fontWeight: '800',
-      color: isDarkMode ? '#F3DA7A' : '#9A5A16',
+      color: palette.warning,
     },
     itemPriceMuted: {
       color: isDarkMode ? '#8A8780' : '#94A3B8',
@@ -1249,7 +1229,7 @@ function createStyles(isDarkMode: boolean) {
     itemPriceUnit: {
       fontSize: 11,
       fontWeight: '600',
-      color: isDarkMode ? '#A39F99' : '#64748B',
+      color: palette.secondary,
     },
 
     bookControlsContainer: {
@@ -1272,7 +1252,7 @@ function createStyles(isDarkMode: boolean) {
     controlLabel: {
       fontSize: 11,
       fontWeight: '700',
-      color: isDarkMode ? '#A39F99' : '#64748B',
+      color: palette.secondary,
       textTransform: 'uppercase',
       letterSpacing: 0.3,
     },
@@ -1284,13 +1264,13 @@ function createStyles(isDarkMode: boolean) {
       paddingVertical: 9,
       borderRadius: 10,
       borderWidth: 1,
-      borderColor: isDarkMode ? '#333946' : '#CBD5E1',
-      backgroundColor: isDarkMode ? '#171A21' : '#FFFFFF',
+      borderColor: palette.border,
+      backgroundColor: palette.surface,
       gap: 6,
     },
     dropdownTriggerActive: {
-      borderColor: isDarkMode ? '#D4AF37' : '#387367',
-      backgroundColor: isDarkMode ? '#222631' : '#F4F9F7',
+      borderColor: palette.accent,
+      backgroundColor: palette.accentTint,
     },
     dropdownTriggerDisabled: {
       opacity: 0.6,
@@ -1315,7 +1295,7 @@ function createStyles(isDarkMode: boolean) {
       borderRadius: 12,
       borderWidth: 1,
       borderColor: isDarkMode ? '#333946' : '#E2E8F0',
-      backgroundColor: isDarkMode ? '#171A21' : '#FFFFFF',
+      backgroundColor: palette.surface,
       gap: 6,
     },
     dropdownMenuItem: {
@@ -1347,13 +1327,13 @@ function createStyles(isDarkMode: boolean) {
       justifyContent: 'center',
     },
     radioCircleActive: {
-      borderColor: isDarkMode ? '#D4AF37' : '#387367',
+      borderColor: palette.accent,
     },
     radioDot: {
       width: 8,
       height: 8,
       borderRadius: 4,
-      backgroundColor: isDarkMode ? '#D4AF37' : '#387367',
+      backgroundColor: palette.accentFill,
     },
     dropdownMenuItemTitle: {
       fontSize: 12.5,
@@ -1362,7 +1342,7 @@ function createStyles(isDarkMode: boolean) {
     },
     dropdownMenuItemTitleActive: {
       fontWeight: '800',
-      color: isDarkMode ? '#FAF7F0' : '#0F172A',
+      color: palette.text,
     },
     dropdownMenuItemSub: {
       fontSize: 10.5,
@@ -1372,10 +1352,10 @@ function createStyles(isDarkMode: boolean) {
     dropdownMenuItemPrice: {
       fontSize: 12,
       fontWeight: '700',
-      color: isDarkMode ? '#A39F99' : '#64748B',
+      color: palette.secondary,
     },
     dropdownMenuItemPriceActive: {
-      color: isDarkMode ? '#F3DA7A' : '#9A5A16',
+      color: palette.warning,
     },
     badgeDiscount: {
       paddingHorizontal: 6,
@@ -1397,7 +1377,7 @@ function createStyles(isDarkMode: boolean) {
     voucherInputSectionTitle: {
       fontSize: 11,
       fontWeight: '700',
-      color: isDarkMode ? '#A39F99' : '#64748B',
+      color: palette.secondary,
       marginBottom: 2,
     },
     voucherInputRow: {
@@ -1411,16 +1391,16 @@ function createStyles(isDarkMode: boolean) {
       paddingHorizontal: 10,
       borderRadius: 8,
       borderWidth: 1,
-      borderColor: isDarkMode ? '#333946' : '#CBD5E1',
+      borderColor: palette.border,
       backgroundColor: isDarkMode ? '#12141A' : '#F8FAFC',
       fontSize: 12,
-      color: isDarkMode ? '#FAF7F0' : '#0F172A',
+      color: palette.text,
     },
     voucherApplyBtn: {
       height: 36,
       paddingHorizontal: 12,
       borderRadius: 8,
-      backgroundColor: isDarkMode ? '#D4AF37' : '#387367',
+      backgroundColor: palette.accentFill,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -1430,7 +1410,7 @@ function createStyles(isDarkMode: boolean) {
     voucherApplyBtnText: {
       fontSize: 12,
       fontWeight: '800',
-      color: isDarkMode ? '#111210' : '#ffffff',
+      color: palette.onAccent,
     },
     activeCustomVoucherRow: {
       flexDirection: 'row',
@@ -1471,12 +1451,12 @@ function createStyles(isDarkMode: boolean) {
       paddingHorizontal: 10,
       paddingVertical: 6,
       borderRadius: 8,
-      backgroundColor: isDarkMode ? '#D4AF37' : '#387367',
+      backgroundColor: palette.accentFill,
     },
     topUpInlineText: {
       fontSize: 12,
       fontWeight: '800',
-      color: isDarkMode ? '#111210' : '#ffffff',
+      color: palette.onAccent,
     },
 
     footerBar: {
@@ -1486,7 +1466,7 @@ function createStyles(isDarkMode: boolean) {
       gap: 12,
       paddingHorizontal: 16,
       paddingTop: 12,
-      backgroundColor: isDarkMode ? '#1D2028' : '#ffffff',
+      backgroundColor: palette.surface,
       borderTopWidth: 1,
       borderTopColor: isDarkMode ? '#2B303B' : '#E2E8F0',
     },
@@ -1496,39 +1476,23 @@ function createStyles(isDarkMode: boolean) {
     },
     summaryCount: {
       fontSize: 12.5,
-      color: isDarkMode ? '#A39F99' : '#64748B',
+      color: palette.secondary,
     },
     summaryCountStrong: {
       fontWeight: '800',
-      color: isDarkMode ? '#FAF7F0' : '#0F172A',
-    },
-    summaryPriceRow: {
-      flexDirection: 'row',
-      alignItems: 'baseline',
-      gap: 6,
-      marginTop: 2,
+      color: palette.text,
     },
     summaryTotal: {
+      marginTop: 2,
       fontSize: 18,
       fontWeight: '900',
-      color: isDarkMode ? '#F3DA7A' : '#9A5A16',
-    },
-    summarySubtotalStrike: {
-      fontSize: 12.5,
-      color: isDarkMode ? '#8A8780' : '#94A3B8',
-      textDecorationLine: 'line-through',
+      color: palette.warning,
     },
     savingsMutedText: {
       fontSize: 11.5,
       fontWeight: '600',
       color: isDarkMode ? '#86EFAC' : '#16A34A',
       opacity: 0.85,
-      marginTop: 2,
-    },
-    insufficientText: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: isDarkMode ? '#FBBF24' : '#D97706',
       marginTop: 2,
     },
     confirmBtn: {
@@ -1538,10 +1502,10 @@ function createStyles(isDarkMode: boolean) {
       borderRadius: 12,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: isDarkMode ? '#D4AF37' : '#387367',
+      backgroundColor: palette.accentFill,
       borderWidth: 1,
       borderColor: isDarkMode ? '#E5C65C' : '#2D5F55',
-      shadowColor: isDarkMode ? '#D4AF37' : '#387367',
+      shadowColor: palette.accent,
       shadowOffset: { width: 0, height: 3 },
       shadowOpacity: 0.28,
       shadowRadius: 6,
@@ -1558,7 +1522,7 @@ function createStyles(isDarkMode: boolean) {
     confirmBtnText: {
       fontSize: 14.5,
       fontWeight: '800',
-      color: isDarkMode ? '#111210' : '#ffffff',
+      color: palette.onAccent,
     },
   });
 }

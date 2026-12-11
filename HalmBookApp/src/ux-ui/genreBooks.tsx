@@ -1,3 +1,5 @@
+import { getLibraryTheme } from './libraryTheme';
+import { CosmicBackground } from './CosmicBackground';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { ComponentRef, useEffect, useRef, useState } from 'react';
@@ -43,9 +45,10 @@ export default function GenreBooksScreen({ genre }: { genre?: GenreBooksParams }
   const [gridWidth, setGridWidth] = useState(0);
   const categoryId = genre?.categoryId;
   const validGenre = Number.isInteger(categoryId) && Number(categoryId) > 0;
-  const textColor = isDarkMode ? '#F5F1E8' : '#242321';
-  const mutedColor = isDarkMode ? '#B4B9C4' : '#77716A';
-  const accent = isDarkMode ? '#D8B36A' : '#8B4A3C';
+  const colors = getLibraryTheme(isDarkMode);
+  const textColor = colors.text;
+  const mutedColor = colors.secondary;
+  const accent = colors.accent;
 
   useEffect(() => {
     if (!validGenre) return;
@@ -109,10 +112,11 @@ export default function GenreBooksScreen({ genre }: { genre?: GenreBooksParams }
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.container, {
-      backgroundColor: isDarkMode ? '#101319' : '#FFFFFF',
+      backgroundColor: colors.page,
       paddingBottom: insets.bottom,
     }]}>
       <StatusBar style={isDarkMode ? 'light' : 'dark'} />
+      <CosmicBackground visible={isDarkMode} />
       <View style={styles.header}>
         <TouchableOpacity onPress={goBack} style={styles.back} accessibilityRole="button" accessibilityLabel={lang === 'en' ? 'Go back' : 'Quay lại'}>
           <Ionicons name="arrow-back" size={23} color={textColor} />
@@ -147,7 +151,7 @@ export default function GenreBooksScreen({ genre }: { genre?: GenreBooksParams }
                   <View key={row[0].id} style={styles.bookRow}>
                     {row.map((book) => (
                       <TouchableOpacity key={book.id} style={[styles.card, { width: cardWidth }]} activeOpacity={0.88} onPress={() => navigate('bookDetail', book)} accessibilityRole="button" accessibilityLabel={book.title}>
-                        <View style={[styles.cover, { backgroundColor: isDarkMode ? '#2B303B' : '#F2EFE9', borderColor: isDarkMode ? '#3D4452' : '#E8E4DC' }]}>
+                        <View style={[styles.cover, { backgroundColor: colors.inset, borderColor: colors.border }]}>
                           <Image source={getBookCoverSource(book.id, book.img_url)} style={StyleSheet.absoluteFill} resizeMode="cover" />
                         </View>
                         <Text style={[styles.bookTitle, { color: textColor }]} numberOfLines={2}>{book.title}</Text>
@@ -173,8 +177,8 @@ export default function GenreBooksScreen({ genre }: { genre?: GenreBooksParams }
                 <TouchableOpacity key={`${index}-${target}`} onPress={() => changePage(target)} disabled={disabled} accessibilityRole="button"
                   accessibilityLabel={previous ? (lang === 'en' ? 'Previous page' : 'Trang trước') : next ? (lang === 'en' ? 'Next page' : 'Trang sau') : `${lang === 'en' ? 'Page' : 'Trang'} ${target + 1}`}
                   accessibilityState={{ disabled, selected }}
-                  style={[styles.pageButton, { borderColor: accent, backgroundColor: selected ? accent : 'transparent', opacity: disabled ? 0.35 : 1 }]}>
-                  {previous || next ? <Ionicons name={previous ? 'chevron-back' : 'chevron-forward'} size={18} color={accent} /> : <Text style={{ color: selected ? (isDarkMode ? '#101319' : '#FFFFFF') : accent }}>{target + 1}</Text>}
+                  style={[styles.pageButton, { borderColor: accent, backgroundColor: selected ? colors.accentFill : colors.surface, opacity: disabled ? 0.35 : 1 }]}>
+                  {previous || next ? <Ionicons name={previous ? 'chevron-back' : 'chevron-forward'} size={18} color={accent} /> : <Text style={{ color: selected ? colors.onAccent : accent }}>{target + 1}</Text>}
                 </TouchableOpacity>
               );
             })}

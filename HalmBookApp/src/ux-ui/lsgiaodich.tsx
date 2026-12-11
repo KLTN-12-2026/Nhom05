@@ -1,3 +1,5 @@
+import { getLibraryTheme } from './libraryTheme';
+import { CosmicBackground } from './CosmicBackground';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
@@ -493,23 +495,24 @@ export default function HalmBookHistory() {
   const { navigate, goBack, isDarkMode, isLoggedIn, lang } = useAppNavigation();
   const t = COPY[lang] || COPY.vi;
 
+  const theme = getLibraryTheme(isDarkMode);
   const palette = useMemo(
     () => ({
-      screenBg: isDarkMode ? '#101319' : '#F4F5F7',
-      cardBg: isDarkMode ? '#1B1F28' : '#FFFFFF',
-      subtleBg: isDarkMode ? '#232833' : '#F4F5F7',
-      border: isDarkMode ? '#2E3440' : '#E5E7EB',
-      divider: isDarkMode ? '#262C37' : '#F1F3F5',
-      textPrimary: isDarkMode ? '#F5F1E8' : '#111827',
-      textSecondary: isDarkMode ? '#A7ABB5' : '#6B7280',
-      textMuted: isDarkMode ? '#7C8290' : '#9CA3AF',
-      accent: isDarkMode ? '#34D399' : '#2F6B5F',
-      accentSoftBg: isDarkMode ? '#1F2F2B' : '#EFF4F2',
-      accentSoftBorder: isDarkMode ? '#2D4A43' : '#D1DFDA',
-      positive: isDarkMode ? '#34D399' : '#2F6B5F',
-      negative: isDarkMode ? '#F87171' : '#DC2626',
+      screenBg: theme.page,
+      cardBg: theme.surface,
+      subtleBg: theme.inset,
+      border: theme.border,
+      divider: theme.border,
+      textPrimary: theme.text,
+      textSecondary: theme.secondary,
+      textMuted: theme.secondary,
+      accent: theme.accent,
+      accentSoftBg: theme.accentTint,
+      accentSoftBorder: theme.accentBorder,
+      positive: theme.accent,
+      negative: theme.danger,
     }),
-    [isDarkMode]
+    [theme]
   );
 
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
@@ -832,6 +835,7 @@ export default function HalmBookHistory() {
   return (
     <View style={[styles.container, { backgroundColor: palette.screenBg }]}>
       <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
+      <CosmicBackground visible={isDarkMode} />
 
       <ScrollView
         style={styles.scrollView}

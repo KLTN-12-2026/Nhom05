@@ -30,6 +30,34 @@ import static org.mockito.Mockito.*;
 class AdminAccessLifecycleTests {
     @AfterEach void cleanup() { SecurityContextHolder.clearContext(); }
 
+    @Test void legacyRentalServesItsOriginalAndMissingBooksNeverServeTheSample() throws Exception {
+        HomeController home = new HomeController();
+        CustomerService customer = mock(CustomerService.class);
+        OrderService orders = mock(OrderService.class);
+        BookService books = mock(BookService.class);
+        ReflectionTestUtils.setField(home, "customerService", customer);
+        ReflectionTestUtils.setField(home, "orderService", orders);
+        ReflectionTestUtils.setField(home, "bookService", books);
+        assertEquals(401, home.getBookContent("PS005").getStatusCode().value());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("reader", "", List.of()));
+        when(customer.getCurrentAccountId()).thenReturn(1);
+        when(orders.checkBookAccess(eq(1), anyString())).thenReturn(true);
+        for (String id : List.of("PS005", "missing")) {
+            Book book = new Book(); book.setBook_id(id); book.setFileFormat("EPUB");
+            book.setPdf_url("/api/books/" + id + "/content");
+            when(books.findBookById(id)).thenReturn(book);
+        }
+        var response = home.getBookContent("PS005");
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals("application/epub+zip", response.getHeaders().getContentType().toString());
+        var original = assertInstanceOf(org.springframework.core.io.Resource.class, response.getBody());
+        assertEquals("PS005.epub", original.getFilename());
+        try (var stream = original.getInputStream()) {
+            assertArrayEquals(new byte[] {'P', 'K', 3, 4}, stream.readNBytes(4));
+        }
+        assertEquals(404, home.getBookContent("missing").getStatusCode().value());
+    }
+
     @Test void adminLockBlocksTheExistingJwtAndUnlockAllowsANewRequest() throws Exception {
         Account account = new Account(); account.setUsername("reader"); account.setStatus("ACTIVE");
         Customer customer = new Customer(); customer.setAccount(account);

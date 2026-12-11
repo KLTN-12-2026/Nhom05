@@ -1,3 +1,4 @@
+import { getLibraryTheme } from './libraryTheme';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,6 +9,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  useWindowDimensions,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -16,6 +18,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppNavigation } from './navigation';
+import { DarkModeBackgroundEffects } from './trangchu';
 import { notificationDestination } from './notificationDestination';
 import {
   AppNotification,
@@ -31,6 +34,7 @@ import {
 interface TypeConfig {
   icon: keyof typeof Ionicons.glyphMap;
   color: string;
+  darkColor: string;
   lightBg: string;
   darkBg: string;
   label: string;
@@ -40,65 +44,73 @@ interface TypeConfig {
 const TYPE_CONFIGS: Record<NotificationType, TypeConfig> = {
   rent: {
     icon: 'book',
-    color: '#10B981',
-    lightBg: '#ECFDF5',
-    darkBg: 'rgba(16, 185, 129, 0.16)',
+    color: '#35695F',
+    darkColor: '#8FC3B5',
+    lightBg: '#E4EFEA',
+    darkBg: '#293A34',
     label: 'Thuê sách',
     en: 'Book Rental',
   },
   expiring: {
     icon: 'hourglass',
-    color: '#EF4444',
-    lightBg: '#FFF1F2',
-    darkBg: 'rgba(239, 68, 68, 0.16)',
+    color: '#9C473A',
+    darkColor: '#F4AB96',
+    lightBg: '#F7E8E3',
+    darkBg: '#422D28',
     label: 'Sắp hết hạn',
     en: 'Expiring Soon',
   },
   potato_reward: {
     icon: 'sparkles',
-    color: '#F59E0B',
-    lightBg: '#FFFBEB',
-    darkBg: 'rgba(245, 158, 11, 0.16)',
+    color: '#89631F',
+    darkColor: '#E5B966',
+    lightBg: '#F4EDD9',
+    darkBg: '#393125',
     label: 'Thưởng Khoai',
     en: 'Khoai Reward',
   },
   potato_purchase: {
     icon: 'wallet',
-    color: '#0284C7',
-    lightBg: '#F0F9FF',
-    darkBg: 'rgba(2, 132, 199, 0.16)',
+    color: '#35695F',
+    darkColor: '#8FC3B5',
+    lightBg: '#E4EFEA',
+    darkBg: '#293A34',
     label: 'Nạp Khoai',
     en: 'Khoai Top-up',
   },
   gift_received: {
     icon: 'gift',
-    color: '#EC4899',
-    lightBg: '#FDF2F8',
-    darkBg: 'rgba(236, 72, 153, 0.16)',
+    color: '#8B4A3C',
+    darkColor: '#E5AA99',
+    lightBg: '#F4E7E1',
+    darkBg: '#402F2A',
     label: 'Nhận sách',
     en: 'Gift Received',
   },
   gift_sent: {
     icon: 'paper-plane',
-    color: '#8B5CF6',
-    lightBg: '#F5F3FF',
-    darkBg: 'rgba(139, 92, 246, 0.16)',
+    color: '#8B4A3C',
+    darkColor: '#E5AA99',
+    lightBg: '#F4E7E1',
+    darkBg: '#402F2A',
     label: 'Tặng sách',
     en: 'Gift Sent',
   },
   tier_upgrade: {
     icon: 'ribbon',
-    color: '#D97706',
-    lightBg: '#FEFCE8',
-    darkBg: 'rgba(217, 119, 6, 0.16)',
+    color: '#89631F',
+    darkColor: '#E5B966',
+    lightBg: '#F4EDD9',
+    darkBg: '#393125',
     label: 'Thăng hạng',
     en: 'Membership',
   },
   system: {
     icon: 'notifications',
-    color: '#64748B',
-    lightBg: '#F8FAFC',
-    darkBg: 'rgba(100, 116, 139, 0.16)',
+    color: '#615D57',
+    darkColor: '#BDB8AF',
+    lightBg: '#EAE6DF',
+    darkBg: '#34322F',
     label: 'Hệ thống',
     en: 'System',
   },
@@ -140,6 +152,7 @@ function getRelativeDateLabel(timestamp: number, isEn: boolean): string {
 
 export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
   const { navigate, isDarkMode, lang, isLoggedIn } = useAppNavigation();
+  const { width, height } = useWindowDimensions();
   const en = lang === 'en';
 
   const [items, setItems] = useState<AppNotification[]>([]);
@@ -154,6 +167,7 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
   const loadVersion = useRef(0);
 
   // Palettes designed with reading app aesthetics - Cohesive with HalmBook brand theme
+  const palette = getLibraryTheme(isDarkMode);
   const colors = useMemo(() => {
     if (isDarkMode) {
       return {
@@ -164,14 +178,14 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
         text: '#F7F5F0',
         textMuted: '#A39F99',
         textDim: '#6E6A63',
-        brand: '#E5A93C',
-        brandLight: '#FBBF24',
-        brandAccent: '#E5A93C',
+        brand: palette.accent,
+        brandLight: palette.accent,
+        brandAccent: palette.accent,
         bannerBg: '#242321',
         bannerBorder: '#383633',
         bannerText: '#A39F99',
         badgeBg: '#2E2B28',
-        unreadDot: '#E5A93C',
+        unreadDot: palette.accent,
         danger: '#EF4444',
       };
     }
@@ -179,21 +193,21 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
       bg: '#F7F5F0', // Warm paper parchment
       card: '#FFFFFF',
       cardBorder: '#E6E1D8',
-      cardHover: '#EFEBE3',
+      cardHover: '#EAE6DF',
       text: '#242321', // Deep book ink
       textMuted: '#85817A', // Warm gray
       textDim: '#9E9A92',
-      brand: '#8B4A3C', // Signature terracotta book wine
-      brandLight: '#A65B4C',
-      brandAccent: '#D97706',
+      brand: palette.accent,
+      brandLight: '#35695F',
+      brandAccent: '#35695F',
       bannerBg: '#FFFFFF',
       bannerBorder: '#E6E1D8',
       bannerText: '#85817A',
-      badgeBg: '#EFEBE3',
-      unreadDot: '#D97706',
+      badgeBg: '#EAE6DF',
+      unreadDot: '#35695F',
       danger: '#DC2626',
     };
-  }, [isDarkMode]);
+  }, [isDarkMode, palette]);
 
   const loadData = useCallback(
     async (isManualRefresh = false) => {
@@ -360,8 +374,10 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.container, { backgroundColor: colors.bg }]}>
       <StatusBar style={isDarkMode ? 'light' : 'dark'} />
 
+      {isDarkMode && <DarkModeBackgroundEffects visible={isDarkMode} screenWidth={width} screenHeight={height} />}
+
       {/* Top Header */}
-      <View style={[styles.header, { borderBottomColor: colors.cardBorder, backgroundColor: colors.bg }]}>
+      <View style={[styles.header, { borderBottomColor: colors.cardBorder, backgroundColor: isDarkMode ? 'transparent' : colors.badgeBg }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={en ? 'Back' : 'Quay lại'}
@@ -384,7 +400,7 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                   backgroundColor: unreadCount > 0
                     ? isDarkMode
                       ? 'rgba(229, 169, 60, 0.18)'
-                      : '#FEF3C7'
+                      : '#E0EDE8'
                     : colors.badgeBg,
                   borderColor: unreadCount > 0 ? colors.brandAccent : colors.cardBorder,
                 },
@@ -398,14 +414,11 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
             </View>
             <Text style={[styles.headerTitle, { color: colors.text }]}>{en ? 'Notifications' : 'Thông Báo'}</Text>
             {unreadCount > 0 && (
-              <View style={[styles.headerBadge, { backgroundColor: '#EF4444' }]}>
-                <Text style={styles.headerBadgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
+              <View style={[styles.headerBadge, { backgroundColor: palette.accentFill }]}>
+                <Text style={[styles.headerBadgeText, { color: palette.onAccent }]}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
               </View>
             )}
           </View>
-          <Text style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
-            {en ? 'Reading milestones, book rentals & rewards' : 'Tủ sách thuê, biến động Khoai & ưu đãi đọc sách'}
-          </Text>
         </View>
 
         <View style={styles.headerActions}>
@@ -420,7 +433,7 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                 backgroundColor: unreadCount > 0
                   ? isDarkMode
                     ? 'rgba(229, 169, 60, 0.15)'
-                    : '#FEF3C7'
+                    : '#E0EDE8'
                   : colors.card,
                 borderColor: unreadCount > 0 ? colors.brandAccent + '80' : colors.cardBorder,
                 opacity: unreadCount > 0 ? (pressed ? 0.72 : 1) : 0.4,
@@ -468,7 +481,7 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
               {
                 backgroundColor: isDarkMode
                   ? 'rgba(224, 170, 72, 0.08)'
-                  : 'rgba(184, 123, 36, 0.08)',
+                  : 'rgba(75, 129, 118, 0.08)',
               },
             ]}
             pointerEvents="none"
@@ -482,7 +495,7 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                   backgroundColor: unreadCount > 0
                     ? isDarkMode
                       ? 'rgba(224, 170, 72, 0.16)'
-                      : '#FFF8EB'
+                      : '#EAF1EC'
                     : colors.badgeBg,
                   borderColor: unreadCount > 0 ? colors.brandAccent + '55' : colors.cardBorder,
                 },
@@ -498,12 +511,12 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
               style={[
                 styles.bannerMiniSparkle,
                 {
-                  backgroundColor: isDarkMode ? '#222834' : '#FFFBEB',
-                  borderColor: isDarkMode ? '#3B4252' : '#FDE68A',
+                  backgroundColor: isDarkMode ? '#2D2B28' : '#FFFBEB',
+                  borderColor: isDarkMode ? '#494239' : '#C4D8CF',
                 },
               ]}
             >
-              <Ionicons name="sparkles" size={10} color="#F59E0B" />
+              <Ionicons name="sparkles" size={10} color={colors.brandAccent} />
             </View>
           </View>
 
@@ -516,7 +529,7 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                     backgroundColor: unreadCount > 0
                       ? isDarkMode
                         ? 'rgba(224, 170, 72, 0.16)'
-                        : '#FEF3C7'
+                        : '#E0EDE8'
                       : colors.badgeBg,
                   },
                 ]}
@@ -524,13 +537,13 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                 <View
                   style={[
                     styles.bannerStatDot,
-                    { backgroundColor: unreadCount > 0 ? '#D97706' : '#10B981' },
+                    { backgroundColor: unreadCount > 0 ? colors.unreadDot : colors.textMuted },
                   ]}
                 />
                 <Text
                   style={[
                     styles.bannerStatChipText,
-                    { color: unreadCount > 0 ? (isDarkMode ? '#FBBF24' : '#B45309') : colors.textMuted },
+                    { color: unreadCount > 0 ? (colors.brandAccent) : colors.textMuted },
                   ]}
                 >
                   {unreadCount > 0
@@ -584,8 +597,8 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                   style={({ pressed }) => [
                     styles.tabPill,
                     {
-                      backgroundColor: active ? colors.brand : colors.card,
-                      borderColor: active ? colors.brand : colors.cardBorder,
+                      backgroundColor: active ? palette.accentFill : colors.card,
+                      borderColor: active ? palette.accentFill : colors.cardBorder,
                     },
                     pressed && { opacity: 0.8 },
                   ]}
@@ -593,13 +606,13 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                   <Ionicons
                     name={t.icon}
                     size={14}
-                    color={active ? (isDarkMode ? '#181716' : '#FFFFFF') : colors.textMuted}
+                    color={active ? palette.onAccent : colors.textMuted}
                     style={{ marginRight: 6 }}
                   />
                   <Text
                     style={[
                       styles.tabPillText,
-                      { color: active ? (isDarkMode ? '#181716' : '#FFFFFF') : colors.text, fontWeight: active ? '800' : '500' },
+                      { color: active ? palette.onAccent : colors.text, fontWeight: active ? '800' : '500' },
                     ]}
                   >
                     {t.label}
@@ -608,10 +621,10 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                     <View
                       style={[
                         styles.tabBadge,
-                        { backgroundColor: active ? (isDarkMode ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.28)') : colors.brandAccent },
+                        { backgroundColor: active ? (isDarkMode ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.28)') : palette.accentFill },
                       ]}
                     >
-                      <Text style={[styles.tabBadgeText, { color: active ? (isDarkMode ? '#181716' : '#FFFFFF') : '#FFFFFF' }]}>{t.badge}</Text>
+                      <Text style={[styles.tabBadgeText, { color: active ? palette.onAccent : '#FFFFFF' }]}>{t.badge}</Text>
                     </View>
                   )}
                 </Pressable>
@@ -636,6 +649,7 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
           }
           renderItem={({ item, index }) => {
             const cfg = TYPE_CONFIGS[item.type] || TYPE_CONFIGS.system;
+            const typeColor = isDarkMode ? cfg.darkColor : cfg.color;
             const dateLabel = getRelativeDateLabel(item.timestamp, en);
             const prevItem = filteredItems[index - 1];
             const isFirstOfGroup = !prevItem || getRelativeDateLabel(prevItem.timestamp, en) !== dateLabel;
@@ -662,7 +676,7 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                     {
                       backgroundColor: colors.card,
                       borderColor: !item.isRead ? colors.brandAccent + '75' : colors.cardBorder,
-                      borderLeftColor: !item.isRead ? cfg.color : colors.cardBorder,
+                      borderLeftColor: !item.isRead ? typeColor : colors.cardBorder,
                       borderLeftWidth: !item.isRead ? 4 : 1,
                     },
                     pressed && { backgroundColor: colors.cardHover },
@@ -674,13 +688,13 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                       styles.cardIconWrap,
                       {
                         backgroundColor: isDarkMode ? cfg.darkBg : cfg.lightBg,
-                        borderColor: cfg.color + '30',
+                        borderColor: typeColor + '30',
                       },
                     ]}
                   >
-                    <Ionicons name={cfg.icon} size={22} color={cfg.color} />
+                    <Ionicons name={cfg.icon} size={22} color={typeColor} />
                     {!item.isRead && (
-                      <View style={[styles.cardIconCornerDot, { backgroundColor: cfg.color }]} />
+                      <View style={[styles.cardIconCornerDot, { backgroundColor: typeColor }]} />
                     )}
                   </View>
 
@@ -694,7 +708,7 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                             { backgroundColor: isDarkMode ? cfg.darkBg : cfg.lightBg },
                           ]}
                         >
-                          <Text style={[styles.cardTag, { color: cfg.color }]}>
+                          <Text style={[styles.cardTag, { color: typeColor }]}>
                             {en ? cfg.en : cfg.label}
                           </Text>
                         </View>
@@ -798,15 +812,15 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                       style={[
                         styles.emptyHaloOuter,
                         {
-                          backgroundColor: isDarkMode ? 'rgba(224, 170, 72, 0.1)' : '#FFF9EB',
-                          borderColor: isDarkMode ? 'rgba(224, 170, 72, 0.25)' : '#FDE68A',
+                          backgroundColor: isDarkMode ? 'rgba(224, 170, 72, 0.1)' : '#EAF1EC',
+                          borderColor: isDarkMode ? 'rgba(224, 170, 72, 0.25)' : '#C4D8CF',
                         },
                       ]}
                     >
                       <View
                         style={[
                           styles.emptyIconCircle,
-                          { backgroundColor: isDarkMode ? 'rgba(224, 170, 72, 0.18)' : '#FEF3C7' },
+                          { backgroundColor: isDarkMode ? 'rgba(224, 170, 72, 0.18)' : '#E0EDE8' },
                         ]}
                       >
                         <Ionicons
@@ -821,11 +835,11 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                         styles.emptySparkleBadge,
                         {
                           backgroundColor: colors.card,
-                          borderColor: isDarkMode ? '#3B4252' : '#FDE68A',
+                          borderColor: isDarkMode ? '#494239' : '#C4D8CF',
                         },
                       ]}
                     >
-                      <Ionicons name="sparkles" size={13} color="#F59E0B" />
+                      <Ionicons name="sparkles" size={13} color={colors.brandAccent} />
                     </View>
                     <View
                       style={[
@@ -873,18 +887,18 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                   {!isLoggedIn && (
                     <Pressable
                       onPress={() => navigate('auth')}
-                      style={[styles.primaryActionBtn, { backgroundColor: colors.brand }]}
+                      style={[styles.primaryActionBtn, { backgroundColor: palette.accentFill }]}
                     >
                       <Ionicons
                         name="log-in-outline"
                         size={18}
-                        color={isDarkMode ? '#181716' : '#FFFFFF'}
+                        color={palette.onAccent}
                         style={{ marginRight: 6 }}
                       />
                       <Text
                         style={[
                           styles.primaryActionBtnText,
-                          { color: isDarkMode ? '#181716' : '#FFFFFF' },
+                          { color: palette.onAccent },
                         ]}
                       >
                         {en ? 'Sign in now' : 'Đăng nhập ngay'}
@@ -925,10 +939,11 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                 <View style={styles.modalHeaderRow}>
                   {(() => {
                     const cfg = TYPE_CONFIGS[detailItem.type] || TYPE_CONFIGS.system;
+                    const typeColor = isDarkMode ? cfg.darkColor : cfg.color;
                     return (
                       <View style={[styles.modalBadge, { backgroundColor: isDarkMode ? cfg.darkBg : cfg.lightBg }]}>
-                        <Ionicons name={cfg.icon} size={16} color={cfg.color} style={{ marginRight: 6 }} />
-                        <Text style={[styles.modalBadgeText, { color: cfg.color }]}>
+                        <Ionicons name={cfg.icon} size={16} color={typeColor} style={{ marginRight: 6 }} />
+                        <Text style={[styles.modalBadgeText, { color: typeColor }]}>
                           {en ? cfg.en : cfg.label}
                         </Text>
                       </View>
@@ -983,7 +998,7 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                 <View style={styles.modalActionsWrap}>
                   {(detailItem.link || detailItem.type !== 'system') && <Pressable
                     onPress={handleNavigateRelated}
-                    style={[styles.primaryActionBtn, { backgroundColor: colors.brand, flex: 1 }]}
+                    style={[styles.primaryActionBtn, { backgroundColor: palette.accentFill, flex: 1 }]}
                   >
                     <Ionicons
                       name={
@@ -996,10 +1011,10 @@ export default function ThongBaoScreen({ onBack }: { onBack: () => void }) {
                               : 'arrow-forward-outline'
                       }
                       size={18}
-                      color={isDarkMode ? '#181716' : '#FFFFFF'}
+                      color={palette.onAccent}
                       style={{ marginRight: 6 }}
                     />
-                    <Text style={[styles.primaryActionBtnText, { color: isDarkMode ? '#181716' : '#FFFFFF' }]}>
+                    <Text style={[styles.primaryActionBtnText, { color: palette.onAccent }]}>
                       {detailItem.type === 'rent' || detailItem.type === 'expiring'
                         ? en
                           ? 'Open Bookshelf'
@@ -1157,10 +1172,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 10.5,
     fontWeight: '900',
-  },
-  headerSubtitle: {
-    fontSize: 11,
-    marginTop: 2,
   },
   headerActions: {
     flexDirection: 'row',

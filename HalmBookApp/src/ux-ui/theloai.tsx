@@ -1,3 +1,4 @@
+import { getLibraryTheme } from './libraryTheme';
 import React, { useEffect, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -5,6 +6,7 @@ import {
   ActivityIndicator,
   Image,
   Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -31,6 +33,7 @@ export default function TheLoai() {
   const themeStyles = useAppThemeStyles(styles);
   const [filterVisible, setFilterVisible] = useState(false);
   const { navigate, goBack, isDarkMode, lang } = useAppNavigation();
+  const palette = getLibraryTheme(isDarkMode);
   const insets = useSafeAreaInsets();
   const windowDims = useWindowDimensions();
   
@@ -40,6 +43,21 @@ export default function TheLoai() {
   // States cho bộ lọc
   const [activeGenre, setActiveGenre] = useState('');
   const [activeSort, setActiveSort] = useState<'views' | 'newest' | 'rating'>('views');
+
+  const [draftGenre, setDraftGenre] = useState(activeGenre);
+  const [draftSort, setDraftSort] = useState(activeSort);
+
+  const openFilters = () => {
+    setDraftGenre(activeGenre);
+    setDraftSort(activeSort);
+    setFilterVisible(true);
+  };
+
+  const applyFilters = () => {
+    setActiveGenre(draftGenre);
+    setActiveSort(draftSort);
+    setFilterVisible(false);
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -146,12 +164,12 @@ export default function TheLoai() {
   return (
     <SafeAreaView
       edges={['top', 'left', 'right']}
-      style={[themeStyles.container, { backgroundColor: isDarkMode ? '#101319' : '#FFFFFF' }]}
+      style={[themeStyles.container, { backgroundColor: palette.page }]}
     >
       <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
       {/* HIỆU ỨNG VŨ TRỤ DARK MODE ĐỒNG BỘ TRANG CHỦ */}
       <DarkModeBackgroundEffects visible={isDarkMode} screenWidth={windowDims.width} screenHeight={windowDims.height} />
-      <View style={[themeStyles.header, { backgroundColor: 'transparent' }]}>
+      <View style={[themeStyles.header, { backgroundColor: isDarkMode ? 'transparent' : '#EAE6DF' }]}>
         <TouchableOpacity
           style={themeStyles.headerBack}
           onPress={goBack}
@@ -165,27 +183,27 @@ export default function TheLoai() {
       </View>
 
       {/* Lịch sử lọc hiện tại (Filter Tags) */}
-      <View style={[themeStyles.filterTagsContainer, { backgroundColor: isDarkMode ? 'transparent' : '#FFFFFF' }]}>
+      <View style={themeStyles.filterTagsContainer}>
         <View style={themeStyles.filterSummaryRow}>
           <TouchableOpacity
-            style={[themeStyles.filterTag, themeStyles.summaryChip, { backgroundColor: isDarkMode ? '#232833' : '#F4F1EA', borderColor: isDarkMode ? '#343A45' : '#E6E1D8' }]}
-            onPress={() => setFilterVisible(true)}
+            style={[themeStyles.filterTag, themeStyles.summaryChip, { backgroundColor: palette.inset, borderColor: palette.border }]}
+            onPress={openFilters}
             accessibilityRole="button"
             accessibilityLabel={lang === 'en' ? 'Filter by genre' : 'Lọc theo thể loại'}
           >
-            <Ionicons name="library-outline" size={15} color={isDarkMode ? '#D8B36A' : '#4A7C72'} />
-            <Text style={[themeStyles.filterTagText, { color: isDarkMode ? '#F5F1E8' : '#4A463F' }]} numberOfLines={1}>
+            <Ionicons name="library-outline" size={15} color={palette.accent} />
+            <Text style={[themeStyles.filterTagText, { color: isDarkMode ? '#F5F1E8' : '#242321' }]} numberOfLines={1}>
               {activeGenre || (lang === 'en' ? 'All genres' : 'Thể loại')}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[themeStyles.filterTag, themeStyles.summaryChip, { backgroundColor: isDarkMode ? '#232833' : '#F4F1EA', borderColor: isDarkMode ? '#343A45' : '#E6E1D8' }]}
-            onPress={() => setFilterVisible(true)}
+            style={[themeStyles.filterTag, themeStyles.summaryChip, { backgroundColor: palette.inset, borderColor: palette.border }]}
+            onPress={openFilters}
             accessibilityRole="button"
             accessibilityLabel={lang === 'en' ? `Sort: ${sortLabels[activeSort]}` : `Xếp theo: ${sortLabels[activeSort]}`}
           >
-            <Ionicons name="swap-vertical" size={15} color={isDarkMode ? '#D8B36A' : '#4A7C72'} />
-            <Text style={[themeStyles.filterTagText, { color: isDarkMode ? '#F5F1E8' : '#4A463F' }]} numberOfLines={1}>
+            <Ionicons name="swap-vertical" size={15} color={palette.accent} />
+            <Text style={[themeStyles.filterTagText, { color: isDarkMode ? '#F5F1E8' : '#242321' }]} numberOfLines={1}>
               {sortLabels[activeSort]}
             </Text>
           </TouchableOpacity>
@@ -195,9 +213,9 @@ export default function TheLoai() {
       <ScrollView style={themeStyles.scrollView} contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
 
         {isLoading ? (
-          <ActivityIndicator size="small" color="#5a8b82" style={{ marginTop: 40 }} />
+          <ActivityIndicator size="small" color={isDarkMode ? "#5a8b82" : "#4B8176"} style={{ marginTop: 40 }} />
         ) : books.length === 0 ? (
-          <Text style={[themeStyles.emptyTrending, { color: isDarkMode ? '#A7ABB5' : '#888' }]}>
+          <Text style={[themeStyles.emptyTrending, { color: isDarkMode ? '#A7ABB5' : '#85817A' }]}>
             Không tìm thấy tác phẩm phù hợp
           </Text>
         ) : (
@@ -214,11 +232,11 @@ export default function TheLoai() {
                       style={themeStyles.highlightCard}
                       onPress={() => navigate('bookDetail', n)}
                     >
-                      <View style={themeStyles.highlightCover}>
+                      <View style={[themeStyles.highlightCover, !isDarkMode && { backgroundColor: '#F2EFE9' }]}>
                         {cover ? (
                           <Image source={cover} style={StyleSheet.absoluteFill} resizeMode="cover" />
                         ) : (
-                          <Text style={[themeStyles.mockText, { color: isDarkMode ? '#A7ABB5' : '#666' }]}>Bìa</Text>
+                          <Text style={[themeStyles.mockText, { color: isDarkMode ? '#A7ABB5' : '#85817A' }]}>Bìa</Text>
                         )}
                       </View>
                       <Text style={[themeStyles.highlightTitle, { color: isDarkMode ? '#F5F1E8' : '#242321' }]} numberOfLines={2}>{n.title}</Text>
@@ -236,7 +254,7 @@ export default function TheLoai() {
               <Text style={[themeStyles.sectionTitle, { color: isDarkMode ? '#F5F1E8' : '#242321', paddingHorizontal: 0, marginBottom: 0 }]}>{lang === 'en' ? 'Trending Books' : 'Sách Thịnh Hành'}</Text>
             </View>
             {trendingBooks.length === 0 ? (
-              <Text style={[themeStyles.emptyTrending, { color: isDarkMode ? '#A7ABB5' : '#888' }]}>{lang === 'en' ? 'No trending books in this genre.' : 'Chưa có sách thịnh hành thuộc thể loại này.'}</Text>
+              <Text style={[themeStyles.emptyTrending, { color: isDarkMode ? '#A7ABB5' : '#85817A' }]}>{lang === 'en' ? 'No trending books in this genre.' : 'Chưa có sách thịnh hành thuộc thể loại này.'}</Text>
             ) : (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={themeStyles.trendingList}>
                 {trendingBooks.map((n) => {
@@ -247,11 +265,11 @@ export default function TheLoai() {
                       style={themeStyles.highlightCard}
                       onPress={() => navigate('bookDetail', n)}
                     >
-                      <View style={themeStyles.highlightCover}>
+                      <View style={[themeStyles.highlightCover, !isDarkMode && { backgroundColor: '#F2EFE9' }]}>
                         {cover ? (
                           <Image source={cover} style={StyleSheet.absoluteFill} resizeMode="cover" />
                         ) : (
-                          <Text style={[themeStyles.mockText, { color: isDarkMode ? '#A7ABB5' : '#666' }]}>Bìa</Text>
+                          <Text style={[themeStyles.mockText, { color: isDarkMode ? '#A7ABB5' : '#85817A' }]}>Bìa</Text>
                         )}
                       </View>
                       <Text style={[themeStyles.highlightTitle, { color: isDarkMode ? '#F5F1E8' : '#242321' }]} numberOfLines={2}>{n.title}</Text>
@@ -271,9 +289,15 @@ export default function TheLoai() {
       {/* Modal Popup Lọc Truyện */}
       <Modal visible={filterVisible} animationType="slide" transparent={true} onRequestClose={() => setFilterVisible(false)}>
         <View style={themeStyles.modalOverlay}>
-          <View style={[themeStyles.bottomSheet, { paddingBottom: Math.max(insets.bottom, 8), backgroundColor: isDarkMode ? '#1B1F28' : '#FFFFFF' }]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setFilterVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel={lang === 'en' ? 'Dismiss without applying filters' : 'Đóng mà không áp dụng bộ lọc'}
+          />
+          <View style={[themeStyles.bottomSheet, { paddingBottom: Math.max(insets.bottom, 8), backgroundColor: palette.surface }]}>
             <View style={themeStyles.sheetHandleContainer}>
-              <View style={[themeStyles.sheetHandle, { backgroundColor: isDarkMode ? '#596170' : '#CCC' }]} />
+              <View style={[themeStyles.sheetHandle, { backgroundColor: isDarkMode ? '#596170' : '#CFC8BD' }]} />
             </View>
             
             <Text style={[themeStyles.sheetTitle, { color: isDarkMode ? '#F5F1E8' : '#242321' }]}>{lang === 'en' ? 'Filter Books' : 'Lọc tác phẩm'}</Text>
@@ -287,16 +311,16 @@ export default function TheLoai() {
                     style={[
                       themeStyles.filterChoiceRow,
                       {
-                        borderColor: activeSort === sort ? (isDarkMode ? '#D8B36A' : '#4A7C72') : (isDarkMode ? '#343A45' : '#E6E1D8'),
-                        backgroundColor: activeSort === sort ? (isDarkMode ? '#2C2216' : '#E8F3EF') : (isDarkMode ? '#1B1F28' : '#FFFFFF'),
+                        borderColor: draftSort === sort ? palette.accent : palette.border,
+                        backgroundColor: draftSort === sort ? palette.accentTint : palette.surface,
                       },
                     ]}
-                    onPress={() => setActiveSort(sort)}
+                    onPress={() => setDraftSort(sort)}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: activeSort === sort }}
+                    accessibilityState={{ selected: draftSort === sort }}
                   >
-                    <View style={[themeStyles.radioOuter, { borderColor: activeSort === sort ? (isDarkMode ? '#D8B36A' : '#4A7C72') : (isDarkMode ? '#596170' : '#C7C2B9') }]}>
-                      {activeSort === sort ? <View style={[themeStyles.radioInner, { backgroundColor: isDarkMode ? '#D8B36A' : '#4A7C72' }]} /> : null}
+                    <View style={[themeStyles.radioOuter, { borderColor: draftSort === sort ? palette.accent : (isDarkMode ? '#596170' : '#CFC8BD') }]}>
+                      {draftSort === sort ? <View style={[themeStyles.radioInner, { backgroundColor: palette.accentFill }]} /> : null}
                     </View>
                     <Text style={[themeStyles.filterBtnText, { color: isDarkMode ? '#F5F1E8' : '#242321' }]}>{sortLabels[sort]}</Text>
                   </TouchableOpacity>
@@ -312,27 +336,27 @@ export default function TheLoai() {
                     style={[
                       themeStyles.filterBtn,
                       {
-                        backgroundColor: activeGenre === genre
-                          ? (isDarkMode ? '#2C3B35' : '#4A7C72')
-                          : (isDarkMode ? '#1B1F28' : '#FFFFFF'),
-                        borderColor: activeGenre === genre
-                          ? (isDarkMode ? '#507363' : '#4A7C72')
-                          : (isDarkMode ? '#343A45' : '#D8D2C8'),
+                        backgroundColor: draftGenre === genre
+                          ? (isDarkMode ? '#2C3B35' : '#4B8176')
+                          : palette.surface,
+                        borderColor: draftGenre === genre
+                          ? (isDarkMode ? '#507363' : '#4B8176')
+                          : palette.border,
                       },
                     ]}
-                    onPress={() => setActiveGenre(genre === activeGenre ? '' : genre)}
+                    onPress={() => setDraftGenre(genre === draftGenre ? '' : genre)}
                   >
-                    <Text style={[themeStyles.filterBtnText, { color: activeGenre === genre ? (isDarkMode ? '#F5F1E8' : '#FFFFFF') : (isDarkMode ? '#F5F1E8' : '#4B5563'), fontWeight: activeGenre === genre ? '700' : '400' }]}>
-                      {activeGenre === genre ? '✓ ' : ''}{genre}
+                    <Text style={[themeStyles.filterBtnText, { color: draftGenre === genre ? (isDarkMode ? '#F5F1E8' : '#FFFFFF') : (isDarkMode ? '#F5F1E8' : '#242321'), fontWeight: draftGenre === genre ? '700' : '400' }]}>
+                      {draftGenre === genre ? '✓ ' : ''}{genre}
                     </Text>
                   </TouchableOpacity>
                 ))}
               </View>
             </ScrollView>
 
-            <View style={[themeStyles.sheetActions, { borderTopColor: isDarkMode ? '#343A45' : '#E6E1D8' }]}>
-              <TouchableOpacity style={[themeStyles.confirmBtn, { backgroundColor: isDarkMode ? '#D8B36A' : '#4A7C72' }]} onPress={() => setFilterVisible(false)}>
-                <Text style={[themeStyles.confirmBtnText, { color: isDarkMode ? '#181B22' : '#FFFFFF' }]}>{lang === 'en' ? 'Apply filters' : 'Áp dụng'}</Text>
+            <View style={[themeStyles.sheetActions, { borderTopColor: palette.border }]}>
+              <TouchableOpacity style={[themeStyles.confirmBtn, { backgroundColor: palette.accentFill }]} onPress={applyFilters}>
+                <Text style={[themeStyles.confirmBtnText, { color: palette.onAccent }]}>{lang === 'en' ? 'Apply filters' : 'Áp dụng'}</Text>
               </TouchableOpacity>
             </View>
           </View>

@@ -148,7 +148,7 @@ export interface BookAccessDetail {
 }
 
 export interface EvaluateEligibilityResult {
-  status: 'ELIGIBLE' | 'INSUFFICIENT_PROGRESS' | 'AUTH_REQUIRED' | 'NETWORK_ERROR';
+  status: 'ELIGIBLE' | 'INSUFFICIENT_PROGRESS' | 'UNSUPPORTED_COVERAGE' | 'AUTH_REQUIRED' | 'NETWORK_ERROR';
   canEvaluate: boolean;
   readingPercentage: number;
   requiredPercentage: number;
@@ -385,7 +385,7 @@ export const checkBookAccessDetailApi = async (bookId: string, signal?: AbortSig
 
 /**
  * Kiểm tra tiến độ đọc thực tế và điều kiện đánh giá sách (>= 50%) từ Backend
- * (GET /api/home/books/{bookId}/reading-progress)
+ * (GET /api/app/books/{bookId}/coverage)
  */
 export const checkEvaluateEligibilityApi = async (
   bookId: string,
@@ -418,7 +418,7 @@ export const checkEvaluateEligibilityApi = async (
 
   try {
     const res = await fetchApiWithFallback(
-      `/api/home/books/${encodeURIComponent(bookId.trim())}/reading-progress`,
+      `/api/app/books/${encodeURIComponent(bookId.trim())}/coverage`,
       {
         method: 'GET',
         headers: { Authorization: `Bearer ${token}` },
@@ -433,15 +433,19 @@ export const checkEvaluateEligibilityApi = async (
     if (data.authenticated === false || data.code === 'AUTH_REQUIRED') {
       return baseResult('AUTH_REQUIRED', true, data.message || 'Vui lòng đăng nhập để đánh giá sách.');
     }
+    if (data.total === null && data.readingPercentage === null && data.canEvaluate === false) {
+      return baseResult('UNSUPPORTED_COVERAGE', true, 'Phiên bản sách này chưa hỗ trợ xác nhận tiến độ để đánh giá.');
+    }
 
     const rawPct = Number(data.readingPercentage ?? 0);
+    if (typeof data.canEvaluate !== 'boolean' ||
+        (data.readingPercentage !== null && !Number.isFinite(data.readingPercentage))) {
+      return baseResult('NETWORK_ERROR', false, 'Máy chủ chưa xác nhận được tiến độ đọc.');
+    }
     const readingPercentage = Number.isFinite(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 0;
     const rawReq = Number(data.requiredPercentage ?? 50);
     const requiredPercentage = Number.isFinite(rawReq) && rawReq > 0 ? rawReq : 50;
-    const canEvaluate =
-      typeof data.canEvaluate === 'boolean'
-        ? data.canEvaluate && readingPercentage >= requiredPercentage
-        : readingPercentage >= requiredPercentage;
+    const canEvaluate = data.canEvaluate === true && readingPercentage >= requiredPercentage;
 
     return {
       status: canEvaluate ? 'ELIGIBLE' : 'INSUFFICIENT_PROGRESS',
@@ -677,43 +681,6 @@ const executeCheckout = async (
     };
   }
 };
-
-/**
- * Đồng bộ tiến độ đọc lên Access_Record trong Backend (chạy nền, không chặn UI)
- */
-export const syncReadingProgressApi = async (
-  bookId: string,
-  currentPage: number,
-  totalPages?: number
-): Promise<void> => {
-  if (!bookId || bookId.startsWith('upload') || bookId.startsWith('tmp')) return;
-  const token = await AsyncStorage.getItem('userToken');
-  if (!token) return;
-
-  try {
-    const percentage =
-      totalPages && totalPages > 0
-        ? Math.min(100, Math.round((currentPage / totalPages) * 1000) / 10)
-        : undefined;
-
-    await fetchApiWithFallback(
-      `/api/home/books/${encodeURIComponent(bookId)}/reading-progress`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        data: {
-          currentPage: Math.max(1, currentPage),
-          totalPages: totalPages && totalPages > 0 ? totalPages : undefined,
-          readingPercentage: percentage,
-        },
-        timeout: 4000,
-      }
-    );
-  } catch {
-    // Bỏ qua nếu sách đang đọc thử (chưa có access_record) hoặc thiết bị offline
-  }
-};
-
 
 const activeCheckouts = new Map<string, { identity: string; promise: Promise<RentalActionResult> }>();
 export const checkoutBooksApi = async (

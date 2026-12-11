@@ -21,7 +21,7 @@ export default function ComboOfferRow({
   if (!offers.length) return null;
   return (
     <View style={styles.sectionWrap}>
-      <SectionHeader icon="bookshelf" iconColor={colors.bannerPink} label="Combo sách" textColor={colors.bannerPink} />
+      <SectionHeader icon="bookshelf" iconColor={colors.bannerAccent} label="Combo sách" textColor={colors.textPrimary} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
         {offers.map((offer, index) => (
           <TouchableOpacity

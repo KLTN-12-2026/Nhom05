@@ -282,7 +282,7 @@ public class HomeController {
         ResponseEntity<?> denied = checkReadingPermission(bookId);
         if (denied != null) return denied;
         try {
-            Book book = bookService.findBookById(bookId);
+            BookDto book = bookService.findBookDetailById(bookId);
             if (book == null) {
                 return ResponseEntity.status(HttpStatus.NOT_FOUND)
                         .body(Map.of("message", "Không tìm thấy cuốn sách với mã: " + bookId));

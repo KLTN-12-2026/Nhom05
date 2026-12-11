@@ -67,6 +67,18 @@ public class OfferCartService {
         var quote = pricing.quote(customer, readItems(customer, ids), policy, null);
         Map<String, Object> result = new LinkedHashMap<>(quote.view()); result.put("potatoBalance", customer.getPotatoBalance()); return result;
     }
+    @Transactional
+    public Map<String, Object> quoteSelection(int accountId, List<CheckoutItemRequest> selection, String couponCode, Long revision) {
+        Customer customer = owner(accountId);
+        var policy = policies.checkout(revision);
+        var tier = tiers.calculateAndUpdateCustomerTier(customer);
+        if (tier != null) customer.setMembershipTier(tier);
+        var quote = pricing.quote(customer, selection, policy, Objects.toString(couponCode, ""));
+        // Báo giá chỉ xem trước, kể cả khi phép tính hạng cập nhật khách hàng.
+        org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+        return quote.view();
+    }
+
     @Transactional public Map<String, Object> addOffer(int accountId, String id) {
         Customer customer = owner(accountId); var policy = policies.checkout(null); BookOffer offer = offers.locked(id); Cart cart = cart(customer);
         List<Book> selected = offer.getBookIds().stream().map(bookId -> books.findById(bookId).filter(BookOfferService::published).orElseThrow(() -> BookOfferService.bad("Sách trong ưu đãi không còn khả dụng."))).toList();

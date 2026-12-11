@@ -1,4 +1,8 @@
-import CatalogReader from './CatalogReader';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { Asset } from 'expo-asset';
+import * as MusicFiles from 'expo-file-system/legacy';
+import { readerTracks } from './readerMusic';
+import ReaderDocumentLoader, { ReaderStatus } from './CatalogReader';
 import { useReadingAccess } from './useReadingAccess';
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
@@ -7,6 +11,7 @@ import {
   Animated,
   Dimensions,
   Modal,
+  Pressable,
   ScrollView,
   Share,
   StyleSheet,
@@ -27,8 +32,8 @@ import {
   Bookmark,
   Star,
   Share2,
-  Settings,
   Sun,
+  BookOpen,
   Play,
   Pause,
   SkipBack,
@@ -41,35 +46,40 @@ import {
   Highlighter,
   FileText,
   Languages,
-  Lock,
   Trash2,
 } from 'lucide-react-native';
-import { getBookRealChapters, Chapter } from './bookContentService';
-import { useAppNavigation } from './navigation';
+import { PREVIEW_CHAPTER_LIMIT } from './bookContentService';
+import { useAppNavigation, type BookData } from './navigation';
+import { findReaderChapter, resolveReaderSource, type ReaderDocument, type ReaderPosition } from './readerDocument';
+import { saveReaderPosition } from './readerPositionStore';
+import { useReaderCoverage } from './useReaderCoverage';
+import { mapLines } from './readerCoverage';
+import { useReaderAppearance, type ReaderMode } from './readerAppearance';
+import { ReaderBrightnessSlider, useReaderBrightness } from './readerBrightness';
 import {
-  isPersonalOrLocalBook,
-  syncReadingProgressApi,
-} from './rentalService';
+  addReaderHighlight, createHighlightText, DEFAULT_HIGHLIGHT_COLOR, findHighlightNote, getHighlightNotes,
+  getReaderHighlightColors, indexReaderHighlights,
+  isRangeHighlighted, normalizeReaderHighlights, rangeInParagraph, removeReaderHighlight, saveHighlightNote,
+  type HighlightItem, type TextRange,
+} from './readerHighlights';
+import { readHighlightData, writeHighlightData } from './readerHighlightStorage';
+import { isPersonalOrLocalBook } from './rentalService';
 
 const { width, height } = Dimensions.get('window');
+const NOTE_GUTTER = 20;
+type ParagraphLines = Parameters<typeof mapLines>[2];
+
+function getNoteMarkerTop(lines: ReturnType<typeof mapLines>, end: number, fallback?: ParagraphLines[number]) {
+  const line = lines.find(row => end > row.span[0] && end <= row.span[1]) ?? lines[lines.length - 1] ?? fallback;
+  return line ? Math.max(2, 2 + line.y + (line.height - NOTE_GUTTER) / 2) : 2;
+}
 
 export interface ReaderProps {
   onBack: () => void;
-  book?: any;
+  book?: BookData;
 }
 
-export interface HighlightItem {
-  id: string;
-  chapterIndex: number;
-  chapterTitle: string;
-  paragraphIndex: number;
-  startIndex?: number;
-  endIndex?: number;
-  selectedText: string;
-  note?: string;
-  color?: string; // Mặc định vàng #FFE600
-  createdAt: number;
-}
+export type { HighlightItem } from './readerHighlights';
 
 export interface BookmarkItem {
   id: string;
@@ -190,28 +200,8 @@ const translateSentence = (text: string): string => {
   const trimmed = text.trim();
   if (dictionary[trimmed]) return dictionary[trimmed];
 
-  return `English translation: "${trimmed}"`;
+  return 'Chưa có bản dịch cho đoạn này.';
 };
-
-// Danh sách bài hát đọc sách phong cách Spotify (Minh họa UI tượng trưng)
-interface MusicTrack {
-  id: string;
-  title: string;
-  artist: string;
-  duration: string;
-  category: 'saved' | 'explore';
-}
-
-const INITIAL_SPOTIFY_TRACKS: MusicTrack[] = [
-  { id: '1', title: 'Dương Cầm Đêm Khuya Tĩnh Lặng', artist: 'Tác giả: Yiruma', duration: '3:45', category: 'saved' },
-  { id: '2', title: 'Tiếng Mưa Rào Ban Trưa Dịu Mát', artist: 'Tác giả: Nature Soundscape', duration: '4:12', category: 'saved' },
-  { id: '3', title: 'Suối Rừng & Tiếng Gió Ngàn Reo', artist: 'Tác giả: Dan Gibson', duration: '5:02', category: 'explore' },
-  { id: '4', title: 'Quán Cà Phê Cổ Điển Mùa Đông', artist: 'Tác giả: Lofi Beats', duration: '3:20', category: 'explore' },
-  { id: '5', title: 'Ánh Trăng Mùa Thu Dịu Dàng', artist: 'Tác giả: Claude Debussy', duration: '4:30', category: 'explore' },
-  { id: '6', title: 'Khúc Tĩnh Tâm Thiền Định Bên Trà', artist: 'Tác giả: Kitaro', duration: '4:15', category: 'saved' },
-  { id: '7', title: 'Mây Trắng Bay Về Chân Trời Xa', artist: 'Tác giả: Sungha Jung', duration: '3:50', category: 'explore' },
-  { id: '8', title: 'Đêm Thao Thức Cùng Trang Sách Cũ', artist: 'Tác giả: Ludovico Einaudi', duration: '5:10', category: 'explore' },
-];
 
 // 6 Chủ đề chuẩn xác như hình ảnh (Ảnh 3)
 export interface ReaderTheme {
@@ -351,7 +341,7 @@ function MarqueeText({ text, style }: { text: string; style: any }) {
       animation.start();
       return () => animation.stop();
     }
-  }, [text, textWidth, containerWidth]);
+  }, [text, textWidth, containerWidth, animatedX]);
 
   return (
     <View
@@ -376,116 +366,143 @@ function MarqueeText({ text, style }: { text: string; style: any }) {
 }
 
 export default function ManHinhDoc({ onBack, book }: ReaderProps) {
-  const [isTocOpen, setIsTocOpen] = useState(false);
-  const currentScrollYRef = useRef<number>(0);
-  const insets = useSafeAreaInsets();
-  const { setFooterVisible, isLoggedIn, showLoginAlert } = useAppNavigation();
+  const { isLoggedIn, isDarkMode, setFooterVisible } = useAppNavigation();
+  const personal = isPersonalOrLocalBook(book);
+  const { accessInfo, retryAccess } = useReadingAccess(book?.id ?? '', personal || book?.isTrialMode === true, isLoggedIn);
+  const source = resolveReaderSource(personal, book?.isTrialMode, accessInfo);
 
-  // 1. Luôn ẩn Footer của toàn app khi đọc sách
   useEffect(() => {
     setFooterVisible?.(false);
-    return () => {
-      setFooterVisible?.(true);
-    };
+    return () => setFooterVisible?.(true);
   }, [setFooterVisible]);
 
-  // 2. Dữ liệu chương sách từ tác phẩm thực tế & kiểm tra quyền thuê sách
-  const isPersonalBook = useMemo(() => isPersonalOrLocalBook(book), [book]);
-  const { accessInfo, retryAccess } = useReadingAccess(String(book?.id || ''), isPersonalBook, isLoggedIn);
-  const restoredPosition = useRef('');
-  const chapters = useMemo(() => getBookRealChapters(book), [book]);
-  const [currentChapterIndex, setCurrentChapterIndex] = useState(
-    typeof book?.initialChapterIndex === 'number' ? book.initialChapterIndex : 0
+  if (!book?.id) return <ReaderStatus phase="empty" message="Vui lòng chọn một cuốn sách từ Tủ sách." onBack={onBack} dark={isDarkMode} />;
+  if (source === 'checking' || source === 'denied') {
+    const status = accessInfo.status;
+    const message = status === 'EXPIRED' ? 'Thời hạn đọc đã kết thúc. Vui lòng thuê lại sách.'
+      : status === 'REVOKED' || status === 'REJECTED' ? 'Quyền đọc đã bị thu hồi.'
+      : status === 'NETWORK_ERROR' ? 'Chưa xác minh được quyền đọc. Kiểm tra kết nối và thử lại.'
+      : status === 'GUEST' || status === 'UNAUTHORIZED' ? 'Vui lòng đăng nhập để đọc toàn văn.'
+      : source === 'denied' ? 'Tài khoản chưa có quyền đọc cuốn sách này.' : undefined;
+    return <ReaderStatus phase={source} message={message} onBack={onBack} dark={isDarkMode}
+      onRetry={source === 'denied' && isLoggedIn ? retryAccess : undefined} />;
+  }
+  return (
+    <ReaderDocumentLoader key={JSON.stringify([book.id, source, isLoggedIn])} book={book} source={source}
+      isLoggedIn={isLoggedIn} dark={isDarkMode} onBack={onBack} onAccessDenied={retryAccess}>
+      {session => <ReaderView {...session} onBack={onBack} book={book} />}
+    </ReaderDocumentLoader>
   );
+}
 
-  useEffect(() => {
-    const id = String(book?.id || '');
-    if (!accessInfo.hasAccess || !id || restoredPosition.current === id || chapters.length === 0) return;
-    restoredPosition.current = id;
-    if (typeof book?.initialChapterIndex !== 'number' && accessInfo.currentPage > 1 && accessInfo.currentPage <= chapters.length) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Restore the initial server reading position once per book.
-      setCurrentChapterIndex(accessInfo.currentPage - 1);
-    }
-  }, [accessInfo.hasAccess, accessInfo.currentPage, book?.id, book?.initialChapterIndex, chapters.length]);
+function ReaderView({ onBack, book, document, account, position }: {
+  onBack: () => void;
+  book: BookData;
+  document: ReaderDocument;
+  account: string;
+  position: ReaderPosition;
+}) {
+  const chapterMissing = Boolean(book.initialChapterTitle && !findReaderChapter(document, book.initialChapterTitle));
+  const [isTocOpen, setIsTocOpen] = useState(chapterMissing);
+  const currentScrollYRef = useRef(position.scrollY);
+  const insets = useSafeAreaInsets();
+  const { isLoggedIn, showLoginAlert } = useAppNavigation();
+  const chapters = document.units;
+  const [currentChapterIndex, setCurrentChapterIndex] = useState(position.unitIndex);
+  const { appearance: { fontSize, fontFamilyId, inkColor, themeKey, readerMode }, updateAppearance } = useReaderAppearance();
+  const isContinuous = readerMode === 'continuous';
+  const activeChapter = chapters[currentChapterIndex];
+  const [visibleUnits, setVisibleUnits] = useState(() => ({
+    start: isContinuous ? Math.max(0, position.unitIndex - 1) : position.unitIndex,
+    end: isContinuous ? Math.min(chapters.length - 1, position.unitIndex + 1) : position.unitIndex,
+    generation: 0,
+  }));
+  const unitLayouts = useRef(new Map<number, { y: number; height: number }>());
+  const viewportHeight = useRef(0);
+  const scrollContentHeight = useRef(0);
+  const readingAnchor = useRef(position.unitIndex);
+  const chapterStarts = useMemo(() => new Set(document.chapters.map(chapter => chapter.firstUnitIndex)), [document]);
+  const isTrialRestricted = document.source === 'preview';
+  const canUnlockMore = isTrialRestricted && chapters.length === PREVIEW_CHAPTER_LIMIT;
+  const pendingScroll = useRef<{ unitIndex: number; y: number } | null>({ unitIndex: position.unitIndex, y: position.scrollY });
+  const shouldPersistProgressRef = useRef(!book.startFromBeginning);
+  const pendingPosition = useRef<ReaderPosition | null>(null);
+  const positionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const isTrialRestricted = !isPersonalBook && (!accessInfo.hasAccess || Boolean(book?.isTrialMode));
-  const trialChapterLimit = 3;
-  const shouldPersistProgressRef = useRef(!book?.startFromBeginning);
+  const flushPosition = useCallback(() => {
+    clearTimeout(positionTimer.current);
+    const next = pendingPosition.current;
+    pendingPosition.current = null;
+    if (next) void saveReaderPosition(account, document.source, document.id, next).catch(() => {});
+  }, [account, document.id, document.source]);
+  useEffect(() => flushPosition, [flushPosition]);
 
-  // Đồng bộ tiến độ đọc lên Backend khi người dùng có quyền thuê hợp lệ
-  useEffect(() => {
-    const bookIdStr = String(book?.id || '');
-    if (!bookIdStr || isPersonalBook || !accessInfo.hasAccess || Boolean(book?.isTrialMode) || !shouldPersistProgressRef.current || chapters.length === 0) {
+  const rememberPosition = (unitIndex: number, scrollY: number) => {
+    if (!shouldPersistProgressRef.current) return;
+    pendingPosition.current = { version: document.version, unitIndex, scrollY };
+    clearTimeout(positionTimer.current);
+    positionTimer.current = setTimeout(flushPosition, 300);
+  };
+
+  const openReadingWindow = (target: number, scrollY: number, mode: ReaderMode) => {
+    unitLayouts.current.clear();
+    scrollContentHeight.current = 0;
+    viewportHeight.current = 0;
+    coverage?.reset();
+    pendingScroll.current = { unitIndex: target, y: scrollY };
+    const neighbors = mode === 'continuous' ? 1 : 0;
+    setVisibleUnits(range => ({
+      start: Math.max(0, target - neighbors),
+      end: Math.min(chapters.length - 1, target + neighbors),
+      generation: range.generation + 1,
+    }));
+  };
+
+  const changeReaderMode = (mode: ReaderMode) => {
+    if (mode === readerMode) return;
+    openReadingWindow(readingAnchor.current, currentScrollYRef.current, mode);
+    void updateAppearance({ readerMode: mode });
+  };
+
+  const handleSelectChapterIndex = (target: number, scrollY = 0) => {
+    if (canUnlockMore && target >= chapters.length) {
+      const promptToRent = () => Alert.alert('Cần thuê sách để đọc tiếp', 'Bạn đã đọc hết phần dùng thử.', [
+        { text: 'Để sau', style: 'cancel' },
+        { text: 'Quay lại', onPress: onBack },
+      ]);
+      if (isLoggedIn) promptToRent();
+      else showLoginAlert('Đăng nhập để tiếp tục thuê và đọc sách.', promptToRent);
       return;
     }
-    const timer = setTimeout(() => {
-      syncReadingProgressApi(bookIdStr, currentChapterIndex + 1, chapters.length);
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [accessInfo.hasAccess, book?.id, book?.isTrialMode, chapters.length, currentChapterIndex, isPersonalBook]);
-
-  const handleSelectChapterIndex = useCallback(
-    (targetIdx: number) => {
-      const bounded = Math.max(0, Math.min(chapters.length - 1, targetIdx));
-      if (isTrialRestricted && bounded >= trialChapterLimit) {
-        if (!isLoggedIn) {
-          showLoginAlert(
-            'Đăng nhập để tiếp tục đọc. Sau khi đăng nhập, bạn sẽ được quay lại đúng cuốn sách và chương đang chọn.',
-            () => {
-              if (isPersonalBook || accessInfo.hasAccess) {
-                shouldPersistProgressRef.current = true;
-                setCurrentChapterIndex(bounded);
-              } else {
-                Alert.alert(
-                  'Cần thuê sách để đọc tiếp',
-                  'Bạn đã đọc hết 3 chương dùng thử. Hãy thuê sách để mở khóa toàn bộ nội dung tác phẩm.'
-                );
-              }
-            }
-          );
-          return;
-        }
-        Alert.alert(
-          'Cần thuê sách để đọc tiếp',
-          'Bạn đã đọc hết 3 chương dùng thử. Hãy thuê sách để mở khóa toàn bộ nội dung tác phẩm.',
-          [
-            { text: 'Để sau', style: 'cancel' },
-            {
-              text: 'Thuê ngay',
-              onPress: () => {
-                setIsTocOpen(false);
-                onBack();
-              },
-            },
-          ]
-        );
-        return;
-      }
-      if (bounded !== currentChapterIndex) {
-        shouldPersistProgressRef.current = true;
-      }
-      setCurrentChapterIndex(bounded);
-    },
-    [accessInfo.hasAccess, chapters.length, currentChapterIndex, isLoggedIn, isPersonalBook, isTrialRestricted, onBack, showLoginAlert]
-  );
-
-  const activeChapter: Chapter = chapters[isTrialRestricted ? Math.min(currentChapterIndex, 2) : currentChapterIndex] || chapters[0] || {
-    id: 1,
-    title: 'Đang tải tác phẩm...',
-    subtitle: '',
-    content: ['Vui lòng đợi trong giây lát...'],
+    if (!Number.isInteger(target) || target < 0 || target >= chapters.length) return;
+    shouldPersistProgressRef.current = true;
+    pendingScroll.current = { unitIndex: target, y: scrollY };
+    readingAnchor.current = target;
+    currentScrollYRef.current = scrollY;
+    setCurrentChapterIndex(target);
+    const layout = unitLayouts.current.get(target);
+    if (layout) {
+      const y = Math.max(0, layout.y - readingPaddingTop + scrollY);
+      coverage?.move(y);
+      scrollViewRef.current?.scrollTo({ y, animated: false });
+      pendingScroll.current = null;
+    } else {
+      openReadingWindow(target, scrollY, readerMode);
+    }
+    rememberPosition(target, scrollY);
   };
 
   // 3. Cơ chế điều khiển:
   // - Khi đang đọc: Màn hình không có gì cả, cuộn lướt 100% mượt mà
   // - Bấm 1 lần vô màn hình: CHỈ hoạt động khi cần hiển thị (hiện nút X, tiến trình ở giữa dưới, nút 3 gạch)
   // - Khi ẩn đi: lướt xuống hoặc lướt lên là tự động ẩn ngay lập tức!
-  const [showControls, setShowControls] = useState(false);
+  const [showControls, setShowControls] = useState(document.source === 'rental');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isBrightnessOpen, setIsBrightnessOpen] = useState(false);
+  const [showFontPicker, setShowFontPicker] = useState(false);
 
   // Cài đặt phông chữ & Tìm kiếm
-  const [fontSize, setFontSize] = useState<number>(18);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
@@ -493,35 +510,64 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
   // Dấu trang & Vùng tô sáng
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(DEFAULT_BOOKMARKS);
   const [highlights, setHighlights] = useState<HighlightItem[]>(DEFAULT_HIGHLIGHTS);
+  const highlightText = useMemo(() => createHighlightText(activeChapter.content), [activeChapter.content]);
+  const highlightsByParagraph = useMemo(
+    () => indexReaderHighlights(highlights, currentChapterIndex, activeChapter.content),
+    [highlights, currentChapterIndex, activeChapter.content],
+  );
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(null);
+  const [, setNoteMarkerTops] = useState<Record<string, Record<string, number>>>({});
+  const paragraphLines = useRef<Record<string, ParagraphLines>>({});
+  const activeHighlight = activeHighlightId === null ? undefined : highlights.find(highlight => highlight.id === activeHighlightId);
   const [isBookmarksModalOpen, setIsBookmarksModalOpen] = useState(false);
   const [bookmarksActiveTab, setBookmarksActiveTab] = useState<'bookmarks' | 'highlights'>('bookmarks');
+  const closeBookmarks = () => {
+    setActiveHighlightId(null);
+    setIsBookmarksModalOpen(false);
+  };
 
-  // Load và lưu bền vững Dấu trang vào AsyncStorage
+  // Giữ khóa cũ cho bản thử và tài liệu cá nhân. Ghi chú mới của sách thuê tách theo tệp và tài khoản.
+  const annotationKey = document.source === 'rental'
+    ? [account, document.source, document.id, document.version].map(encodeURIComponent).join(':') : document.id;
+  const highlightKey = '@halm_reader_highlights_' + annotationKey;
+  const bookmarkKey = '@halm_reader_bookmarks_' + annotationKey;
+  const [annotationsLoaded, setAnnotationsLoaded] = useState(false);
+  const savedHighlights = useRef(DEFAULT_HIGHLIGHTS);
+  const savedBookmarks = useRef(DEFAULT_BOOKMARKS);
   useEffect(() => {
-    const loadSavedData = async () => {
+    let active = true;
+    const parseList = (value: string | null) => {
       try {
-        const savedHl = await AsyncStorage.getItem(`@halm_reader_highlights_${book?.id || 'demo'}`);
-        if (savedHl) {
-          const parsed = JSON.parse(savedHl);
-          if (Array.isArray(parsed)) {
-            setHighlights(parsed.filter((h: any) => h.id !== 'hl-demo-1' && h.id !== 'hl-demo-2'));
-          }
-        }
-        const savedBm = await AsyncStorage.getItem(`@halm_reader_bookmarks_${book?.id || 'demo'}`);
-        if (savedBm) setBookmarks(JSON.parse(savedBm));
-      } catch (e) {
-        // ignore
+        const list = value ? JSON.parse(value) : [];
+        return Array.isArray(list) ? list : [];
+      } catch {
+        return [];
       }
     };
-    loadSavedData();
-  }, [book?.id]);
+    void Promise.all([readHighlightData(highlightKey), AsyncStorage.getItem(bookmarkKey)]).then(([hl, bm]) => {
+      if (!active) return;
+      const storedHighlights = parseList(hl).filter((entry: HighlightItem) => entry && entry.id !== 'hl-demo-1' && entry.id !== 'hl-demo-2');
+      const storedBookmarks = parseList(bm).filter(Boolean);
+      const normalized = normalizeReaderHighlights(storedHighlights, chapters);
+      savedHighlights.current = storedHighlights;
+      savedBookmarks.current = storedBookmarks;
+      setHighlights(JSON.stringify(normalized) === JSON.stringify(storedHighlights) ? storedHighlights : normalized);
+      setBookmarks(storedBookmarks);
+      setAnnotationsLoaded(true);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [highlightKey, bookmarkKey, chapters]);
 
   useEffect(() => {
-    AsyncStorage.setItem(
-      `@halm_reader_highlights_${book?.id || 'demo'}`,
-      JSON.stringify(highlights)
-    ).catch(() => {});
-  }, [highlights, book?.id]);
+    if (annotationsLoaded && savedHighlights.current !== highlights) {
+      writeHighlightData(highlightKey, highlights);
+    }
+  }, [annotationsLoaded, highlightKey, highlights]);
+  useEffect(() => {
+    if (annotationsLoaded && savedBookmarks.current !== bookmarks) {
+      void AsyncStorage.setItem(bookmarkKey, JSON.stringify(bookmarks)).catch(() => {});
+    }
+  }, [annotationsLoaded, bookmarkKey, bookmarks]);
 
   // =========================================================================
   // BÔI ĐEN VĂN BẢN VÀ THANH CÔNG CỤ HALMBOOK (3 CHỨC NĂNG)
@@ -532,15 +578,24 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
     startIndex: number;
     endIndex: number;
     text: string;
-    highlightId?: string;
+    range: TextRange;
   }
 
   const [selectedRange, setSelectedRange] = useState<SelectedTextRange | null>(null);
+  const pendingUnitSelection = useRef<{ unit: number; paragraph: number; start: number; end: number } | null>(null);
+  const selectedIsHighlighted = useMemo(
+    () => !!selectedRange && isRangeHighlighted(highlights, currentChapterIndex, selectedRange.range),
+    [highlights, currentChapterIndex, selectedRange],
+  );
+  const partiallyHighlighted = !!selectedRange && !selectedIsHighlighted
+    && highlights.some(item => item.chapterIndex === currentChapterIndex && !item.noteOnly && item.range
+      && item.range.start < selectedRange.range.end && item.range.end > selectedRange.range.start);
+  const nextSelectionParagraph = selectedRange
+    ? highlightText.bounds.find(bound => bound.start >= selectedRange.range.end && bound.end > bound.start) : undefined;
   const [isToolbarVisible, setIsToolbarVisible] = useState(false);
   const [toolbarCoords, setToolbarCoords] = useState<{ top: number; left: number } | null>(null);
-  const [chapterHeaderHeight, setChapterHeaderHeight] = useState(120);
-  const paragraphLayouts = useRef<Record<number, { x: number; y: number; width: number; height: number }>>({});
-  const paragraphRefs = useRef<Record<number, any>>({});
+  const paragraphLayouts = useRef<Record<string, { x: number; y: number; width: number; height: number }>>({});
+  const paragraphRefs = useRef<Record<string, any>>({});
 
   // Cập nhật vị trí thanh công cụ nổi bám sát cuối vùng bôi đen
   const updateToolbarPosition = useCallback(
@@ -548,8 +603,10 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
       const paragraph = activeChapter.content[pIdx];
       if (!paragraph) return;
 
-      const pLayout = paragraphLayouts.current[pIdx];
-      const pWidth = pLayout?.width || width - 44;
+      const pLayout = paragraphLayouts.current[currentChapterIndex + ':' + pIdx];
+      const hasNoteMarker = highlightsByParagraph.get(pIdx)
+        ?.some(segment => segment.showMarker && getHighlightNotes(segment.highlight).length);
+      const pWidth = pLayout ? pLayout.width - (hasNoteMarker ? NOTE_GUTTER : 0) : width - 44;
       const pLineHeight = Math.round(fontSize * 1.7);
 
       const startCoords = getTextEndCoordinates(paragraph, sIdx, pWidth, fontSize, pLineHeight);
@@ -562,7 +619,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
       const maxAllowedBottom = height - insets.bottom - 16;
 
       // 1. Tính toán ước lượng ngay lập tức dựa trên Scroll & Layout cache (đồng bộ, 0 latency)
-      const pScreenY = (pLayout ? pLayout.y : 0) - currentScrollYRef.current + paddingTop + chapterHeaderHeight;
+      const pScreenY = (pLayout?.y ?? 0) - currentScrollYRef.current + paddingTop;
       const pScreenX = 22 + 4; // paddingHorizontal 22 (scrollContent) + 4 (paragraphContainer)
 
       const absEndX = pScreenX + endCoords.x;
@@ -581,7 +638,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
       setToolbarCoords({ top, left });
 
       // 2. Tinh chỉnh chính xác tuyệt đối qua measureInWindow từ hardware display server
-      const pRef = paragraphRefs.current[pIdx];
+      const pRef = paragraphRefs.current[currentChapterIndex + ':' + pIdx];
       if (pRef && pRef.measureInWindow) {
         pRef.measureInWindow((wx: number, wy: number) => {
           if (typeof wy === 'number' && !isNaN(wy)) {
@@ -601,12 +658,13 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
         });
       }
     },
-    [activeChapter.content, fontSize, insets.bottom, insets.top, isSearchOpen, chapterHeaderHeight]
+    [activeChapter.content, fontSize, insets.bottom, insets.top, isSearchOpen, currentChapterIndex, highlightsByParagraph]
   );
 
   // Modal Ghi chú
   const [isNoteModalOpen, setIsNoteModalOpen] = useState(false);
   const [noteInputText, setNoteInputText] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<string>();
 
   // Modal Dịch thuật
   const [isTranslationModalOpen, setIsTranslationModalOpen] = useState(false);
@@ -629,23 +687,10 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
       // TRẠNG THÁI 1: Đang chọn văn bản (kéo handles hoặc bôi đen đoạn mới)
       const min = Math.min(start, end);
       const max = Math.max(start, end);
-      const text = paragraph.substring(min, max);
-      if (text.trim().length > 0) {
-        // Tìm xem đoạn này có trùng khít với vùng đã tô sáng trước đó không
-        const matchedHl = highlights.find((h) => {
-          if (h.chapterIndex !== currentChapterIndex || h.paragraphIndex !== pIdx) return false;
-          const s = h.startIndex !== undefined ? h.startIndex : paragraph.indexOf(h.selectedText);
-          const e = h.endIndex !== undefined ? h.endIndex : s + h.selectedText.length;
-          return s !== -1 && min === s && max === e;
-        });
-
-        setSelectedRange({
-          paragraphIndex: pIdx,
-          startIndex: min,
-          endIndex: max,
-          text: text.trim(),
-          highlightId: matchedHl?.id,
-        });
+      if (selectedRange?.paragraphIndex === pIdx && selectedRange.startIndex === min && selectedRange.endIndex === max) return;
+      const range = rangeInParagraph(highlightText, pIdx, min, max);
+      if (range) {
+        setSelectedRange({ paragraphIndex: pIdx, startIndex: min, endIndex: max, range, text: paragraph.slice(min, max) });
         setIsToolbarVisible(true);
         updateToolbarPosition(pIdx, min, max);
       }
@@ -657,7 +702,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
         selectedRange &&
         selectedRange.paragraphIndex === pIdx &&
         start >= selectedRange.startIndex &&
-        start <= selectedRange.endIndex
+        start < selectedRange.endIndex
       ) {
         // TRẠNG THÁI 3: Chạm vào chính vùng chọn đang có -> Hiện lại thanh công cụ!
         setIsToolbarVisible(true);
@@ -680,111 +725,71 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
         }
       }
 
-      // 3. Nếu chưa có selection nào: kiểm tra xem có chạm vào Highlight đã lưu từ trước không
-      const clickedHl = highlights.find((h) => {
-        if (h.chapterIndex !== currentChapterIndex || h.paragraphIndex !== pIdx) return false;
-        const s = h.startIndex !== undefined ? h.startIndex : paragraph.indexOf(h.selectedText);
-        const e = h.endIndex !== undefined ? h.endIndex : s + h.selectedText.length;
-        return s !== -1 && start >= s && start <= e;
+      const segment = highlightsByParagraph.get(pIdx)?.find(({ start: from, end: to }) => start >= from && start < to);
+      if (!segment?.highlight.range) return;
+      setSelectedRange({
+        paragraphIndex: pIdx, startIndex: segment.start, endIndex: segment.end,
+        range: segment.highlight.range, text: segment.highlight.selectedText,
       });
-
-      if (clickedHl) {
-        const s =
-          clickedHl.startIndex !== undefined
-            ? clickedHl.startIndex
-            : paragraph.indexOf(clickedHl.selectedText);
-        const e =
-          clickedHl.endIndex !== undefined
-            ? clickedHl.endIndex
-            : s + clickedHl.selectedText.length;
-        setSelectedRange({
-          paragraphIndex: pIdx,
-          startIndex: s,
-          endIndex: e,
-          text: clickedHl.selectedText,
-          highlightId: clickedHl.id,
-        });
-        setIsToolbarVisible(true);
-        updateToolbarPosition(pIdx, s, e);
-      }
+      setIsToolbarVisible(true);
+      updateToolbarPosition(pIdx, segment.start, segment.end);
     }
   };
 
-  // Hành động: Bấm nút Tô sáng (lưu màu vàng #FFE600 vào danh sách)
-  const handleToggleHighlight = () => {
-    if (!selectedRange) return;
-    if (selectedRange.highlightId) {
-      setHighlights((prev) => prev.filter((h) => h.id !== selectedRange.highlightId));
-      setSelectedRange(null);
-      setIsToolbarVisible(false);
-      setToolbarCoords(null);
-      showToast('Đã xóa vùng tô sáng');
-    } else {
-      const newHl: HighlightItem = {
-        id: `hl-${Date.now()}`,
-        chapterIndex: currentChapterIndex,
-        chapterTitle: activeChapter.title,
-        paragraphIndex: selectedRange.paragraphIndex,
-        startIndex: selectedRange.startIndex,
-        endIndex: selectedRange.endIndex,
-        selectedText: selectedRange.text,
-        color: '#FFE600',
-        createdAt: Date.now(),
-      };
-      setHighlights((prev) => [newHl, ...prev]);
-      setSelectedRange(null);
-      setIsToolbarVisible(false);
-      setToolbarCoords(null);
-      showToast('Đã lưu vùng tô sáng');
-    }
+  const createHighlight = (selection: SelectedTextRange): HighlightItem => {
+    const createdAt = Date.now();
+    return {
+      id: 'hl-' + createdAt + '-' + Math.random().toString(36).slice(2),
+      chapterIndex: currentChapterIndex, chapterTitle: activeChapter.title,
+      paragraphIndex: selection.paragraphIndex, selectedText: selection.text,
+      color: DEFAULT_HIGHLIGHT_COLOR, createdAt,
+    };
   };
 
-  // Hành động: Mở Modal Ghi chú
+  const handleExtendHighlightSelection = () => {
+    if (!selectedRange || !nextSelectionParagraph) return;
+    const range = { ...selectedRange.range, end: nextSelectionParagraph.end };
+    setSelectedRange({ ...selectedRange, range, text: highlightText.text.slice(range.start, range.end) });
+  };
+
+  const handleToggleHighlight = (remove = selectedIsHighlighted) => {
+    if (!annotationsLoaded || !selectedRange) return;
+    const { range } = selectedRange;
+    const item = createHighlight(selectedRange);
+    setHighlights(previous => remove
+      ? removeReaderHighlight(previous, currentChapterIndex, range, highlightText)
+      : addReaderHighlight(previous, item, range, highlightText));
+    setSelectedRange(null);
+    setIsToolbarVisible(false);
+    setToolbarCoords(null);
+    showToast(remove ? 'Đã bỏ tô vùng đã chọn' : 'Đã lưu vùng tô sáng');
+  };
+
+  const handleHighlightOptions = () => {
+    if (!partiallyHighlighted) {
+      handleExtendHighlightSelection();
+      return;
+    }
+    Alert.alert('Vùng chọn đã tô một phần', '', [
+      { text: 'Hủy', style: 'cancel' },
+      { text: 'Bỏ tô trong vùng chọn', onPress: () => handleToggleHighlight(true) },
+      ...(nextSelectionParagraph ? [{ text: 'Mở rộng sang đoạn sau', onPress: handleExtendHighlightSelection }] : []),
+    ]);
+  };
+
   const handleOpenNoteModal = () => {
-    if (!selectedRange) return;
-    const existing = highlights.find(
-      (h) =>
-        h.id === selectedRange.highlightId ||
-        (h.chapterIndex === currentChapterIndex &&
-          h.paragraphIndex === selectedRange.paragraphIndex &&
-          (h.selectedText === selectedRange.text || selectedRange.text.includes(h.selectedText)))
-    );
-    setNoteInputText(existing?.note || '');
+    if (!annotationsLoaded || !selectedRange) return;
+    const note = findHighlightNote(highlights, currentChapterIndex, selectedRange.range);
+    setEditingNoteId(note?.id);
+    setNoteInputText(note?.text ?? '');
     setIsNoteModalOpen(true);
   };
 
-  // Hành động: Lưu Ghi chú
   const handleSaveNote = () => {
     if (!selectedRange) return;
-    const trimmed = noteInputText.trim();
-    setHighlights((prev) => {
-      const idx = prev.findIndex(
-        (h) =>
-          h.id === selectedRange.highlightId ||
-          (h.chapterIndex === currentChapterIndex &&
-            h.paragraphIndex === selectedRange.paragraphIndex &&
-            (h.selectedText === selectedRange.text || selectedRange.text.includes(h.selectedText)))
-      );
-      if (idx !== -1) {
-        const copy = [...prev];
-        copy[idx] = { ...copy[idx], note: trimmed || undefined };
-        return copy;
-      } else {
-        const newHl: HighlightItem = {
-          id: `hl-${Date.now()}`,
-          chapterIndex: currentChapterIndex,
-          chapterTitle: activeChapter.title,
-          paragraphIndex: selectedRange.paragraphIndex,
-          startIndex: selectedRange.startIndex,
-          endIndex: selectedRange.endIndex,
-          selectedText: selectedRange.text,
-          note: trimmed || undefined,
-          color: '#FFE600',
-          createdAt: Date.now(),
-        };
-        return [newHl, ...prev];
-      }
-    });
+    const item = createHighlight(selectedRange);
+    const value = noteInputText.trim();
+    setHighlights(previous => saveHighlightNote(previous, item, selectedRange.range, highlightText, value, editingNoteId));
     setIsNoteModalOpen(false);
     showToast('Đã lưu ghi chú thành công');
   };
@@ -841,7 +846,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
     setCurrentMatchIndex(nextIdx);
     const target = searchMatches[nextIdx];
     if (target && target.chapterIndex !== currentChapterIndex) {
-      setCurrentChapterIndex(target.chapterIndex);
+      handleSelectChapterIndex(target.chapterIndex);
     }
   };
 
@@ -851,7 +856,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
     setCurrentMatchIndex(prevIdx);
     const target = searchMatches[prevIdx];
     if (target && target.chapterIndex !== currentChapterIndex) {
-      setCurrentChapterIndex(target.chapterIndex);
+      handleSelectChapterIndex(target.chapterIndex);
     }
   };
 
@@ -916,66 +921,34 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
   };
 
   // Hiển thị đoạn văn: định dạng các vùng đã tô sáng (Highlight), ghi chú và kết quả tìm kiếm
-  const renderFormattedParagraph = (paragraph: string, pIdx: number) => {
-    if (isSearchOpen && searchQuery.trim().length >= 2) {
+  const renderFormattedParagraph = (paragraph: string, pIdx: number, section: number, marksByParagraph: typeof highlightsByParagraph) => {
+    if (section === currentChapterIndex && isSearchOpen && searchQuery.trim().length >= 2) {
       return renderHighlightedParagraph(paragraph, pIdx);
     }
 
-    const paraHighlights = highlights
-      .filter((h) => h.chapterIndex === currentChapterIndex && paragraph.includes(h.selectedText))
-      .map((h) => {
-        const sIdx = h.startIndex !== undefined ? h.startIndex : paragraph.indexOf(h.selectedText);
-        const eIdx = h.endIndex !== undefined ? h.endIndex : sIdx + h.selectedText.length;
-        return { ...h, resolvedStart: sIdx, resolvedEnd: eIdx };
-      })
-      .filter((h) => h.resolvedStart !== -1 && h.resolvedEnd > h.resolvedStart)
-      .sort((a, b) => a.resolvedStart - b.resolvedStart);
-
-    if (paraHighlights.length === 0) {
-      return paragraph;
+    const segments = marksByParagraph.get(pIdx) ?? [];
+    const bound = highlightText.bounds[pIdx];
+    const nativeBound = selectedRange && highlightText.bounds[selectedRange.paragraphIndex];
+    const selection = section === currentChapterIndex && selectedRange && nativeBound
+      && (selectedRange.range.start < nativeBound.start || selectedRange.range.end > nativeBound.end)
+      ? { start: Math.max(0, selectedRange.range.start - bound.start), end: Math.min(paragraph.length, selectedRange.range.end - bound.start) }
+      : undefined;
+    const marks: { start: number; end: number; style: { backgroundColor: string; color?: string } }[] =
+      segments.map(({ start, end, highlight }) => ({
+        start, end, style: getReaderHighlightColors(highlight.color, currentTheme.isDark, inkColor ?? currentTheme.text),
+      }));
+    if (selection && selection.start < selection.end) {
+      marks.unshift({ ...selection, style: { backgroundColor: 'rgba(0, 122, 255, 0.35)' } });
     }
+    if (!marks.length) return paragraph;
 
-    const elements: React.ReactNode[] = [];
-    let currentOffset = 0;
-
-    paraHighlights.forEach((hl, i) => {
-      if (hl.resolvedStart > currentOffset) {
-        elements.push(
-          <Text key={`txt-${pIdx}-${currentOffset}`}>
-            {paragraph.substring(currentOffset, hl.resolvedStart)}
-          </Text>
-        );
-      }
-
-      const hlStart = Math.max(currentOffset, hl.resolvedStart);
-      const hlEnd = Math.max(hlStart, hl.resolvedEnd);
-
-      if (hlEnd > hlStart) {
-        elements.push(
-          <Text
-            key={`hl-${hl.id || i}`}
-            style={{
-              backgroundColor: hl.color || '#FFE600',
-              borderRadius: 2,
-            }}
-          >
-            {paragraph.substring(hlStart, hlEnd)}
-            {hl.note ? ' 📝' : ''}
-          </Text>
-        );
-        currentOffset = hlEnd;
-      }
+    const boundaries = [...new Set([0, paragraph.length, ...marks.flatMap(mark => [mark.start, mark.end])])].sort((a, b) => a - b);
+    return boundaries.slice(0, -1).map((start, index) => {
+      const style = marks.find(mark => start >= mark.start && start < mark.end)?.style;
+      return <Text key={start} style={style ? { ...style, borderRadius: 2 } : undefined}>
+        {paragraph.slice(start, boundaries[index + 1])}
+      </Text>;
     });
-
-    if (currentOffset < paragraph.length) {
-      elements.push(
-        <Text key={`txt-${pIdx}-${currentOffset}`}>
-          {paragraph.substring(currentOffset)}
-        </Text>
-      );
-    }
-
-    return elements;
   };
 
   // Toast thông báo
@@ -991,13 +964,18 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
   };
 
   // Cài đặt hiển thị, Chủ đề & Phông chữ (10 loại)
-  const [themeKey, setThemeKey] = useState<string>('paper');
-  const [brightness, setBrightness] = useState<number>(0.85);
-  const [fontFamilyId, setFontFamilyId] = useState<string>('georgia');
+  const brightness = useReaderBrightness();
   const [fontSearchQuery, setFontSearchQuery] = useState<string>('');
 
-  const currentTheme = THEME_OPTIONS[themeKey] || THEME_OPTIONS.paper;
+  const currentTheme = Object.values(THEME_OPTIONS).find(theme => theme.id === themeKey) ?? THEME_OPTIONS.paper;
   const currentFont = BOOK_FONTS.find((f) => f.id === fontFamilyId) || BOOK_FONTS[1];
+  const readingPaddingTop = insets.top + (isSearchOpen ? 88 : 28);
+  const coverage = useReaderCoverage(document, account,
+    isMenuOpen || isTocOpen || isSettingsOpen || isBrightnessOpen || isSearchOpen || isBookmarksModalOpen
+      || !!activeHighlight || isNoteModalOpen || isTranslationModalOpen || isToolbarVisible || !!toastMessage,
+    insets.top + (showControls ? 52 : 0), insets.bottom + (showControls ? 64 : 0));
+  useEffect(() => coverage?.retain(visibleUnits.start, visibleUnits.end),
+    [coverage, visibleUnits.start, visibleUnits.end]);
 
   const filteredFonts = useMemo(() => {
     if (!fontSearchQuery.trim()) return BOOK_FONTS;
@@ -1017,13 +995,8 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
     setToolbarCoords(null);
     setScrollProgress(0);
   }
-  const totalBookPages = Math.max(100, chapters.length * 35);
-  const currentPage = Math.max(
-    1,
-    Math.round(
-      ((currentChapterIndex + scrollProgress) / Math.max(1, chapters.length)) * totalBookPages
-    )
-  );
+  const totalBookPages = chapters.length;
+  const currentPage = currentChapterIndex + 1;
   const totalPercent = Math.min(
     100,
     Math.round(((currentChapterIndex + scrollProgress) / Math.max(1, chapters.length)) * 100)
@@ -1046,6 +1019,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
   const isCurrentPositionBookmarked = !!currentMatchingBookmark;
 
   const toggleBookmarkCurrentPosition = () => {
+    if (!annotationsLoaded) return;
     if (currentMatchingBookmark) {
       // Đang ở đúng vị trí dấu trang -> Gỡ dấu trang
       setBookmarks((prev) => prev.filter((b) => b.id !== currentMatchingBookmark.id));
@@ -1078,25 +1052,71 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
   const handleJumpToBookmark = (bm: BookmarkItem) => {
     setIsBookmarksModalOpen(false);
     setIsMenuOpen(false);
-    if (bm.chapterIndex !== currentChapterIndex) {
-      setCurrentChapterIndex(bm.chapterIndex);
-      setTimeout(() => {
-        scrollViewRef.current?.scrollTo({ y: bm.scrollY, animated: true });
-      }, 250);
-    } else {
-      scrollViewRef.current?.scrollTo({ y: bm.scrollY, animated: true });
+    if (!chapters[bm.chapterIndex]) {
+      showToast('Vị trí dấu trang không còn trong tài liệu này.');
+      return;
     }
+    handleSelectChapterIndex(bm.chapterIndex, Math.max(0, Number(bm.scrollY) || 0));
     showToast(`Đã chuyển tới Trang ${bm.page} (${bm.percent}%)`);
   };
 
   const lastReportedPercentRef = useRef<number>(-1);
 
+  useEffect(() => {
+    const selection = pendingUnitSelection.current;
+    if (selection?.unit !== currentChapterIndex) return;
+    pendingUnitSelection.current = null;
+    const { paragraph, start, end } = selection;
+    handleParagraphSelectionChange(paragraph, activeChapter.content[paragraph], start, end);
+  });
+
+  const extendShortContent = () => {
+    if (!isContinuous || viewportHeight.current <= 0 || scrollContentHeight.current <= 0
+      || scrollContentHeight.current > viewportHeight.current + 200) return;
+    setVisibleUnits(range => range.end < chapters.length - 1 ? { ...range, end: range.end + 1 } : range);
+  };
+
+  const restoreScroll = () => {
+    const target = pendingScroll.current;
+    if (!target) return;
+    const layout = unitLayouts.current.get(target.unitIndex);
+    if (!layout) return;
+    const requestedY = Math.max(0, layout.y - readingPaddingTop + target.y);
+    if (requestedY > 0 && (!scrollContentHeight.current || !viewportHeight.current)) return;
+    const y = Math.min(requestedY, Math.max(0, scrollContentHeight.current - viewportHeight.current));
+    pendingScroll.current = null;
+    currentScrollYRef.current = Math.max(0, Math.min(target.y, y + readingPaddingTop - layout.y));
+    coverage?.move(y);
+    if (y > 0) scrollViewRef.current?.scrollTo({ y, animated: false });
+  };
+
   const handleScroll = (event: any) => {
     const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
-    currentScrollYRef.current = contentOffset.y;
-    const maxScroll = contentSize.height - layoutMeasurement.height;
+    coverage?.move(contentOffset.y);
+    if (pendingScroll.current) return;
+    let index = visibleUnits.start;
+    for (const [unit, layout] of unitLayouts.current) {
+      if (unit >= index && layout.y <= contentOffset.y + readingPaddingTop + 1) index = unit;
+    }
+    if (index !== readingAnchor.current) {
+      readingAnchor.current = index;
+      shouldPersistProgressRef.current = true;
+      lastReportedPercentRef.current = -1;
+      setCurrentChapterIndex(index);
+    }
+    const layout = unitLayouts.current.get(index);
+    const localY = Math.max(0, contentOffset.y + readingPaddingTop - (layout?.y ?? readingPaddingTop));
+    currentScrollYRef.current = localY;
+    if (isContinuous && contentOffset.y <= 48 && visibleUnits.start > 0) {
+      setVisibleUnits(range => range.start === visibleUnits.start ? { ...range, start: range.start - 1 } : range);
+    }
+    if (isContinuous && contentSize.height - contentOffset.y - layoutMeasurement.height < 500
+      && visibleUnits.end < chapters.length - 1) {
+      setVisibleUnits(range => range.end === visibleUnits.end ? { ...range, end: range.end + 1 } : range);
+    }
+    const maxScroll = isContinuous ? (layout?.height ?? 0) : contentSize.height - layoutMeasurement.height;
     if (maxScroll > 0) {
-      const p = Math.max(0, Math.min(1, contentOffset.y / maxScroll));
+      const p = Math.max(0, Math.min(1, localY / maxScroll));
       const intPercent = Math.round(p * 100);
       if (intPercent !== lastReportedPercentRef.current) {
         lastReportedPercentRef.current = intPercent;
@@ -1154,73 +1174,91 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
     }
   };
 
-  // Cuộn lên đầu CHỈ KHI ĐỔI CHƯƠNG (Khắc phục triệt để lỗi đang đọc bị nhảy thụt về đầu trang)
-  useEffect(() => {
-    scrollViewRef.current?.scrollTo({ y: 0, animated: false });
-  }, [currentChapterIndex]);
-
-  // Lưu tiến độ đọc riêng biệt (Không ghi đè tiến độ đã lưu khi người dùng chỉ chọn Đọc từ đầu)
-  useEffect(() => {
-    if (book?.id && shouldPersistProgressRef.current) {
-      AsyncStorage.setItem(
-        `@halm_reading_progress_${book.id}`,
-        JSON.stringify({
-          bookId: book.id,
-          title: book.title || book.bookName,
-          author: book.author,
-          img_url: book.img_url,
-          chapterNum: currentChapterIndex + 1,
-          chapterTitle: activeChapter.title,
-          progress: totalPercent,
-        })
-      ).catch(() => {});
-    }
-  }, [currentChapterIndex, book?.id, activeChapter.title, totalPercent]);
-
   // Trình phát nhạc phong cách Spotify (mặc định hiển thị tab Đã lưu)
-  const [tracks, setTracks] = useState<MusicTrack[]>(INITIAL_SPOTIFY_TRACKS);
-  const [musicFilter, setMusicFilter] = useState<'saved' | 'explore'>('saved');
+  const [musicFilter, setMusicFilter] = useState<'saved' | 'explore'>('explore');
   const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
-  const [isPlayingMusic, setIsPlayingMusic] = useState(false);
+  const [savedTracks, setSavedTracks] = useState<Record<string, string>>({});
+  const [downloadingTracks, setDownloadingTracks] = useState<ReadonlySet<string>>(() => new Set());
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [searchMusicQuery, setSearchMusicQuery] = useState('');
+  const downloads = useRef(new Set<string>());
+  const player = useAudioPlayer(null, { updateInterval: 1000 });
+  const { playing: isPlayingMusic } = useAudioPlayerStatus(player);
+  const loadedTrack = useRef<number | null>(null);
+  const tracks = readerTracks;
+  const currentTrack = tracks[currentTrackIndex];
+  useEffect(() => {
+    if (!MusicFiles.documentDirectory) return;
+    let mounted = true;
+    void Promise.all(readerTracks.map(async track => {
+      const path = MusicFiles.documentDirectory + 'reader-music-' + track.id + '.mp3';
+      const file = await MusicFiles.getInfoAsync(path);
+      return file.exists ? [track.id, path] as const : null;
+    })).then(files => {
+      if (mounted) setSavedTracks(current => ({ ...Object.fromEntries(files.filter(file => file !== null)), ...current }));
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
-  // Lọc bài hát theo tab hoặc từ khóa tìm kiếm
-  const filteredTracks = useMemo(() => {
-    if (isSearchExpanded && searchMusicQuery.trim()) {
-      const q = searchMusicQuery.toLowerCase().trim();
-      return tracks.filter(
-        (t) => t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q)
-      );
+  const filteredTracks = readerTracks.filter(track => {
+    const search = searchMusicQuery.trim().toLowerCase();
+    return (musicFilter !== 'saved' || !!savedTracks[track.id]) &&
+      (!isSearchExpanded || !search || [track.title, track.artist, track.group].some(value => value.toLowerCase().includes(search)));
+  });
+
+  const handleSelectTrack = (index: number) => {
+    const track = tracks[index];
+    if (loadedTrack.current === index && player.playing) {
+      player.pause();
+      return;
     }
-    return tracks.filter((t) => t.category === musicFilter);
-  }, [tracks, musicFilter, isSearchExpanded, searchMusicQuery]);
-
-  const currentTrack = tracks[currentTrackIndex] || tracks[0];
-
-  const handleTogglePlay = () => {
-    setIsPlayingMusic((prev) => !prev);
+    if (loadedTrack.current !== index) {
+      player.replace(savedTracks[track.id] ?? track.asset);
+      loadedTrack.current = index;
+    } else if (player.duration > 0 && player.currentTime >= player.duration - 0.1) {
+      void player.seekTo(0).catch(() => {});
+    }
+    player.play();
+    setCurrentTrackIndex(index);
   };
 
-  const handlePrevTrack = () => {
-    setCurrentTrackIndex((prev) => (prev > 0 ? prev - 1 : tracks.length - 1));
+  const moveTrack = (direction: number) => {
+    handleSelectTrack((currentTrackIndex + direction + tracks.length) % tracks.length);
   };
+  const handleTogglePlay = () => handleSelectTrack(currentTrackIndex);
+  const handlePrevTrack = () => moveTrack(-1);
+  const handleNextTrack = () => moveTrack(1);
 
-  const handleNextTrack = () => {
-    setCurrentTrackIndex((prev) => (prev < tracks.length - 1 ? prev + 1 : 0));
-  };
-
-  const handleSelectTrack = (actualIdx: number) => {
-    setCurrentTrackIndex(actualIdx);
-    setIsPlayingMusic(true);
-  };
-
-  // Tải bài hát từ Khám phá chuyển sang Đã lưu
-  const handleDownloadTrack = (trackId: string) => {
-    setTracks((prev) =>
-      prev.map((t) => (t.id === trackId ? { ...t, category: 'saved' } : t))
-    );
-    showToast('Đã tải xuống phần Đã lưu');
+  const handleDownloadTrack = async (id: string) => {
+    const track = tracks.find(item => item.id === id);
+    if (!track || downloads.current.has(id) || savedTracks[id]) return;
+    if (!MusicFiles.documentDirectory) {
+      showToast('Tải MP3 khả dụng trên ứng dụng điện thoại');
+      return;
+    }
+    const path = MusicFiles.documentDirectory + 'reader-music-' + id + '.mp3';
+    const partial = path + '.' + Date.now() + '.part';
+    downloads.current.add(id);
+    setDownloadingTracks(new Set(downloads.current));
+    try {
+      const asset = await Asset.fromModule(track.asset).downloadAsync();
+      if (!asset.localUri) throw new Error('Không đọc được tệp âm thanh.');
+      await MusicFiles.copyAsync({ from: asset.localUri, to: partial });
+      try {
+        await MusicFiles.moveAsync({ from: partial, to: path });
+      } catch (error) {
+        // Một lượt tải từ phiên đọc khác có thể đã lưu cùng bài trước đó.
+        if (!(await MusicFiles.getInfoAsync(path)).exists) throw error;
+      }
+      setSavedTracks(current => ({ ...current, [id]: path }));
+      showToast('Đã tải để nghe ngoại tuyến');
+    } catch {
+      showToast('Không tải được bài này. Vui lòng thử lại.');
+    } finally {
+      await MusicFiles.deleteAsync(partial, { idempotent: true }).catch(() => {});
+      downloads.current.delete(id);
+      setDownloadingTracks(new Set(downloads.current));
+    }
   };
 
   const handleShare = async () => {
@@ -1232,40 +1270,30 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
     } catch {}
   };
 
-  if (!isPersonalBook && accessInfo.hasAccess && book?.id && !book?.isTrialMode) {
-    return (
-      <CatalogReader
-        key={book.id}
-        bookId={String(book.id)}
-        title={book.title || book.bookName || 'Sách'}
-        author={book.author || 'HALM BOOK'}
-        initialPage={book?.startFromBeginning ? 1 : accessInfo.currentPage}
-        preserveInitialProgress={Boolean(book?.startFromBeginning)}
-        onBack={onBack}
-        onAccessDenied={retryAccess}
-      />
-    );
-  }
+  const renderHighlightContent = (highlight: HighlightItem) => (
+    <>
+      <View style={styles.highlightQuoteBox}>
+        <Text style={styles.highlightQuoteText}>{'“' + highlight.selectedText + '”'}</Text>
+      </View>
+      {highlight.noteOnly && <Text style={styles.highlightChapterText}>Ghi chú đã bỏ tô</Text>}
+      {getHighlightNotes(highlight).map((note) => (
+        <View key={note.id} style={styles.highlightNoteBox}>
+          <Text style={styles.highlightNoteLabel}>📝 Ghi chú:</Text>
+          {note.quote && note.quote !== highlight.selectedText && (
+            <Text style={styles.highlightQuoteText}>{'“' + note.quote + '”'}</Text>
+          )}
+          <Text style={styles.highlightNoteText}>{note.text}</Text>
+        </View>
+      ))}
+    </>
+  );
 
-  const allowedTrialStatuses = book?.isTrialMode ? ['NONE', 'GUEST', 'EXPIRED'] : ['NONE', 'GUEST'];
-  if (!isPersonalBook && !allowedTrialStatuses.includes(accessInfo.status)) {
-    const checking = ['CHECKING', 'PAUSED'].includes(accessInfo.status);
-    const revoked = ['REVOKED', 'REJECTED'].includes(accessInfo.status);
-    return <View style={{ flex: 1, justifyContent: 'center', padding: 28, backgroundColor: currentTheme.bg }}>
-      {checking && <ActivityIndicator size="large" color="#4B8176" />}
-      <Text accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700', color: currentTheme.text, marginVertical: 16 }}>
-        {checking ? 'Đang xác minh quyền đọc' : revoked ? 'Quyền đọc đã bị thu hồi' : accessInfo.status === 'EXPIRED' ? 'Thời hạn đọc đã kết thúc' : 'Chưa xác minh được quyền đọc'}
-      </Text>
-      <Text style={{ color: currentTheme.text, lineHeight: 23 }}>
-        {revoked ? 'Quản trị viên đã dừng quyền đọc cuốn sách này. Bạn có thể liên hệ hỗ trợ để được giải đáp.'
-          : checking ? 'Vui lòng chờ máy chủ xác nhận trước khi tiếp tục đọc.'
-          : accessInfo.status === 'EXPIRED' ? 'Vui lòng thuê lại sách nếu muốn tiếp tục đọc.'
-          : 'Kiểm tra kết nối và thử lại. Nội dung sách thuê được tạm đóng cho đến khi quyền đọc được xác nhận.'}
-      </Text>
-      {!checking && <TouchableOpacity onPress={retryAccess} style={{ paddingVertical: 18 }} accessibilityRole="button"><Text style={{ color: '#4B8176', fontWeight: '700' }}>Kiểm tra lại</Text></TouchableOpacity>}
-      <TouchableOpacity onPress={onBack} style={{ paddingVertical: 18 }} accessibilityRole="button"><Text style={{ color: currentTheme.text }}>← Quay lại</Text></TouchableOpacity>
-    </View>;
-  }
+  const readerDimmer = (
+      <Animated.View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
+        style={[StyleSheet.absoluteFill, styles.brightnessOverlay, { opacity: brightness.opacity }]} />
+  );
+  const hasReaderModal = isBrightnessOpen || isSettingsOpen || isTocOpen || isBookmarksModalOpen
+    || !!activeHighlight || isNoteModalOpen || isTranslationModalOpen;
 
   return (
     <View style={[styles.container, { backgroundColor: currentTheme.bg }]}>
@@ -1281,195 +1309,273 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
       {/* =========================================================================
           VÙNG ĐỌC SÁCH - CUỘN LƯỚT 100% MƯỢT MÀ, KHÔNG CÓ BẤT CỨ NÚT NÀO ĐÈ LÊN
           ========================================================================= */}
-      <ScrollView
-        ref={scrollViewRef}
-        style={styles.scrollView}
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingTop: insets.top + (isSearchOpen ? 88 : 28),
-            paddingBottom: insets.bottom + 80,
-          },
-        ]}
-        onScroll={handleScroll}
-        scrollEventThrottle={32}
-        showsVerticalScrollIndicator={true}
-        onScrollBeginDrag={() => {
-          // LƯỚT XUỐNG HOẶC LƯỚT LÊN LÀ TỰ ĐỘNG ẨN NGAY ĐIỀU KHIỂN!
-          if (showControls) setShowControls(false);
-          if (isMenuOpen) setIsMenuOpen(false);
-          if (selectedRange && isToolbarVisible) {
-            // Trạng thái 2: Cuộn đọc sách tự động ẩn toolbar, GIỮ NGUYÊN vùng chọn!
-            setIsToolbarVisible(false);
-          }
-        }}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-      >
-        {/* Tiêu đề chương (H1) */}
-        <View
-          style={styles.chapterHeaderBox}
-          onLayout={(e) => setChapterHeaderHeight(e.nativeEvent.layout.height)}
+      <View style={styles.readingArea}>
+        <ScrollView
+          key={visibleUnits.generation}
+          maintainVisibleContentPosition={isContinuous ? { minIndexForVisible: 0 } : undefined}
+          ref={scrollViewRef}
+          onLayout={e => {
+            viewportHeight.current = e.nativeEvent.layout.height;
+            coverage?.viewport(viewportHeight.current);
+            restoreScroll();
+            extendShortContent();
+          }}
+          onContentSizeChange={(_width, height) => {
+            scrollContentHeight.current = height;
+            restoreScroll();
+            extendShortContent();
+          }}
+          onScrollEndDrag={() => rememberPosition(readingAnchor.current, currentScrollYRef.current)}
+          onMomentumScrollEnd={() => rememberPosition(readingAnchor.current, currentScrollYRef.current)}
+          style={styles.scrollView}
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingTop: readingPaddingTop,
+              paddingBottom: (isContinuous ? insets.bottom : 0) + 80,
+            },
+          ]}
+          onScroll={handleScroll}
+          scrollEventThrottle={32}
+          showsVerticalScrollIndicator={true}
+          keyboardShouldPersistTaps="handled"
+          onScrollBeginDrag={() => {
+            // LƯỚT XUỐNG HOẶC LƯỚT LÊN LÀ TỰ ĐỘNG ẨN NGAY ĐIỀU KHIỂN!
+            if (showControls) setShowControls(false);
+            if (isMenuOpen) setIsMenuOpen(false);
+            if (selectedRange && isToolbarVisible) {
+              // Trạng thái 2: Cuộn đọc sách tự động ẩn toolbar, GIỮ NGUYÊN vùng chọn!
+              setIsToolbarVisible(false);
+            }
+          }}
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
         >
-          <Text
-            style={[
-              styles.chapterH1,
-              { color: currentTheme.text, fontFamily: currentFont.fontFamily },
-            ]}
-          >
-            {activeChapter.title}
-          </Text>
-          {activeChapter.subtitle ? (
-            <Text
-              style={[
-                styles.chapterSubtitle,
-                { color: currentTheme.subText, fontFamily: currentFont.fontFamily },
-              ]}
-            >
-              {activeChapter.subtitle}
-            </Text>
-          ) : null}
-          <View style={[styles.chapterDivider, { backgroundColor: currentTheme.border }]} />
-        </View>
+          {chapters.slice(visibleUnits.start, visibleUnits.end + 1).map((unit, index) => {
+            const section = visibleUnits.start + index;
+            const isHeading = section === 0 || chapterStarts.has(section);
+            const marksByParagraph = section === currentChapterIndex ? highlightsByParagraph
+              : indexReaderHighlights(highlights, section, unit.content);
+            return (
+              <View key={section} onLayout={event => {
+                const layout = event.nativeEvent.layout;
+                unitLayouts.current.set(section, layout);
+                coverage?.section(section, layout.y);
+                restoreScroll();
+              }}>
+                {/* Tiêu đề mục đang hiển thị */}
+                {isHeading && <View
+                  style={styles.chapterHeaderBox}
+                >
+                  <Text
+                    style={[
+                      styles.chapterH1,
+                      { color: currentTheme.text, fontFamily: currentFont.fontFamily },
+                    ]}
+                  >
+                    {document.format === 'PDF' ? book.title : unit.title}
+                  </Text>
+                  {unit.subtitle ? (
+                    <Text
+                      style={[
+                        styles.chapterSubtitle,
+                        { color: currentTheme.subText, fontFamily: currentFont.fontFamily },
+                      ]}
+                    >
+                      {unit.subtitle}
+                    </Text>
+                  ) : null}
+                  <View style={[styles.chapterDivider, { backgroundColor: currentTheme.border }]} />
+                </View>}
 
-        {/* Nội dung đoạn văn bản thật của sách */}
-        {activeChapter.content.map((paragraph, idx) => {
-          return (
-            <View
-              key={idx}
-              ref={(el) => {
-                paragraphRefs.current[idx] = el;
-              }}
-              onLayout={(e) => {
-                paragraphLayouts.current[idx] = e.nativeEvent.layout;
-              }}
-              style={styles.paragraphContainer}
-            >
-              {/* Layer 1: Hiển thị văn bản đọc sách với định dạng font, màu, highlight */}
-              <Text
-                style={[
-                  styles.paragraphText,
-                  {
-                    color: currentTheme.text,
-                    fontSize: fontSize,
-                    lineHeight: Math.round(fontSize * 1.7),
-                    fontWeight: currentTheme.isBold ? '700' : '400',
-                    fontFamily: currentFont.fontFamily,
-                  },
-                ]}
-                pointerEvents="none"
-              >
-                {renderFormattedParagraph(paragraph, idx)}
+                {/* Nội dung đoạn văn bản thật của sách */}
+                {unit.content.map((paragraph, idx) => {
+                  const markers = marksByParagraph.get(idx)
+                    ?.filter(segment => segment.showMarker && getHighlightNotes(segment.highlight).length > 0) ?? [];
+                  const markerKey = section + ':' + idx;
+                  const cachedLines = paragraphLines.current[markerKey] ?? [];
+                  const mappedLines = markers.length ? mapLines(paragraph, 0, cachedLines) : [];
+                  let markerBottom = 0;
+                  const positionedMarkers = markers.map(({ highlight, end }) => {
+                    const top = Math.max(markerBottom, getNoteMarkerTop(mappedLines, end, cachedLines[cachedLines.length - 1]));
+                    markerBottom = top + NOTE_GUTTER;
+                    return { highlight, top };
+                  });
+                  return (
+                    <React.Fragment key={idx}>
+                      <View
+                        ref={(el) => {
+                          paragraphRefs.current[section + ':' + idx] = el;
+                        }}
+                        onLayout={(e) => {
+                          paragraphLayouts.current[section + ':' + idx] = e.nativeEvent.layout;
+                          coverage?.paragraph(idx, e.nativeEvent.layout.y, section);
+                        }}
+                        style={[styles.paragraphContainer, markers.length > 0 && styles.paragraphNoteGutter,
+                          markers.length > 1 && { minHeight: markerBottom }]}
+                      >
+                        {/* Layer 1: Hiển thị văn bản đọc sách với định dạng font, màu, highlight */}
+                        <Text
+                          onLayout={coverage ? e => coverage.text(idx, e.nativeEvent.layout.y, section) : undefined}
+                          onTextLayout={e => {
+                            paragraphLines.current[markerKey] = e.nativeEvent.lines;
+                            coverage?.lines(idx, e.nativeEvent.lines, section);
+                            if (!markers.length) return;
+                            const lines = mapLines(paragraph, 0, e.nativeEvent.lines);
+                            const fallback = e.nativeEvent.lines[e.nativeEvent.lines.length - 1];
+                            const tops = Object.fromEntries(markers.map(({ end, highlight }) =>
+                              [highlight.id, getNoteMarkerTop(lines, end, fallback)]));
+                            setNoteMarkerTops(previous => {
+                              const old = previous[markerKey];
+                              if (old && Object.keys(old).length === markers.length
+                                && markers.every(({ highlight }) => old[highlight.id] === tops[highlight.id])) return previous;
+                              return { ...previous, [markerKey]: tops };
+                            });
+                          }}
+                          style={[
+                            styles.paragraphText,
+                            {
+                              color: inkColor ?? currentTheme.text,
+                              fontSize: fontSize,
+                              lineHeight: Math.round(fontSize * 1.7),
+                              fontWeight: currentTheme.isBold ? '700' : '400',
+                              fontFamily: currentFont.fontFamily,
+                            },
+                          ]}
+                          pointerEvents="none"
+                        >
+                          {renderFormattedParagraph(paragraph, idx, section, marksByParagraph)}
+                        </Text>
+
+                        {/* Layer 2: TextInput trong suốt nằm đè lên, chặn hoàn toàn menu Copy hệ thống
+                            nhưng kích hoạt tay nắm bôi đen (selection handles) tự nhiên */}
+                        <TextInput
+                          value={paragraph}
+                          multiline={true}
+                          scrollEnabled={false}
+                          readOnly={true}
+                          showSoftInputOnFocus={false}
+                          caretHidden={true}
+                          contextMenuHidden={true}
+                          selectTextOnFocus={false}
+                          selectionColor="rgba(0, 122, 255, 0.35)"
+                          selection={
+                            section === currentChapterIndex && selectedRange?.paragraphIndex === idx
+                              ? { start: selectedRange.startIndex, end: selectedRange.endIndex }
+                              : { start: 0, end: 0 }
+                          }
+                          style={[
+                            StyleSheet.absoluteFill,
+                            styles.paragraphSelectionInput,
+                            markers.length > 0 && { right: NOTE_GUTTER + 4 },
+                            {
+                              fontSize: fontSize,
+                              lineHeight: Math.round(fontSize * 1.7),
+                              fontWeight: currentTheme.isBold ? '700' : '400',
+                              fontFamily: currentFont.fontFamily,
+                            },
+                          ]}
+                          onSelectionChange={(e) => {
+                            const { start, end } = e.nativeEvent.selection;
+                            if (section === currentChapterIndex) {
+                              handleParagraphSelectionChange(idx, paragraph, start, end);
+                            } else if (end > start) {
+                              pendingUnitSelection.current = { unit: section, paragraph: idx, start, end };
+                              readingAnchor.current = section;
+                              const currentTop = unitLayouts.current.get(currentChapterIndex)?.y ?? readingPaddingTop;
+                              const nextTop = unitLayouts.current.get(section)?.y ?? currentTop;
+                              currentScrollYRef.current = Math.max(0, currentScrollYRef.current + currentTop - nextTop);
+                              setCurrentChapterIndex(section);
+                            }
+                          }}
+                        />
+                        {positionedMarkers.map(({ highlight, top }) => (
+                          <Pressable key={highlight.id} accessibilityRole="button"
+                            accessibilityLabel={'Mở ghi chú: ' + highlight.selectedText.replace(/\s+/g, ' ').slice(0, 28)}
+                            onTouchStart={event => event.stopPropagation()}
+                            onTouchEnd={event => event.stopPropagation()}
+                            onPress={event => { event.stopPropagation(); setActiveHighlightId(highlight.id); }}
+                            style={[styles.highlightMarker, { top }]}>
+                            <Text style={styles.highlightMarkerIcon}>📝</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </React.Fragment>
+                  );
+                })}
+              </View>
+            );
+          })}
+          {isContinuous && canUnlockMore && visibleUnits.end === chapters.length - 1 && (
+            <TouchableOpacity style={[styles.prevNextChapterBtn, { borderColor: currentTheme.border }]}
+              onPress={() => handleSelectChapterIndex(chapters.length)}>
+              <Text style={[styles.prevNextChapterText, { color: currentTheme.text }]}>
+                {isLoggedIn ? 'Thuê để đọc tiếp' : 'Đăng nhập để đọc tiếp'}
               </Text>
-
-              {/* Layer 2: TextInput trong suốt nằm đè lên, chặn hoàn toàn menu Copy hệ thống
-                  nhưng kích hoạt tay nắm bôi đen (selection handles) tự nhiên */}
-              <TextInput
-                value={paragraph}
-                multiline={true}
-                scrollEnabled={false}
-                readOnly={true}
-                showSoftInputOnFocus={false}
-                caretHidden={true}
-                contextMenuHidden={true}
-                selectTextOnFocus={false}
-                selectionColor="rgba(0, 122, 255, 0.35)"
-                selection={
-                  selectedRange?.paragraphIndex === idx
-                    ? { start: selectedRange.startIndex, end: selectedRange.endIndex }
-                    : { start: 0, end: 0 }
-                }
-                style={[
-                  StyleSheet.absoluteFill,
-                  styles.paragraphSelectionInput,
-                  {
-                    fontSize: fontSize,
-                    lineHeight: Math.round(fontSize * 1.7),
-                    fontWeight: currentTheme.isBold ? '700' : '400',
-                    fontFamily: currentFont.fontFamily,
-                  },
-                ]}
-                onSelectionChange={(e) => {
-                  const { start, end } = e.nativeEvent.selection;
-                  handleParagraphSelectionChange(idx, paragraph, start, end);
-                }}
-              />
-            </View>
-          );
-        })}
-
-        {/* Nút chuyển chương ở cuối trang */}
-        <View style={styles.chapterEndNavBox}>
-          <TouchableOpacity
-            disabled={currentChapterIndex <= 0}
-            style={[
-              styles.prevNextChapterBtn,
-              { borderColor: currentTheme.border, backgroundColor: currentTheme.cardBg },
-              currentChapterIndex <= 0 && { opacity: 0.3 },
-            ]}
-            onPress={() => handleSelectChapterIndex(currentChapterIndex - 1)}
-          >
-            <Text style={[styles.prevNextChapterText, { color: currentTheme.text }]}>
-              ‹ Chương trước
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            disabled={currentChapterIndex >= chapters.length - 1}
-            style={[
-              styles.prevNextChapterBtn,
-              { borderColor: currentTheme.border, backgroundColor: currentTheme.cardBg },
-              currentChapterIndex >= chapters.length - 1 && { opacity: 0.3 },
-            ]}
-            onPress={() => handleSelectChapterIndex(currentChapterIndex + 1)}
-          >
-            <Text style={[styles.prevNextChapterText, { color: currentTheme.text }]}>
-              {isTrialRestricted && currentChapterIndex >= trialChapterLimit - 1
-                ? (isLoggedIn ? 'Thuê để đọc tiếp ›' : 'Đăng nhập để đọc tiếp ›')
-                : 'Chương sau ›'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-
-      {/* =========================================================================
-          KHI BẤM 1 LẦN VÔ MÀN HÌNH:
-          - Nút (X) bên phải trên cùng
-          - Tiến trình đọc ở giữa dưới cùng (10/100)
-          - Dấu 3 gạch bên phải dưới cùng
-          (CHỈ HIỆN 3 NÚT NÀY, KHÔNG HIỆN NHẠC VÀ CHI TIẾT)
-          ========================================================================= */}
-      {showControls && !isMenuOpen && (
-        <View pointerEvents="box-none" style={styles.simpleControlsOverlay}>
-          {/* Nút (X) bên phải trên cùng */}
-          <TouchableOpacity
-            style={[styles.topRightCloseBtn, { top: insets.top + 10 }]}
-            onPress={onBack}
-            activeOpacity={0.8}
-            accessibilityLabel="Đóng và quay lại"
-          >
-            <X size={18} color="#2C2C2E" />
-          </TouchableOpacity>
-
-          {/* Dưới cùng: Tiến trình đọc ở giữa (10/100) & Dấu 3 gạch bên phải */}
-          <View style={[styles.bottomBarRow, { bottom: insets.bottom + 16 }]}>
-            {/* Tiến trình đọc ở giữa */}
-            <View style={styles.progressPill}>
-              <Text style={styles.progressPillText}>
-                {currentPage} / {totalBookPages}
-              </Text>
-            </View>
-
-            {/* Dấu 3 gạch bên phải dưới cùng */}
-            <TouchableOpacity
-              style={styles.bottomRightMenuBtn}
-              onPress={() => setIsMenuOpen(true)}
-              activeOpacity={0.8}
-              accessibilityLabel="Mở tùy chọn"
-            >
-              <Menu size={20} color="#2C2C2E" />
             </TouchableOpacity>
+          )}
+        </ScrollView>
+
+        {/* =========================================================================
+            KHI BẤM 1 LẦN VÔ MÀN HÌNH:
+            - Nút (X) bên phải trên cùng
+            - Tiến trình đọc ở giữa dưới cùng (10/100)
+            - Dấu 3 gạch bên phải dưới cùng
+            (CHỈ HIỆN 3 NÚT NÀY, KHÔNG HIỆN NHẠC VÀ CHI TIẾT)
+            ========================================================================= */}
+        {showControls && !isMenuOpen && (
+          <View pointerEvents="box-none" style={styles.simpleControlsOverlay}>
+            {/* Nút (X) bên phải trên cùng */}
+            <TouchableOpacity
+              style={[styles.topRightCloseBtn, { top: insets.top + 10 }]}
+              onPress={onBack}
+              activeOpacity={0.8}
+              accessibilityLabel="Đóng và quay lại"
+            >
+              <X size={18} color="#2C2C2E" />
+            </TouchableOpacity>
+
+            {/* Dưới cùng: Tiến trình đọc ở giữa (10/100) & Dấu 3 gạch bên phải */}
+            <View style={[styles.bottomBarRow, { bottom: 16 }]}>
+              {/* Tiến trình đọc ở giữa */}
+              <View style={styles.progressPill}>
+                <Text style={styles.progressPillText}>
+                  {currentPage} / {totalBookPages}
+                </Text>
+              </View>
+
+              {/* Dấu 3 gạch bên phải dưới cùng */}
+              <TouchableOpacity
+                style={styles.bottomRightMenuBtn}
+                onPress={() => setIsMenuOpen(true)}
+                activeOpacity={0.8}
+                accessibilityLabel="Mở tùy chọn"
+              >
+                <Menu size={20} color="#2C2C2E" />
+              </TouchableOpacity>
+            </View>
           </View>
+        )}
+      </View>
+
+      {!isContinuous && (
+        <View style={[styles.chapterNavigation, {
+          paddingLeft: insets.left + 22, paddingRight: insets.right + 22, paddingBottom: insets.bottom + 8,
+        }]}>
+          {([
+            { delta: -1, label: '‹ Mục trước', disabled: currentChapterIndex === 0 },
+            { delta: 1, label: canUnlockMore && currentChapterIndex === chapters.length - 1
+              ? (isLoggedIn ? 'Thuê để đọc tiếp ›' : 'Đăng nhập để đọc tiếp ›') : 'Mục sau ›',
+              disabled: !canUnlockMore && currentChapterIndex === chapters.length - 1 },
+          ]).map(({ delta, label, disabled }) => (
+            <TouchableOpacity key={delta} accessibilityRole="button" disabled={disabled}
+              onPress={() => handleSelectChapterIndex(currentChapterIndex + delta)}
+              style={[styles.prevNextChapterBtn, {
+                borderColor: currentTheme.border, backgroundColor: currentTheme.cardBg, opacity: disabled ? 0.3 : 1,
+              }]}>
+              <Text style={[styles.prevNextChapterText, { color: currentTheme.text }]}>{label}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
       )}
 
@@ -1665,24 +1771,29 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                             numberOfLines={1}
                             ellipsizeMode="tail"
                           >
-                            {t.artist} • {t.duration}
+                            {t.group} · {t.artist}{t.duration ? ' · ' + t.duration : ''}
                           </Text>
                         </View>
 
                         {/* Ở phần Khám phá: Nút tải xuống đám mây (bấm tải sẽ nhảy qua phần Đã lưu) */}
-                        {t.category === 'explore' && (
-                          <TouchableOpacity
+                        {(!savedTracks[t.id] || downloadingTracks.has(t.id)) && (
+                          <TouchableOpacity accessibilityRole="button"
                             style={styles.spotifyDownloadBtn}
+                            disabled={downloadingTracks.has(t.id)}
+                            accessibilityState={{ busy: downloadingTracks.has(t.id), disabled: downloadingTracks.has(t.id) }}
                             onPress={() => handleDownloadTrack(t.id)}
-                            accessibilityLabel="Tải vào danh sách Đã lưu"
+                            accessibilityLabel={downloadingTracks.has(t.id) ? 'Đang tải bài' : 'Tải bài để nghe ngoại tuyến'}
                           >
-                            <CloudDownload size={13} color="#007AFF" />
+                            {downloadingTracks.has(t.id)
+                              ? <ActivityIndicator size="small" color="#007AFF" style={styles.musicDownloadSpinner} />
+                              : <CloudDownload size={13} color="#007AFF" />}
                           </TouchableOpacity>
                         )}
 
                         {/* Nút tam giác phát nghe thử ở cuối dòng */}
                         <TouchableOpacity
                           onPress={() => handleSelectTrack(actualIdx)}
+                          accessibilityLabel="Phát hoặc tạm dừng bài"
                           style={[
                             styles.spotifyTrialTriangleBtn,
                             isCur && isPlayingMusic && { backgroundColor: '#007AFF' },
@@ -1712,6 +1823,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
             {/* Thanh 1: Nội dung • ...% */}
             <TouchableOpacity
               style={styles.independentPillBar}
+              accessibilityLabel="Mục lục"
               onPress={() => {
                 setIsMenuOpen(false);
                 setIsTocOpen(true);
@@ -1739,29 +1851,25 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
               </View>
             </TouchableOpacity>
 
-            {/* Thanh 3: Tìm kiếm trong sách */}
             <TouchableOpacity
               style={styles.independentPillBar}
-              onPress={() => {
-                setIsMenuOpen(false);
-                setIsSearchOpen(true);
-              }}
-              activeOpacity={0.75}
+              onPress={() => { setIsMenuOpen(false); setIsBrightnessOpen(true); }}
             >
-              <Text style={styles.independentPillText}>Tìm kiếm trong sách</Text>
-              <Search size={20} color="#1C1C1E" />
+              <Text style={styles.independentPillText}>Độ sáng & cuộn trang</Text>
+              <Sun size={20} color="#1C1C1E" />
             </TouchableOpacity>
 
-            {/* Thanh 4: Chủ đề & Cài đặt */}
+            {/* Thanh 4: Chủ đề & phông chữ */}
             <TouchableOpacity
               style={styles.independentPillBar}
+              accessibilityLabel="Chủ đề & phông chữ"
               onPress={() => {
                 setIsMenuOpen(false);
                 setIsSettingsOpen(true);
               }}
               activeOpacity={0.75}
             >
-              <Text style={styles.independentPillText}>Chủ đề & Cài đặt</Text>
+              <Text style={styles.independentPillText}>Chủ đề & phông chữ</Text>
               <View style={styles.aaPillBadge}>
                 <Text style={styles.aaPillBadgeText}>AA</Text>
               </View>
@@ -1769,6 +1877,10 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
 
             {/* Thanh 5: Hàng icon độc lập (Share, Bookmark) */}
             <View style={styles.independentIconsRow}>
+              <TouchableOpacity style={styles.singleIconBtn} accessibilityLabel="Tìm kiếm trong sách"
+                onPress={() => { setIsMenuOpen(false); setIsSearchOpen(true); }}>
+                <Search size={20} color="#1C1C1E" />
+              </TouchableOpacity>
               {/* Nút 1: Chia sẻ */}
               <TouchableOpacity style={styles.singleIconBtn} onPress={handleShare}>
                 <Share2 size={20} color="#1C1C1E" />
@@ -1793,6 +1905,58 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
       {/* =========================================================================
           POPUP CHỦ ĐỀ & CÀI ĐẶT (Ảnh 3)
           ========================================================================= */}
+      <Modal visible={isBrightnessOpen} transparent animationType="slide"
+        onRequestClose={() => setIsBrightnessOpen(false)}>
+        <View style={styles.settingsModalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Đóng bảng độ sáng"
+            onPress={() => setIsBrightnessOpen(false)} />
+          <View style={[styles.settingsSheetCard, {
+            paddingBottom: insets.bottom + 16, backgroundColor: currentTheme.cardBg,
+          }]}>
+            <View style={styles.settingsSheetHeader}>
+              <Text style={[styles.settingsSheetTitle, { color: currentTheme.text }]}>Độ sáng & cuộn trang</Text>
+              <TouchableOpacity style={styles.settingsSheetCloseBtn} accessibilityLabel="Đóng"
+                onPress={() => setIsBrightnessOpen(false)}>
+                <X size={20} color="#30261D" />
+              </TouchableOpacity>
+            </View>
+            <View style={[styles.brightnessCard, { backgroundColor: currentTheme.isDark ? '#463621' : '#FFF0D5' }]}>
+              <Text style={[styles.readerModeLabel, { color: currentTheme.isDark ? '#FFE3AF' : '#75430A' }]}>Độ sáng</Text>
+              <View style={styles.brightnessSliderRow}>
+                <Sun size={16} color={currentTheme.isDark ? '#FFCF7B' : '#92530A'} />
+                <ReaderBrightnessSlider brightness={brightness} />
+                <Sun size={22} color={currentTheme.isDark ? '#FFCF7B' : '#92530A'} />
+              </View>
+            </View>
+
+            <Text style={[styles.readerModeLabel, { color: currentTheme.text }]}>Cách đọc</Text>
+            <View style={styles.readerModeRow} accessibilityRole="radiogroup">
+              {([
+                { mode: 'continuous', label: 'Cuộn xuyên suốt', Icon: List, accent: '#137766', tint: '#DFF5EB' },
+                { mode: 'paged', label: 'Chuyển trang', Icon: BookOpen, accent: '#6343A0', tint: '#EEE5FC' },
+              ] as const).map(({ mode, label, Icon, accent, tint }) => {
+                const selected = readerMode === mode;
+                return (
+                  <TouchableOpacity key={mode} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+                    style={[styles.readerModeOption, {
+                      backgroundColor: selected ? tint : currentTheme.bg,
+                      borderColor: selected ? accent : currentTheme.border,
+                    }]}
+                    onPress={() => changeReaderMode(mode)}>
+                    <View style={styles.readerModeIcons}>
+                      <View style={[styles.readerModeIcon, { backgroundColor: tint }]}><Icon size={18} color={accent} /></View>
+                      {selected && <Check size={17} color={accent} />}
+                    </View>
+                    <Text style={[styles.prevNextChapterText, { color: selected ? accent : currentTheme.text }]}>{label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+        {readerDimmer}
+      </Modal>
+
       <Modal
         visible={isSettingsOpen}
         animationType="slide"
@@ -1802,10 +1966,10 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
         <TouchableWithoutFeedback onPress={() => setIsSettingsOpen(false)}>
           <View style={styles.settingsModalBackdrop}>
             <TouchableWithoutFeedback onPress={() => {}}>
-              <View style={styles.settingsSheetCard}>
-                {/* Header: Chủ đề & Cài đặt + Nút (X) */}
+              <View style={[styles.settingsSheetCard, { paddingBottom: insets.bottom + 12 }]}>
+                {/* Header: Chủ đề & phông chữ + Nút (X) */}
                 <View style={styles.settingsSheetHeader}>
-                  <Text style={styles.settingsSheetTitle}>Chủ đề & Cài đặt</Text>
+                  <Text style={styles.settingsSheetTitle}>Chủ đề & phông chữ</Text>
                   <TouchableOpacity
                     style={styles.settingsSheetCloseBtn}
                     onPress={() => setIsSettingsOpen(false)}
@@ -1818,7 +1982,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                 <View style={styles.fontSizeSegmentRow}>
                   <TouchableOpacity
                     style={styles.fontSizeBtn}
-                    onPress={() => setFontSize((prev) => Math.max(14, prev - 1))}
+                    onPress={() => updateAppearance({ fontSize: Math.max(14, fontSize - 1) })}
                     activeOpacity={0.7}
                   >
                     <Text style={[styles.fontSizeBtnText, { fontSize: 14 }]}>A</Text>
@@ -1828,25 +1992,11 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
 
                   <TouchableOpacity
                     style={styles.fontSizeBtn}
-                    onPress={() => setFontSize((prev) => Math.min(26, prev + 1))}
+                    onPress={() => updateAppearance({ fontSize: Math.min(26, fontSize + 1) })}
                     activeOpacity={0.7}
                   >
                     <Text style={[styles.fontSizeBtnText, { fontSize: 20 }]}>A</Text>
                   </TouchableOpacity>
-                </View>
-
-                {/* Hàng 2: Thanh trượt độ sáng (Min Sun ... Max Sun) */}
-                <View style={styles.brightnessSliderRow}>
-                  <Sun size={15} color="#8E8E93" />
-                  <View style={styles.brightnessTrack}>
-                    <View
-                      style={[
-                        styles.brightnessThumb,
-                        { left: `${Math.round(((brightness - 0.2) / 0.8) * 88)}%` },
-                      ]}
-                    />
-                  </View>
-                  <Sun size={20} color="#1C1C1E" />
                 </View>
 
                 {/* Hàng 3: Lưới 6 Chủ đề chuẩn xác như Ảnh 3 */}
@@ -1861,7 +2011,9 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                           { backgroundColor: t.bg, borderColor: isSelected ? '#007AFF' : t.border },
                           isSelected && styles.themeCardItemSelected,
                         ]}
-                        onPress={() => setThemeKey(t.id)}
+                        accessibilityLabel={t.name}
+                        accessibilityState={{ selected: isSelected }}
+                        onPress={() => updateAppearance({ themeKey: t.id })}
                         activeOpacity={0.85}
                       >
                         <View style={styles.themeCardAaBox}>
@@ -1882,13 +2034,24 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                   })}
                 </View>
 
-                {/* Hàng 4: Bộ chọn Phông chữ (10 loại và thanh tìm kiếm phía trên) */}
+                <View style={styles.inkOptions}>
+                  <Text style={styles.fontSectionTitle}>Màu chữ</Text>
+                  <TouchableOpacity onPress={() => updateAppearance({ inkColor: null })}>
+                    <Text>Theo chủ đề</Text>
+                  </TouchableOpacity>
+                  {(currentTheme.isDark ? ['#FFFFFF', '#F4D38A', '#A8E4DA'] : ['#202020', '#55361F', '#243C67']).map(color => (
+                    <TouchableOpacity key={color} accessibilityLabel={'Màu chữ ' + color}
+                      accessibilityState={{ selected: inkColor === color }} onPress={() => updateAppearance({ inkColor: color })}
+                      style={[styles.inkSample, { backgroundColor: color, borderWidth: inkColor === color ? 2 : 0 }]} />
+                  ))}
+                </View>
+                <TouchableOpacity style={styles.fontSectionHeader} onPress={() => setShowFontPicker(value => !value)}
+                  accessibilityState={{ expanded: showFontPicker }}>
+                  <Text style={styles.fontSectionTitle}>Phông chữ</Text>
+                  <Text style={styles.fontCurrentBadge}>{currentFont.name} {showFontPicker ? '⌃' : '⌄'}</Text>
+                </TouchableOpacity>
+                {showFontPicker && (
                 <View style={styles.fontSection}>
-                  <View style={styles.fontSectionHeader}>
-                    <Text style={styles.fontSectionTitle}>PHÔNG CHỮ ({filteredFonts.length} LOẠI)</Text>
-                    <Text style={styles.fontCurrentBadge}>{currentFont.name}</Text>
-                  </View>
-
                   {/* Thanh tìm kiếm phông chữ phía trên */}
                   <View style={styles.fontSearchBar}>
                     <Search size={14} color="#8E8E93" style={{ marginRight: 6 }} />
@@ -1921,7 +2084,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                             styles.fontRowItem,
                             isSelected && styles.fontRowItemSelected,
                           ]}
-                          onPress={() => setFontFamilyId(f.id)}
+                          onPress={() => { void updateAppearance({ fontFamilyId: f.id }); setShowFontPicker(false); }}
                           activeOpacity={0.7}
                         >
                           <View style={{ flex: 1, paddingRight: 6 }}>
@@ -1942,20 +2105,12 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                     })}
                   </ScrollView>
                 </View>
-
-                {/* Nút Tùy chỉnh dưới cùng */}
-                <TouchableOpacity
-                  style={styles.customSettingsBtn}
-                  onPress={() => setIsSettingsOpen(false)}
-                  activeOpacity={0.8}
-                >
-                  <Settings size={17} color="#1C1C1E" />
-                  <Text style={styles.customSettingsBtnText}>Đóng & Áp dụng</Text>
-                </TouchableOpacity>
+                )}
               </View>
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
+        {readerDimmer}
       </Modal>
 
       {/* =========================================================================
@@ -1968,15 +2123,22 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
         onRequestClose={() => setIsTocOpen(false)}
       >
         <View style={styles.tocBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Đóng mục lục"
+            onPress={() => setIsTocOpen(false)} />
           <View style={[styles.tocCard, { backgroundColor: currentTheme.cardBg }]}>
             <View style={[styles.tocHeader, { borderBottomColor: currentTheme.border }]}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.tocHeaderTitle, { color: currentTheme.text }]}>
-                  Mục Lục ({chapters.length} chương)
+                  {document.chapters.length ? 'Mục lục (' + document.chapters.length + ' chương)' : 'Trang hiển thị (' + chapters.length + ')'}
                 </Text>
                 {isTrialRestricted && (
                   <Text style={{ fontSize: 11, color: '#d97706', fontWeight: '600', marginTop: 2 }}>
-                    Bản đọc thử (3 chương) • Đăng nhập và thuê sách để mở khóa toàn bộ
+                    Bản đọc thử ({document.chapters.length} chương) • Đăng nhập và thuê sách để mở khóa toàn bộ
+                  </Text>
+                )}
+                {chapterMissing && (
+                  <Text style={{ fontSize: 11, color: currentTheme.subText, marginTop: 2 }}>
+                    Không tìm thấy mục đã chọn trong tệp gốc. Hãy chọn một mục bên dưới.
                   </Text>
                 )}
               </View>
@@ -1986,9 +2148,10 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
             </View>
 
             <ScrollView style={styles.tocScrollView} showsVerticalScrollIndicator={false}>
-              {chapters.map((ch, idx) => {
-                const isSelected = idx === currentChapterIndex;
-                const isLocked = isTrialRestricted && idx >= trialChapterLimit;
+              {(document.chapters.length ? document.chapters : chapters.map((unit, index) => ({
+                id: unit.id, title: unit.title, firstUnitIndex: index,
+              }))).map((ch, idx) => {
+                const isSelected = activeChapter.chapterId !== undefined ? ch.id === activeChapter.chapterId : ch.firstUnitIndex === currentChapterIndex;
                 return (
                   <TouchableOpacity
                     key={ch.id || idx}
@@ -1996,14 +2159,9 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                       styles.tocItemRow,
                       { borderBottomColor: currentTheme.border },
                       isSelected && { backgroundColor: currentTheme.bg },
-                      isLocked && { opacity: 0.5 },
                     ]}
                     onPress={() => {
-                      if (isLocked) {
-                        handleSelectChapterIndex(idx);
-                        return;
-                      }
-                      handleSelectChapterIndex(idx);
+                      handleSelectChapterIndex(ch.firstUnitIndex);
                       setIsTocOpen(false);
                     }}
                   >
@@ -2025,17 +2183,14 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                     >
                       {ch.title}
                     </Text>
-                    {isLocked ? (
-                      <Lock size={15} color={currentTheme.subText} />
-                    ) : (
-                      isSelected && <Check size={18} color="#007AFF" />
-                    )}
+                    {isSelected && <Check size={18} color="#007AFF" />}
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
           </View>
         </View>
+        {readerDimmer}
       </Modal>
 
       {/* =========================================================================
@@ -2148,10 +2303,10 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
             {/* Nút 1: Tô sáng / Bỏ tô */}
             <TouchableOpacity
               style={styles.floatingBarBtn}
-              onPress={handleToggleHighlight}
+              onPress={() => handleToggleHighlight()}
               activeOpacity={0.8}
             >
-              {selectedRange.highlightId ? (
+              {selectedIsHighlighted ? (
                 <Trash2 size={16} color="#FFE600" />
               ) : (
                 <Highlighter size={16} color="#FFFFFF" />
@@ -2159,10 +2314,10 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
               <Text
                 style={[
                   styles.floatingBarBtnText,
-                  selectedRange.highlightId && { color: '#FFE600' },
+                  selectedIsHighlighted && { color: '#FFE600' },
                 ]}
               >
-                {selectedRange.highlightId ? 'Bỏ tô' : 'Tô sáng'}
+                {selectedIsHighlighted ? 'Bỏ tô' : 'Tô sáng'}
               </Text>
             </TouchableOpacity>
 
@@ -2195,11 +2350,12 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
             {/* Nút 4: Nút Mở rộng (ChevronRight) */}
             <TouchableOpacity
               style={styles.floatingBarCloseBtn}
-              onPress={() => showToast('Tính năng mở rộng đang phát triển')}
+              onPress={handleHighlightOptions}
+              disabled={!nextSelectionParagraph && !partiallyHighlighted}
               activeOpacity={0.7}
-              accessibilityLabel="Mở rộng tính năng"
+              accessibilityLabel={partiallyHighlighted ? 'Tùy chọn vùng tô sáng' : 'Mở rộng vùng chọn tới hết đoạn sau'}
             >
-              <ChevronRight size={17} color="#FFFFFF" />
+              <ChevronRight size={17} color={nextSelectionParagraph || partiallyHighlighted ? '#FFFFFF' : '#8E8E93'} />
             </TouchableOpacity>
           </View>
         </View>
@@ -2209,12 +2365,12 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
           MODAL DẤU TRANG & VÙNG TÔ SÁNG
           ========================================================================= */}
       <Modal
-        visible={isBookmarksModalOpen}
+        visible={isBookmarksModalOpen || !!activeHighlight}
         animationType="slide"
         transparent
-        onRequestClose={() => setIsBookmarksModalOpen(false)}
+        onRequestClose={closeBookmarks}
       >
-        <TouchableWithoutFeedback onPress={() => setIsBookmarksModalOpen(false)}>
+        <TouchableWithoutFeedback onPress={closeBookmarks}>
           <View style={styles.modalBackdrop}>
             <TouchableWithoutFeedback onPress={() => {}}>
               <View
@@ -2225,17 +2381,19 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
               >
                 {/* Header */}
                 <View style={styles.sheetHeaderRow}>
-                  <Text style={styles.sheetHeaderTitle}>Dấu trang & Vùng tô sáng</Text>
+                  <Text style={styles.sheetHeaderTitle}>{activeHighlight ? 'Vùng tô sáng' : 'Dấu trang & Vùng tô sáng'}</Text>
                   <TouchableOpacity
                     style={styles.sheetCloseBtn}
-                    onPress={() => setIsBookmarksModalOpen(false)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Đóng"
+                    onPress={closeBookmarks}
                   >
                     <X size={20} color="#1C1C1E" />
                   </TouchableOpacity>
                 </View>
 
                 {/* 2 Tabs chuyển đổi */}
-                <View style={styles.segmentedTabsContainer}>
+                {!activeHighlight && <View style={styles.segmentedTabsContainer}>
                   <TouchableOpacity
                     style={[
                       styles.segmentedTabBtn,
@@ -2275,14 +2433,16 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                         bookmarksActiveTab === 'highlights' && styles.segmentedTabTextActive,
                       ]}
                     >
-                      Vùng tô sáng ({highlights.length})
+                      Vùng tô sáng ({highlights.filter(highlight => !highlight.noteOnly).length})
                     </Text>
                   </TouchableOpacity>
-                </View>
+                </View>}
 
                 {/* Nội dung danh sách */}
-                <ScrollView style={styles.bookmarksListScroll} showsVerticalScrollIndicator={false}>
-                  {bookmarksActiveTab === 'bookmarks' ? (
+                <ScrollView key={activeHighlight?.id ?? bookmarksActiveTab} style={styles.bookmarksListScroll} showsVerticalScrollIndicator={false}>
+                  {activeHighlight ? (
+                    <View style={styles.highlightListItem}>{renderHighlightContent(activeHighlight)}</View>
+                  ) : bookmarksActiveTab === 'bookmarks' ? (
                     bookmarks.length === 0 ? (
                       <View style={styles.emptyBookmarksBox}>
                         <Star size={36} color="#C7C7CC" />
@@ -2347,21 +2507,14 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                         key={hl.id}
                         style={styles.highlightListItem}
                         onPress={() => {
+                          if (!chapters[hl.chapterIndex]) return;
                           setCurrentChapterIndex(hl.chapterIndex);
                           setIsBookmarksModalOpen(false);
                           showToast(`Đã nhảy tới ${hl.chapterTitle}`);
                         }}
                         activeOpacity={0.75}
                       >
-                        <View style={styles.highlightQuoteBox}>
-                          <Text style={styles.highlightQuoteText}>{`"${hl.selectedText}"`}</Text>
-                        </View>
-                        {hl.note ? (
-                          <View style={styles.highlightNoteBox}>
-                            <Text style={styles.highlightNoteLabel}>📝 Ghi chú:</Text>
-                            <Text style={styles.highlightNoteText}>{hl.note}</Text>
-                          </View>
-                        ) : null}
+                        {renderHighlightContent(hl)}
                         <View style={styles.highlightMetaRow}>
                           <Text style={styles.highlightChapterText} numberOfLines={1}>
                             {hl.chapterTitle}
@@ -2376,8 +2529,17 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
                             <TouchableOpacity
                               style={styles.miniActionBtn}
                               onPress={() => {
-                                setHighlights((prev) => prev.filter((h) => h.id !== hl.id));
-                                showToast('Đã xóa vùng tô sáng');
+                                const chapter = chapters[hl.chapterIndex];
+                                const range = hl.range;
+                                if (hl.noteOnly) {
+                                  Alert.alert('Xóa ghi chú', 'Ghi chú này sẽ bị xóa khỏi danh sách.', [
+                                    { text: 'Hủy', style: 'cancel' },
+                                    { text: 'Xóa', style: 'destructive', onPress: () => setHighlights(previous => previous.filter(item => item.id !== hl.id)) },
+                                  ]);
+                                } else if (chapter && range) {
+                                  setHighlights(previous => removeReaderHighlight(previous, hl.chapterIndex, range, createHighlightText(chapter.content)));
+                                  showToast('Đã bỏ tô vùng đã chọn');
+                                }
                               }}
                             >
                               <Trash2 size={15} color="#FF3B30" />
@@ -2392,6 +2554,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
+        {readerDimmer}
       </Modal>
 
       {/* =========================================================================
@@ -2448,6 +2611,7 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
+        {readerDimmer}
       </Modal>
 
       {/* =========================================================================
@@ -2517,7 +2681,9 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
+        {readerDimmer}
       </Modal>
+      {!hasReaderModal && readerDimmer}
     </View>
   );
 }
@@ -2525,6 +2691,10 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  readingArea: {
+    flex: 1,
+    minHeight: 0,
   },
   scrollView: {
     flex: 1,
@@ -2585,6 +2755,13 @@ const styles = StyleSheet.create({
     position: 'relative',
     userSelect: 'none' as any,
   },
+  paragraphNoteGutter: { marginRight: -NOTE_GUTTER, paddingRight: NOTE_GUTTER + 4 },
+  highlightMarker: {
+    position: 'absolute', right: 0, width: NOTE_GUTTER, height: NOTE_GUTTER,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  highlightMarkerIcon: { fontSize: 14 },
+  brightnessOverlay: { backgroundColor: '#000', zIndex: 1000 },
   paragraphSelectedBox: {
     backgroundColor: 'rgba(255, 230, 0, 0.08)',
     borderLeftWidth: 3,
@@ -2628,13 +2805,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  chapterEndNavBox: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 30,
-    marginBottom: 40,
-    gap: 12,
-  },
   prevNextChapterBtn: {
     flex: 1,
     paddingVertical: 12,
@@ -2642,6 +2812,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
   },
+  chapterNavigation: { flexDirection: 'row', flexShrink: 0, gap: 12, paddingTop: 8 },
+  readerModeRow: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  readerModeOption: {
+    flex: 1, minHeight: 82, padding: 10, gap: 6, borderRadius: 14, borderWidth: 1,
+  },
+  readerModeIcons: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  readerModeIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  readerModeLabel: { fontSize: 14, fontWeight: '700' },
+  brightnessCard: { padding: 12, marginBottom: 14, borderRadius: 14, gap: 6 },
   prevNextChapterText: {
     fontSize: 14,
     fontWeight: '700',
@@ -2897,6 +3076,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 6,
   },
+  musicDownloadSpinner: { transform: [{ scale: 0.75 }] },
   spotifyTrialTriangleBtn: {
     width: 24,
     height: 24,
@@ -3418,7 +3598,7 @@ const styles = StyleSheet.create({
     color: '#3A3A3C',
   },
 
-  // Modal Chủ đề & Cài đặt (Ảnh 3)
+  // Modal Chủ đề & phông chữ (Ảnh 3)
   settingsModalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.4)',
@@ -3431,7 +3611,7 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingBottom: 32,
     paddingHorizontal: 18,
-    maxHeight: '92%',
+    maxHeight: '75%',
   },
   settingsSheetHeader: {
     flexDirection: 'row',
@@ -3479,27 +3659,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 20,
-    paddingHorizontal: 8,
-  },
-  brightnessTrack: {
-    flex: 1,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#D1D1D6',
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  brightnessThumb: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
-    position: 'absolute',
   },
   themeGrid: {
     flexDirection: 'row',
@@ -3509,7 +3668,7 @@ const styles = StyleSheet.create({
   },
   themeCardItem: {
     width: (width - 36 - 20) / 3,
-    height: 82,
+    height: 54,
     borderRadius: 14,
     borderWidth: 1.5,
     padding: 10,
@@ -3535,6 +3694,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
+  inkOptions: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 12 },
+  inkSample: { width: 28, height: 28, borderRadius: 14, borderColor: '#438AFF' },
   fontSection: {
     marginTop: 14,
     marginBottom: 12,
