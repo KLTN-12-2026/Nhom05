@@ -1,3 +1,5 @@
+import { getLibraryTheme } from './libraryTheme';
+import { CosmicBackground } from './CosmicBackground';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isAxiosError } from 'axios';
@@ -138,6 +140,7 @@ export default function ThanhToan() {
   const { goBack, navigate, isDarkMode, isLoggedIn, showLoginAlert, navigateTab } =
     useAppNavigation();
 
+  const theme = getLibraryTheme(isDarkMode);
   const colors = useMemo(
     () => ({
       screenBg: isDarkMode ? '#181716' : '#F7F5F0',
@@ -145,10 +148,10 @@ export default function ThanhToan() {
       cardBorder: isDarkMode ? '#383633' : '#E6E1D8',
       textPrimary: isDarkMode ? '#F7F5F0' : '#242321',
       textSecondary: isDarkMode ? '#A39F99' : '#85817A',
-      wine: isDarkMode ? '#E5A93C' : '#8B4A3C',
-      wineBtnText: isDarkMode ? '#181716' : '#FFFFFF',
-      wineLight: isDarkMode ? 'rgba(229, 169, 60, 0.16)' : 'rgba(139, 74, 60, 0.1)',
-      potatoColor: isDarkMode ? '#FB923C' : '#EA580C',
+      wine: theme.accent,
+      wineBtnText: theme.onAccent,
+      wineLight: theme.accentTint,
+      potatoColor: theme.warning,
       potatoGold: isDarkMode ? '#FBBF24' : '#D97706',
       goldLight: isDarkMode ? 'rgba(251, 191, 36, 0.15)' : 'rgba(217, 119, 6, 0.1)',
       emerald: isDarkMode ? '#34D399' : '#059669',
@@ -158,7 +161,7 @@ export default function ThanhToan() {
       amberText: isDarkMode ? '#FBBF24' : '#B45309',
       chipBg: isDarkMode ? '#1E1D1B' : '#F7F5F0',
     }),
-    [isDarkMode]
+    [isDarkMode, theme]
   );
 
   // State danh sách gói & số dư
@@ -437,6 +440,7 @@ export default function ThanhToan() {
   return (
     <View style={[styles.container, { backgroundColor: colors.screenBg }]}>
       <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
+      <CosmicBackground visible={isDarkMode} />
 
       {/* Toast Notification */}
       {toast.show && (
@@ -479,10 +483,11 @@ export default function ThanhToan() {
       </TouchableOpacity>
 
       {/* ========================================================
-          CÂU SLOGAN Ở GIỮA + DANH SÁCH GÓI NẠP + ĐIỀU KHOẢN
+          DANH SÁCH GÓI NẠP VÀ LƯU Ý THANH TOÁN
           ======================================================== */}
       <ScrollView
         showsVerticalScrollIndicator={false}
+        style={styles.packageScroll}
         contentContainerStyle={styles.scrollContent}
         refreshControl={
           <RefreshControl
@@ -493,46 +498,9 @@ export default function ThanhToan() {
           />
         }
       >
-        {/* Câu Slogan Nghệ Thuật Hiển Thị Ở Chính Giữa (Không khung viền, không icon củ khoai) */}
-        <View style={styles.centerSloganWrap}>
-          <Text
-            style={[styles.sloganOverlineText, { color: colors.potatoGold }]}
-          >
-            HALM BOOK • KHO SÁCH BẢN QUYỀN
-          </Text>
-
-          <Text
-            style={[styles.centerSloganLine1, { color: colors.textPrimary }]}
-          >
-            Nạp khoai mỗi ngày,
-          </Text>
-
-          <View style={styles.centerSloganLine2Row}>
-            <View
-              style={[
-                styles.sloganOrnamentLine,
-                { backgroundColor: colors.potatoColor },
-              ]}
-            />
-            <Text
-              style={[styles.centerSloganLine2, { color: colors.potatoColor }]}
-            >
-              Sách hay đầy tay
-            </Text>
-            <View
-              style={[
-                styles.sloganOrnamentLine,
-                { backgroundColor: colors.potatoColor },
-              ]}
-            />
-          </View>
-
-          <Text
-            style={[styles.centerSloganSub, { color: colors.textSecondary }]}
-          >
-            Tích lũy Khoai vàng — Mở khóa trọn vẹn thế giới tri thức
-          </Text>
-        </View>
+        <Text accessibilityRole="header" style={[styles.pageTitle, { color: colors.textPrimary }]}>
+          Nạp Khoai
+        </Text>
 
         {loading && packages.length === 0 ? (
           <View style={styles.loadingBox}>
@@ -571,31 +539,12 @@ export default function ThanhToan() {
                 >
                   {/* Cột trái: Tên gói, Badge, Số Khoai, Khoai thưởng */}
                   <View style={styles.potatoLeftCol}>
-                    <View style={styles.potatoTitleRow}>
-                      <Text
-                        style={[styles.potatoPackageName, { color: colors.textPrimary }]}
-                        numberOfLines={1}
-                      >
-                        {item.packageName}
-                      </Text>
-                      {item.badgeTag ? (
-                        <View
-                          style={[
-                            styles.potatoBadge,
-                            { backgroundColor: colors.goldLight },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.potatoBadgeText,
-                              { color: colors.potatoGold },
-                            ]}
-                          >
-                            {item.badgeTag}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
+                    <Text
+                      style={[styles.potatoPackageName, { color: colors.textPrimary }]}
+                      numberOfLines={1}
+                    >
+                      {item.packageName}
+                    </Text>
 
                     <View style={styles.potatoAmountRow}>
                       <Text style={styles.potatoEmoji}>🥔</Text>
@@ -613,16 +562,9 @@ export default function ThanhToan() {
                       <Text
                         style={[styles.potatoBonusTag, { color: colors.potatoColor }]}
                       >
-                        +{bonus.toLocaleString('vi-VN')} Khoai thưởng (Gốc{' '}
-                        {item.potatoAmount.toLocaleString('vi-VN')})
+                        Gồm {bonus.toLocaleString('vi-VN')} Khoai thưởng
                       </Text>
-                    ) : (
-                      <Text
-                        style={[styles.potatoBonusTag, { color: colors.textSecondary }]}
-                      >
-                        Mệnh giá nạp cơ bản
-                      </Text>
-                    )}
+                    ) : null}
                   </View>
 
                   {/* Cột phải: Giá tiền & Nút Nạp ngay */}
@@ -633,7 +575,7 @@ export default function ThanhToan() {
                     <TouchableOpacity
                       style={[
                         styles.potatoBtn,
-                        { backgroundColor: colors.potatoColor },
+                        { backgroundColor: theme.accentFill },
                       ]}
                       onPress={() => handleOpenQrForPackage(item)}
                       activeOpacity={0.8}
@@ -647,19 +589,12 @@ export default function ThanhToan() {
           </View>
         )}
 
-        {/* Khối chữ nhỏ Điều khoản & Lưu ý nạp Khoai */}
         <View style={styles.termsSection}>
-          <Text style={[styles.termsHeading, { color: colors.textSecondary }]}>
-            Lưu ý & Điều khoản nạp Khoai:
+          <Text style={[styles.termsItemText, { color: colors.textSecondary }]}>
+            Khoai được cộng sau khi giao dịch được xác nhận và không quy đổi thành tiền mặt.
           </Text>
           <Text style={[styles.termsItemText, { color: colors.textSecondary }]}>
-            • Khoai nạp thành công sẽ được cộng trực tiếp vào ví tài khoản sau khi hệ thống xác nhận giao dịch VietQR 24/7.
-          </Text>
-          <Text style={[styles.termsItemText, { color: colors.textSecondary }]}>
-            • Khoai dùng để thuê sách, mở khóa combo ưu đãi trên ứng dụng HALM BOOK và không có giá trị quy đổi ngược thành tiền mặt.
-          </Text>
-          <Text style={[styles.termsItemText, { color: colors.textSecondary }]}>
-            • Bằng việc nhấn Nạp khoai, bạn xác nhận đã đọc và đồng ý với Điều khoản sử dụng & Chính sách thanh toán của HALM BOOK.
+            Tiếp tục nạp nghĩa là bạn đồng ý với Điều khoản sử dụng và Chính sách thanh toán của HALM BOOK.
           </Text>
         </View>
       </ScrollView>
@@ -695,7 +630,7 @@ export default function ThanhToan() {
         <TouchableOpacity
           style={[
             styles.mainTopupBtn,
-            { backgroundColor: colors.potatoColor },
+            { backgroundColor: theme.accentFill },
           ]}
           onPress={() => handleOpenQrForPackage(selectedPackage)}
           activeOpacity={0.85}
@@ -734,7 +669,7 @@ export default function ThanhToan() {
                 },
               ]}
             >
-              <View style={[styles.qrHeaderIcon, { backgroundColor: colors.wine }]}>
+              <View style={[styles.qrHeaderIcon, { backgroundColor: theme.accentFill }]}>
                 <MaterialCommunityIcons
                   name="qrcode-scan"
                   size={20}
@@ -746,13 +681,13 @@ export default function ThanhToan() {
                   style={[styles.qrModalTitle, { color: colors.textPrimary }]}
                   numberOfLines={1}
                 >
-                  Nạp Khoai Siêu Tốc (VietQR 24/7)
+                  Thanh toán qua VietQR
                 </Text>
                 <Text
                   style={[styles.qrModalSubtitle, { color: colors.textSecondary }]}
                   numberOfLines={2}
                 >
-                  Quét mã bằng app ngân hàng bất kỳ để nhận khoai tự động
+                  Quét mã bằng ứng dụng ngân hàng.
                 </Text>
               </View>
               <TouchableOpacity
@@ -836,17 +771,6 @@ export default function ThanhToan() {
                         }
                       }}
                     />
-                  </View>
-                  <View style={styles.qrInstantHintRow}>
-                    <Ionicons name="flash" size={13} color="#F59E0B" />
-                    <Text
-                      style={[
-                        styles.qrInstantHintText,
-                        { color: colors.textSecondary },
-                      ]}
-                    >
-                      Xử lý & cộng khoai tức thì
-                    </Text>
                   </View>
                 </View>
 
@@ -1088,20 +1012,7 @@ export default function ThanhToan() {
                         { color: colors.textSecondary },
                       ]}
                     >
-                      <Text
-                        style={{
-                          fontWeight: '800',
-                          color: colors.textPrimary,
-                        }}
-                      >
-                        Xác nhận 2 bước an toàn:{' '}
-                      </Text>
-                      Sau khi bạn nhấn{' '}
-                      <Text style={{ fontWeight: '700', color: colors.wine }}>
-                        "Tôi Đã Chuyển Khoản"
-                      </Text>
-                      , yêu cầu sẽ được gửi tới hệ thống để đối soát và cộng
-                      Khoai vào ví.
+                      Sau khi chuyển khoản, bấm “Tôi Đã Chuyển Khoản” để gửi yêu cầu đối soát.
                     </Text>
                   </View>
                 </View>
@@ -1142,7 +1053,7 @@ export default function ThanhToan() {
                   style={[
                     styles.qrConfirmBtn,
                     {
-                      backgroundColor: colors.wine,
+                      backgroundColor: theme.accentFill,
                       opacity: isProcessing ? 0.7 : 1,
                     },
                   ]}
@@ -1329,7 +1240,7 @@ export default function ThanhToan() {
               <TouchableOpacity
                 style={[
                   styles.receiptActionBtn,
-                  { backgroundColor: colors.wine },
+                  { backgroundColor: theme.accentFill },
                 ]}
                 onPress={() => {
                   setIsSuccessModalOpen(false);
@@ -1633,7 +1544,7 @@ export default function ThanhToan() {
                   style={[
                     styles.transferSubmitBtn,
                     {
-                      backgroundColor: colors.wine,
+                      backgroundColor: theme.accentFill,
                       opacity:
                         isSubmittingTransfer ||
                         !transferReceiver.trim() ||
@@ -1783,62 +1694,17 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 0) + 56 : 94,
     paddingBottom: 110,
   },
-  centerSloganWrap: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginBottom: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sloganOverlineText: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.2,
-    marginBottom: 6,
-  },
-  centerSloganLine1: {
-    fontSize: 21,
-    fontWeight: '800',
-    textAlign: 'center',
-    letterSpacing: -0.3,
-    lineHeight: 27,
-  },
-  centerSloganLine2Row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    marginTop: 2,
-    marginBottom: 6,
-  },
-  sloganOrnamentLine: {
-    width: 22,
-    height: 2,
-    borderRadius: 1,
-    opacity: 0.55,
-  },
-  centerSloganLine2: {
-    fontSize: 24,
-    fontWeight: '900',
-    textAlign: 'center',
-    letterSpacing: -0.4,
-    lineHeight: 30,
-  },
-  centerSloganSub: {
-    fontSize: 12,
-    fontWeight: '500',
-    textAlign: 'center',
-    lineHeight: 17,
+  packageScroll: { flex: 1, zIndex: 1 },
+  pageTitle: {
+    fontSize: 22,
+    lineHeight: 29,
+    fontWeight: '700',
+    marginBottom: 16,
   },
   termsSection: {
     marginTop: 18,
     paddingHorizontal: 4,
     gap: 5,
-  },
-  termsHeading: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    marginBottom: 2,
   },
   termsItemText: {
     fontSize: 11,
@@ -1846,6 +1712,7 @@ const styles = StyleSheet.create({
   },
   fixedFooterBar: {
     position: 'absolute',
+    zIndex: 2,
     left: 0,
     right: 0,
     bottom: 0,
@@ -1920,24 +1787,8 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingRight: 10,
   },
-  potatoTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 4,
-  },
   potatoPackageName: {
     fontSize: 14.5,
-    fontWeight: '800',
-  },
-  potatoBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-  },
-  potatoBadgeText: {
-    fontSize: 9.5,
     fontWeight: '800',
   },
   potatoAmountRow: {
@@ -2089,16 +1940,6 @@ const styles = StyleSheet.create({
   qrImage: {
     width: '100%',
     height: '100%',
-  },
-  qrInstantHintRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 8,
-  },
-  qrInstantHintText: {
-    fontSize: 11.5,
-    fontWeight: '600',
   },
   bankInfoList: {
     gap: 8,

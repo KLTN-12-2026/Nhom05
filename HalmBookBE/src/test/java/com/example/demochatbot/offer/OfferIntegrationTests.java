@@ -49,6 +49,37 @@ class OfferIntegrationTests {
         }
         Map<String, Object> input() { return new HashMap<>(Map.of("kind", "COMBO", "name", "Combo thật", "bookIds", List.of("b1", "b2"), "potato", 11, "planKey", "7", "status", "ACTIVE")); }
     }
+    @Test void appQuoteUsesDirectSelectionAndLeavesWebCartUntouched() {
+        Fixture f = new Fixture();
+        f.cart.setCouponCode("WEB");
+        f.coupon();
+        CustomerRepository customers = mock(CustomerRepository.class);
+        when(customers.findCustomerById(4)).thenReturn(f.reader);
+        when(customers.findByIdForUpdate("reader")).thenReturn(Optional.of(f.reader));
+        CartRepository carts = mock(CartRepository.class);
+        CartItemRepository rows = mock(CartItemRepository.class);
+        var target = new OfferCartService(customers, carts, rows, f.books, f.offers, f.policy, f.pricing, f.tiers);
+        var manager = mock(org.springframework.transaction.PlatformTransactionManager.class);
+        var status = new org.springframework.transaction.support.SimpleTransactionStatus();
+        when(manager.getTransaction(any())).thenReturn(status);
+        var interceptor = new org.springframework.transaction.interceptor.TransactionInterceptor();
+        interceptor.setTransactionManager(manager);
+        interceptor.setTransactionAttributeSource(new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource());
+        var factory = new org.springframework.aop.framework.ProxyFactory(target);
+        factory.addAdvice(interceptor);
+        var app = (OfferCartService) factory.getProxy();
+        var selection = List.of(f.item("b1", null));
+        selection.get(0).setPrice(999.0);
+        var response = app.quoteSelection(4, selection, "REAL", 1L);
+        assertEquals(f.quote(selection, "REAL").view(), response);
+        assertTrue(status.isRollbackOnly());
+        assertEquals("WEB", f.cart.getCouponCode());
+        assertEquals(100, f.reader.getPotatoBalance());
+        verifyNoInteractions(carts, rows);
+        assertThrows(ResponseStatusException.class, () -> app.quoteSelection(4, selection, "MISSING", 1L));
+        assertThrows(ResponseStatusException.class, () -> app.quoteSelection(4, selection, "", 2L));
+    }
+
     @Test void comboUsesItsRealPriceAndAllocatesExactPaidAmountRegardlessOfSelectionOrder() {
         Fixture f = new Fixture(); var first = f.quote(f.comboItems(), ""); var reversed = f.quote(List.of(f.item("b2", "combo"), f.item("b1", "combo")), "");
         assertEquals(18, first.subtotal()); assertEquals(7, first.offerDiscount()); assertEquals(11, first.total()); assertEquals(11, Arrays.stream(first.netPrices()).sum());

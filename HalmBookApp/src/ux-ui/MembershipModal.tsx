@@ -1,6 +1,7 @@
+import { getProfileTheme } from './libraryTheme';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Alert,
@@ -74,6 +75,7 @@ interface MembershipModalProps {
   isCheckingIn?: boolean;
   onCheckinStreak?: () => void;
   lang?: 'vi' | 'en';
+  isDarkMode: boolean;
 }
 
 /**
@@ -90,7 +92,10 @@ export default function MembershipModal({
   summary,
   allTiers,
   lang = 'vi',
+  isDarkMode,
 }: MembershipModalProps) {
+  const colors = getProfileTheme(isDarkMode);
+  const styles = useMemo(() => createStyles(isDarkMode), [isDarkMode]);
   // Modal hiển thị chính sách bảo lưu
   const [showPolicyModal, setShowPolicyModal] = useState(false);
   // [GIẢI THÍCH CODE]: Trạng thái xem chi tiết đặc quyền của một mức cấp bậc
@@ -140,12 +145,12 @@ export default function MembershipModal({
     ? 100
     : Math.min(100, Math.max(0, Math.round((currentXP / (targetXP || 1)) * 100)));
 
-  if (!tiersToRender.length) return <Modal visible={visible} onRequestClose={onClose}><View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 16 }}><Text>Chưa tải được hạng thành viên. Hãy đóng và mở lại để thử lại.</Text><TouchableOpacity onPress={onClose}><Text>Đóng</Text></TouchableOpacity></View></Modal>;
+  if (!tiersToRender.length) return <Modal visible={visible} onRequestClose={onClose}><View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 16, backgroundColor: isDarkMode ? colors.page : undefined }}><Text style={isDarkMode ? { color: colors.text } : undefined}>Chưa tải được hạng thành viên. Hãy đóng và mở lại để thử lại.</Text><TouchableOpacity onPress={onClose}><Text style={isDarkMode ? { color: colors.text } : undefined}>Đóng</Text></TouchableOpacity></View></Modal>;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <ExpoStatusBar style="dark" />
+        <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
 
         {/* ================================================================ */}
         {/* HEADER SÁNG RÕ RÀNG VỚI NÚT QUAY LẠI RÕ NÉT */}
@@ -157,7 +162,7 @@ export default function MembershipModal({
             activeOpacity={0.7}
             hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
           >
-            <Ionicons name="arrow-back" size={26} color="#1a1a1a" />
+            <Ionicons name="arrow-back" size={26} color={isDarkMode ? colors.text : '#1a1a1a'} />
           </TouchableOpacity>
           <View style={styles.headerTitleBox}>
             <Text style={styles.headerTitle}>{lang === 'en' ? 'Membership Tiers & Perks' : 'Hạng Thành Viên & Đặc Quyền'}</Text>
@@ -169,7 +174,7 @@ export default function MembershipModal({
             activeOpacity={0.7}
             hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
           >
-            <Ionicons name="shield-checkmark-outline" size={22} color="#27ae60" />
+            <Ionicons name="shield-checkmark-outline" size={22} color={isDarkMode ? colors.accent : '#27ae60'} />
           </TouchableOpacity>
         </View>
 
@@ -233,7 +238,7 @@ export default function MembershipModal({
             </View>
 
             <View style={styles.vipGuaranteeFooter}>
-              <Ionicons name="shield-checkmark" size={13} color="#2ecc71" />
+              <Ionicons name="shield-checkmark" size={13} color={isDarkMode ? colors.accent : '#2ecc71'} />
               <Text style={styles.vipGuaranteeText}>
                 Bảo lưu vĩnh viễn • Không bao giờ bị hạ cấp
               </Text>
@@ -297,7 +302,7 @@ export default function MembershipModal({
                 {lang === 'en' ? 'Membership Tiers' : 'Hệ Thống Cấp Bậc'}
               </Text>
               <View style={styles.horizontalScrollHintPill}>
-                <Ionicons name="swap-horizontal" size={13} color="#2563eb" />
+                <Ionicons name="swap-horizontal" size={13} color={isDarkMode ? colors.accent : '#2563eb'} />
                 <Text style={styles.horizontalScrollHintText}>
                   {lang === 'en' ? 'Swipe ➔' : 'Vuốt ngang ➔'}
                 </Text>
@@ -340,7 +345,7 @@ export default function MembershipModal({
                   {/* [GIẢI THÍCH CODE]: Ổ khóa ở góc trái trên cùng cho các hạng chưa mở khóa */}
                   {isLocked && (
                     <View style={styles.cardTopLeftLock}>
-                      <Ionicons name="lock-closed" size={12} color="#64748b" />
+                      <Ionicons name="lock-closed" size={12} color={isDarkMode ? colors.secondary : '#64748b'} />
                     </View>
                   )}
 
@@ -354,7 +359,7 @@ export default function MembershipModal({
                       </View>
                     ) : isUnlocked ? (
                       <View style={styles.tagBadgeUnlocked}>
-                        <Ionicons name="checkmark-circle" size={11} color="#16a34a" style={{ marginRight: 4 }} />
+                        <Ionicons name="checkmark-circle" size={11} color={isDarkMode ? colors.accent : '#16a34a'} style={{ marginRight: 4 }} />
                         <Text style={styles.tagBadgeUnlockedText}>
                           {lang === 'en' ? 'UNLOCKED' : 'ĐÃ MỞ KHÓA'}
                         </Text>
@@ -373,35 +378,35 @@ export default function MembershipModal({
                     <View
                       style={[
                         styles.tierItemIconCircle,
-                        isTier1 && { backgroundColor: '#eafaf1' },
-                        isTier2 && { backgroundColor: '#f1f5f9' },
-                        isTier3 && { backgroundColor: '#fef9e7' },
-                        isTier4 && { backgroundColor: '#fff3cd' },
+                        isTier1 && { backgroundColor: isDarkMode ? colors.accentTint : '#eafaf1' },
+                        isTier2 && { backgroundColor: isDarkMode ? colors.inset : '#f1f5f9' },
+                        isTier3 && { backgroundColor: isDarkMode ? colors.warningTint : '#fef9e7' },
+                        isTier4 && { backgroundColor: isDarkMode ? colors.warningTint : '#fff3cd' },
                       ]}
                     >
                       <Text style={{ fontSize: 26 }}>{tier.badgeIcon}</Text>
                     </View>
                     <View style={{ flex: 1, marginLeft: 10 }}>
-                      <Text style={[styles.tierItemName, isTier4 && { color: '#854d0e' }]} numberOfLines={1}>
+                      <Text style={[styles.tierItemName, isTier4 && { color: isDarkMode ? colors.warning : '#854d0e' }]} numberOfLines={1}>
                         {tier.tierName}
                       </Text>
                       <View
                         style={[
                           styles.tierBadgeSubtitlePill,
-                          isTier1 && { backgroundColor: '#eafaf1' },
-                          isTier2 && { backgroundColor: '#f1f5f9' },
-                          isTier3 && { backgroundColor: '#fef9e7' },
-                          isTier4 && { backgroundColor: '#fef08a' },
+                          isTier1 && { backgroundColor: isDarkMode ? colors.accentTint : '#eafaf1' },
+                          isTier2 && { backgroundColor: isDarkMode ? colors.inset : '#f1f5f9' },
+                          isTier3 && { backgroundColor: isDarkMode ? colors.warningTint : '#fef9e7' },
+                          isTier4 && { backgroundColor: isDarkMode ? colors.warningTint : '#fef08a' },
                           { alignSelf: 'flex-start', marginTop: 2 },
                         ]}
                       >
                         <Text
                           style={[
                             styles.tierBadgeSubtitleText,
-                            isTier1 && { color: '#27ae60' },
-                            isTier2 && { color: '#475569' },
-                            isTier3 && { color: '#b45309' },
-                            isTier4 && { color: '#854d0e' },
+                            isTier1 && { color: isDarkMode ? colors.accent : '#27ae60' },
+                            isTier2 && { color: isDarkMode ? colors.secondary : '#475569' },
+                            isTier3 && { color: isDarkMode ? colors.warning : '#b45309' },
+                            isTier4 && { color: isDarkMode ? colors.warning : '#854d0e' },
                           ]}
                           numberOfLines={1}
                         >
@@ -422,7 +427,7 @@ export default function MembershipModal({
                         activeOpacity={0.8}
                         onPress={() => setSelectedDetailTier(tier)}
                       >
-                        <Ionicons name="checkmark-circle" size={15} color="#15803d" />
+                        <Ionicons name="checkmark-circle" size={15} color={isDarkMode ? colors.accent : '#15803d'} />
                         <Text style={styles.cardStatusBtnCurrentText}>
                           {lang === 'en' ? 'View Details ➔' : 'Xem Chi Tiết ➔'}
                         </Text>
@@ -472,7 +477,7 @@ export default function MembershipModal({
             <View style={styles.popupCard}>
               <View style={styles.popupHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Ionicons name="shield-checkmark" size={22} color="#27ae60" />
+                  <Ionicons name="shield-checkmark" size={22} color={isDarkMode ? colors.accent : '#27ae60'} />
                   <Text style={styles.popupTitle}>Chính Sách Bảo Lưu Vĩnh Viễn</Text>
                 </View>
                 <TouchableOpacity
@@ -486,7 +491,7 @@ export default function MembershipModal({
 
               <ScrollView style={{ maxHeight: 260 }} showsVerticalScrollIndicator={false}>
                 <Text style={styles.popupParagraph}>
-                  Khác biệt với các nền tảng thông thường yêu cầu tích lũy lại sau mỗi chu kỳ 12 tháng, HALM BOOK cam kết <Text style={{ fontWeight: '800', color: '#27ae60' }}>BẢO LƯU TRỌN ĐỜI</Text> thứ hạng thành viên của bạn:
+                  Khác biệt với các nền tảng thông thường yêu cầu tích lũy lại sau mỗi chu kỳ 12 tháng, HALM BOOK cam kết <Text style={{ fontWeight: '800', color: isDarkMode ? colors.accent : '#27ae60' }}>BẢO LƯU TRỌN ĐỜI</Text> thứ hạng thành viên của bạn:
                 </Text>
                 <View style={styles.popupBullet}>
                   <Text style={styles.popupBulletDot}>✓</Text>
@@ -543,10 +548,10 @@ export default function MembershipModal({
                     <View
                       style={[
                         styles.popupIconCircle,
-                        (selectedDetailTier.rankOrder ?? selectedDetailTier.tierId) === 1 && { backgroundColor: '#dcfce7' },
-                        (selectedDetailTier.rankOrder ?? selectedDetailTier.tierId) === 2 && { backgroundColor: '#e2e8f0' },
-                        (selectedDetailTier.rankOrder ?? selectedDetailTier.tierId) === 3 && { backgroundColor: '#fef3c7' },
-                        (selectedDetailTier.rankOrder ?? selectedDetailTier.tierId) === 4 && { backgroundColor: '#fef08a' },
+                        (selectedDetailTier.rankOrder ?? selectedDetailTier.tierId) === 1 && { backgroundColor: isDarkMode ? colors.accentTint : '#dcfce7' },
+                        (selectedDetailTier.rankOrder ?? selectedDetailTier.tierId) === 2 && { backgroundColor: isDarkMode ? colors.inset : '#e2e8f0' },
+                        (selectedDetailTier.rankOrder ?? selectedDetailTier.tierId) === 3 && { backgroundColor: isDarkMode ? colors.warningTint : '#fef3c7' },
+                        (selectedDetailTier.rankOrder ?? selectedDetailTier.tierId) === 4 && { backgroundColor: isDarkMode ? colors.warningTint : '#fef08a' },
                       ]}
                     >
                       <Text style={{ fontSize: 24 }}>{selectedDetailTier.badgeIcon}</Text>
@@ -563,7 +568,7 @@ export default function MembershipModal({
                     style={{ padding: 4 }}
                     hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                   >
-                    <Ionicons name="close" size={24} color="#888888" />
+                    <Ionicons name="close" size={24} color={isDarkMode ? colors.secondary : '#888888'} />
                   </TouchableOpacity>
                 </View>
 
@@ -575,7 +580,7 @@ export default function MembershipModal({
                 >
                   {/* Banner chiết khấu */}
                   <View style={styles.popupDiscountBanner}>
-                    <Ionicons name="pricetag" size={14} color="#b45309" />
+                    <Ionicons name="pricetag" size={14} color={isDarkMode ? colors.warning : '#b45309'} />
                     <Text style={styles.popupDiscountBannerText}>
                       {lang === 'en'
                         ? `${selectedDetailTier.discountPercent}% Discount on Book Rentals`
@@ -586,14 +591,14 @@ export default function MembershipModal({
                   {/* Điều kiện đạt hạng */}
                   <View style={styles.popupReqBox}>
                     <View style={styles.popupReqItem}>
-                      <Ionicons name="book-outline" size={15} color="#059669" />
+                      <Ionicons name="book-outline" size={15} color={isDarkMode ? colors.accent : '#059669'} />
                       <Text style={styles.popupReqText}>
                         {selectedDetailTier.minBooksRequired > 0
                           ? (lang === 'en' ? `Read ${selectedDetailTier.minBooksRequired} books` : `Đọc ${selectedDetailTier.minBooksRequired} cuốn`)
                           : (lang === 'en' ? 'New reader' : 'Mở sẵn')}
                       </Text>
                     </View>
-                    <Text style={{ color: '#cbd5e1' }}>•</Text>
+                    <Text style={{ color: isDarkMode ? colors.secondary : '#cbd5e1' }}>•</Text>
                     <View style={styles.popupReqItem}>
                       <Text style={{ fontSize: 13 }}>🥔</Text>
                       <Text style={styles.popupReqText}>
@@ -614,7 +619,7 @@ export default function MembershipModal({
                     <View style={{ gap: 8, marginTop: 6 }}>
                       {selectedDetailTier.benefits.map((benefit, index) => (
                         <View key={index} style={styles.popupPerkItem}>
-                          <Ionicons name="checkmark-circle" size={16} color="#16a34a" style={{ marginTop: 1 }} />
+                          <Ionicons name="checkmark-circle" size={16} color={isDarkMode ? colors.accent : '#16a34a'} style={{ marginTop: 1 }} />
                           <Text style={styles.popupPerkText}>{benefit}</Text>
                         </View>
                       ))}
@@ -631,7 +636,7 @@ export default function MembershipModal({
                     </View>
                   ) : (
                     <View style={styles.popupAchievedBox}>
-                      <Ionicons name="checkmark-circle" size={18} color="#15803d" />
+                      <Ionicons name="checkmark-circle" size={18} color={isDarkMode ? colors.accent : '#15803d'} />
                       <Text style={styles.popupAchievedText}>
                         {lang === 'en' ? 'You have achieved this tier' : 'Bạn đã đạt được hạng này'}
                       </Text>
@@ -647,11 +652,13 @@ export default function MembershipModal({
   );
 }
 
-const styles = StyleSheet.create({
-  // NỀN SÁNG CHUẨN APP (LIGHT MODE)
+const createStyles = (
+  isDarkMode: boolean,
+  colors = getProfileTheme(isDarkMode),
+) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: isDarkMode ? colors.page : '#f8f9fa',
   },
   header: {
     flexDirection: 'row',
@@ -660,9 +667,9 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 0) + 10 : 50,
     paddingBottom: 14,
     paddingHorizontal: 16,
-    backgroundColor: '#ffffff',
+    backgroundColor: isDarkMode ? colors.surface : '#ffffff',
     borderBottomWidth: 1,
-    borderBottomColor: '#ebebeb',
+    borderBottomColor: isDarkMode ? colors.border : '#ebebeb',
     elevation: 2,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
@@ -673,7 +680,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#f0f2f5',
+    backgroundColor: isDarkMode ? colors.inset : '#f0f2f5',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -681,7 +688,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#f0f2f5',
+    backgroundColor: isDarkMode ? colors.inset : '#f0f2f5',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -691,11 +698,11 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#1a1a1a',
+    color: isDarkMode ? colors.text : '#1a1a1a',
   },
   headerSubtitle: {
     fontSize: 11,
-    color: '#666666',
+    color: isDarkMode ? colors.secondary : '#666666',
     marginTop: 2,
   },
   scrollBody: {
@@ -706,7 +713,7 @@ const styles = StyleSheet.create({
 
   // 1. VIP CARD
   vipCard: {
-    backgroundColor: '#1c1f26',
+    backgroundColor: isDarkMode ? colors.surface : '#1c1f26',
     borderRadius: 20,
     padding: 20,
     marginBottom: 16,
@@ -725,29 +732,29 @@ const styles = StyleSheet.create({
   vipCardLogo: {
     fontSize: 14,
     fontWeight: '900',
-    color: '#ffffff',
+    color: isDarkMode ? colors.text : '#ffffff',
     letterSpacing: 0.5,
   },
   vipCardBadgePill: {
-    backgroundColor: 'rgba(241, 196, 15, 0.2)',
+    backgroundColor: isDarkMode ? colors.accentTint : 'rgba(241, 196, 15, 0.2)',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(241, 196, 15, 0.4)',
+    borderColor: isDarkMode ? colors.accentBorder : 'rgba(241, 196, 15, 0.4)',
   },
   vipCardBadgeText: {
     fontSize: 9,
     fontWeight: '800',
-    color: '#f1c40f',
+    color: isDarkMode ? colors.accent : '#f1c40f',
   },
   chipSimBox: {
     width: 38,
     height: 26,
     borderRadius: 5,
-    backgroundColor: '#dcb347',
+    backgroundColor: isDarkMode ? colors.accentTint : '#dcb347',
     borderWidth: 1,
-    borderColor: '#8c6c18',
+    borderColor: isDarkMode ? colors.accentBorder : '#8c6c18',
     overflow: 'hidden',
     position: 'relative',
     justifyContent: 'center',
@@ -767,7 +774,7 @@ const styles = StyleSheet.create({
     right: 0,
     top: 12,
     height: 1,
-    backgroundColor: '#8c6c18',
+    backgroundColor: isDarkMode ? colors.accentFill : '#8c6c18',
   },
   chipDividerVLeft: {
     position: 'absolute',
@@ -775,7 +782,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 12,
     width: 1,
-    backgroundColor: '#8c6c18',
+    backgroundColor: isDarkMode ? colors.accentFill : '#8c6c18',
   },
   chipDividerVRight: {
     position: 'absolute',
@@ -783,7 +790,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     right: 12,
     width: 1,
-    backgroundColor: '#8c6c18',
+    backgroundColor: isDarkMode ? colors.accentFill : '#8c6c18',
   },
   vipCardMid: {
     flexDirection: 'row',
@@ -794,18 +801,18 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: isDarkMode ? colors.inset : 'rgba(255, 255, 255, 0.1)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   vipTierName: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#ffffff',
+    color: isDarkMode ? colors.text : '#ffffff',
     letterSpacing: 0.5,
   },
   vipTierNumberPill: {
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    backgroundColor: isDarkMode ? colors.inset : 'rgba(255, 255, 255, 0.15)',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
@@ -813,12 +820,12 @@ const styles = StyleSheet.create({
   vipTierNumberText: {
     fontSize: 9,
     fontWeight: '800',
-    color: '#ffffff',
+    color: isDarkMode ? colors.text : '#ffffff',
   },
   vipDiscountText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#f1c40f',
+    color: isDarkMode ? colors.accent : '#f1c40f',
     marginTop: 3,
   },
   vipCardBottom: {
@@ -827,31 +834,31 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.1)',
+    borderTopColor: isDarkMode ? colors.border : 'rgba(255, 255, 255, 0.1)',
   },
   vipLabel: {
     fontSize: 9,
     fontWeight: '700',
-    color: '#8c93a4',
+    color: isDarkMode ? colors.secondary : '#8c93a4',
     letterSpacing: 0.5,
   },
   vipName: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#ffffff',
+    color: isDarkMode ? colors.text : '#ffffff',
     marginTop: 2,
   },
   vipCode: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#f1c40f',
+    color: isDarkMode ? colors.accent : '#f1c40f',
     marginTop: 2,
   },
   vipGuaranteeFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(46, 204, 113, 0.12)',
+    backgroundColor: isDarkMode ? colors.accentTint : 'rgba(46, 204, 113, 0.12)',
     paddingVertical: 5,
     borderRadius: 8,
     marginTop: 12,
@@ -860,17 +867,17 @@ const styles = StyleSheet.create({
   vipGuaranteeText: {
     fontSize: 10,
     fontWeight: '700',
-    color: '#2ecc71',
+    color: isDarkMode ? colors.accent : '#2ecc71',
   },
 
   // 2. PROGRESS CARD
   progressCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: isDarkMode ? colors.surface : '#ffffff',
     borderRadius: 16,
     padding: 16,
     marginBottom: 20,
     borderWidth: 1,
-    borderColor: '#e8e8e8',
+    borderColor: isDarkMode ? colors.border : '#e8e8e8',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.03,
@@ -880,13 +887,13 @@ const styles = StyleSheet.create({
   progressCardPreTitle: {
     fontSize: 10,
     fontWeight: '800',
-    color: '#888888',
+    color: isDarkMode ? colors.secondary : '#888888',
     letterSpacing: 0.8,
   },
   progressCardTargetName: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#1a1a1a',
+    color: isDarkMode ? colors.text : '#1a1a1a',
     marginTop: 3,
   },
   progressSubHeaderRow: {
@@ -899,10 +906,10 @@ const styles = StyleSheet.create({
   progressSubLabel: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#64748b',
+    color: isDarkMode ? colors.secondary : '#64748b',
   },
   progressCardPercentBadge: {
-    backgroundColor: '#e8f4fd',
+    backgroundColor: isDarkMode ? colors.accentTint : '#e8f4fd',
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 8,
@@ -910,18 +917,18 @@ const styles = StyleSheet.create({
   progressCardPercentText: {
     fontSize: 11.5,
     fontWeight: '800',
-    color: '#2980b9',
+    color: isDarkMode ? colors.accent : '#2980b9',
   },
   progressBarTrack: {
     height: 10,
-    backgroundColor: '#f0f2f5',
+    backgroundColor: isDarkMode ? colors.inset : '#f0f2f5',
     borderRadius: 5,
     overflow: 'hidden',
     marginBottom: 8,
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: '#2c3a7a',
+    backgroundColor: isDarkMode ? colors.accentFill : '#2c3a7a',
     borderRadius: 5,
   },
   progressValueRow: {
@@ -933,12 +940,12 @@ const styles = StyleSheet.create({
   progressValueText: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#e67e22',
+    color: isDarkMode ? colors.warning : '#e67e22',
   },
   progressRemainingText: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#64748b',
+    color: isDarkMode ? colors.secondary : '#64748b',
   },
 
   // 3. TIERS LIST
@@ -948,11 +955,11 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#1a1a1a',
+    color: isDarkMode ? colors.text : '#1a1a1a',
   },
   sectionSubtitle: {
     fontSize: 11.5,
-    color: '#666666',
+    color: isDarkMode ? colors.secondary : '#666666',
     marginTop: 3,
     lineHeight: 16,
   },
@@ -969,7 +976,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#eff6ff',
+    backgroundColor: isDarkMode ? colors.accentTint : '#eff6ff',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
@@ -977,15 +984,15 @@ const styles = StyleSheet.create({
   horizontalScrollHintText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#2563eb',
+    color: isDarkMode ? colors.accent : '#2563eb',
   },
   tierItemCard: {
     width: 270,
-    backgroundColor: '#ffffff',
+    backgroundColor: isDarkMode ? colors.surface : '#ffffff',
     borderRadius: 18,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: isDarkMode ? colors.border : '#e5e7eb',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
@@ -994,18 +1001,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   tierItemCardCurrent: {
-    borderColor: '#10b981',
+    borderColor: isDarkMode ? colors.accent : '#10b981',
     borderWidth: 2,
-    backgroundColor: '#fcfdfd',
+    backgroundColor: isDarkMode ? colors.accentTint : '#fcfdfd',
   },
   tierItemCardPopular: {
-    borderColor: '#f59e0b',
+    borderColor: isDarkMode ? colors.warning : '#f59e0b',
     borderWidth: 1.5,
   },
   tierItemCardVip: {
-    borderColor: '#eab308',
+    borderColor: isDarkMode ? colors.warning : '#eab308',
     borderWidth: 2,
-    backgroundColor: '#fffdf5',
+    backgroundColor: isDarkMode ? colors.warningTint : '#fffdf5',
   },
   tierPillRow: {
     flexDirection: 'row',
@@ -1013,7 +1020,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   tagBadgeEmerald: {
-    backgroundColor: '#10b981',
+    backgroundColor: isDarkMode ? colors.accentFill : '#10b981',
     paddingHorizontal: 12,
     paddingVertical: 3,
     borderRadius: 12,
@@ -1021,9 +1028,9 @@ const styles = StyleSheet.create({
   tagBadgeUnlocked: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ecfdf5',
+    backgroundColor: isDarkMode ? colors.accentTint : '#ecfdf5',
     borderWidth: 1,
-    borderColor: '#a7f3d0',
+    borderColor: isDarkMode ? colors.accentBorder : '#a7f3d0',
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 12,
@@ -1031,13 +1038,13 @@ const styles = StyleSheet.create({
   tagBadgeUnlockedText: {
     fontSize: 9.5,
     fontWeight: '800',
-    color: '#15803d',
+    color: isDarkMode ? colors.accent : '#15803d',
     letterSpacing: 0.3,
   },
   tagBadgeLocked: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: isDarkMode ? colors.inset : '#f1f5f9',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: isDarkMode ? colors.border : '#cbd5e1',
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 12,
@@ -1045,13 +1052,13 @@ const styles = StyleSheet.create({
   tagBadgeLockedText: {
     fontSize: 9.5,
     fontWeight: '800',
-    color: '#475569',
+    color: isDarkMode ? colors.secondary : '#475569',
     letterSpacing: 0.3,
   },
   tagBadgeText: {
     fontSize: 9.5,
     fontWeight: '900',
-    color: '#ffffff',
+    color: isDarkMode ? colors.onAccent : '#ffffff',
     letterSpacing: 0.5,
   },
   cardTopLeftLock: {
@@ -1061,16 +1068,16 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: isDarkMode ? colors.inset : '#f1f5f9',
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 10,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: isDarkMode ? colors.border : '#cbd5e1',
   },
   tierItemCardLocked: {
-    borderColor: '#e2e8f0',
-    backgroundColor: '#fafbfc',
+    borderColor: isDarkMode ? colors.border : '#e2e8f0',
+    backgroundColor: isDarkMode ? colors.surface : '#fafbfc',
   },
   tierItemTop: {
     flexDirection: 'row',
@@ -1087,7 +1094,7 @@ const styles = StyleSheet.create({
   tierItemName: {
     fontSize: 17,
     fontWeight: '900',
-    color: '#1a1a1a',
+    color: isDarkMode ? colors.text : '#1a1a1a',
   },
   tierBadgeSubtitlePill: {
     paddingHorizontal: 8,
@@ -1100,13 +1107,13 @@ const styles = StyleSheet.create({
   },
   tierItemReq: {
     fontSize: 11.5,
-    color: '#64748b',
+    color: isDarkMode ? colors.secondary : '#64748b',
     marginTop: 2,
     fontWeight: '600',
   },
   tierDivider: {
     height: 1,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: isDarkMode ? colors.inset : '#f1f5f9',
     marginVertical: 12,
   },
   perksList: {
@@ -1120,7 +1127,7 @@ const styles = StyleSheet.create({
   perkText: {
     flex: 1,
     fontSize: 12.5,
-    color: '#334155',
+    color: isDarkMode ? colors.secondary : '#334155',
     lineHeight: 18,
     fontWeight: '500',
   },
@@ -1129,69 +1136,69 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#ecfdf5',
+    backgroundColor: isDarkMode ? colors.accentTint : '#ecfdf5',
     borderWidth: 1,
-    borderColor: '#a7f3d0',
+    borderColor: isDarkMode ? colors.accentBorder : '#a7f3d0',
     paddingVertical: 9,
     borderRadius: 10,
   },
   cardStatusBtnCurrentText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#15803d',
+    color: isDarkMode ? colors.accent : '#15803d',
   },
   cardStatusBtnNext: {
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: isDarkMode ? colors.inset : '#f8fafc',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: isDarkMode ? colors.border : '#cbd5e1',
     paddingVertical: 9,
     borderRadius: 10,
   },
   cardStatusBtnNextText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#334155',
+    color: isDarkMode ? colors.secondary : '#334155',
   },
   cardStatusBtnGold: {
     alignItems: 'center',
-    backgroundColor: '#fefce8',
+    backgroundColor: isDarkMode ? colors.warningTint : '#fefce8',
     borderWidth: 1,
-    borderColor: '#fde047',
+    borderColor: isDarkMode ? colors.border : '#fde047',
     paddingVertical: 9,
     borderRadius: 10,
   },
   cardStatusBtnGoldText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#a16207',
+    color: isDarkMode ? colors.warning : '#a16207',
   },
   cardStatusBtnVip: {
     alignItems: 'center',
-    backgroundColor: '#fef08a',
+    backgroundColor: isDarkMode ? colors.warningTint : '#fef08a',
     paddingVertical: 9,
     borderRadius: 10,
   },
   cardStatusBtnVipText: {
     fontSize: 12,
     fontWeight: '900',
-    color: '#713f12',
+    color: isDarkMode ? colors.warning : '#713f12',
   },
   cardStatusBtnUnlocked: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#f8fafc',
+    backgroundColor: isDarkMode ? colors.inset : '#f8fafc',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: isDarkMode ? colors.border : '#e2e8f0',
     paddingVertical: 9,
     borderRadius: 10,
   },
   cardStatusBtnUnlockedText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#64748b',
+    color: isDarkMode ? colors.secondary : '#64748b',
   },
 
   // 4. BOTTOM BACK BUTTON
@@ -1199,9 +1206,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ffffff',
+    backgroundColor: isDarkMode ? colors.surface : '#ffffff',
     borderWidth: 1,
-    borderColor: '#d6d9e0',
+    borderColor: isDarkMode ? colors.border : '#d6d9e0',
     borderRadius: 14,
     paddingVertical: 14,
     gap: 8,
@@ -1214,7 +1221,7 @@ const styles = StyleSheet.create({
   bottomBackBtnText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#2c3a7a',
+    color: isDarkMode ? colors.accent : '#2c3a7a',
   },
 
   // POPUP
@@ -1227,7 +1234,7 @@ const styles = StyleSheet.create({
   },
   popupCard: {
     width: '100%',
-    backgroundColor: '#ffffff',
+    backgroundColor: isDarkMode ? colors.surface : '#ffffff',
     borderRadius: 20,
     padding: 20,
     shadowColor: '#000',
@@ -1242,17 +1249,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    borderBottomColor: isDarkMode ? colors.border : '#f0f0f0',
     paddingBottom: 10,
   },
   popupTitle: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#1a1a1a',
+    color: isDarkMode ? colors.text : '#1a1a1a',
   },
   popupParagraph: {
     fontSize: 13,
-    color: '#333333',
+    color: isDarkMode ? colors.text : '#333333',
     lineHeight: 19,
     marginBottom: 10,
   },
@@ -1265,16 +1272,16 @@ const styles = StyleSheet.create({
   popupBulletDot: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#27ae60',
+    color: isDarkMode ? colors.accent : '#27ae60',
   },
   popupBulletText: {
     flex: 1,
     fontSize: 12,
-    color: '#555555',
+    color: isDarkMode ? colors.secondary : '#555555',
     lineHeight: 17,
   },
   popupCloseBtn: {
-    backgroundColor: '#2c3a7a',
+    backgroundColor: isDarkMode ? colors.accentFill : '#2c3a7a',
     borderRadius: 12,
     paddingVertical: 11,
     alignItems: 'center',
@@ -1283,7 +1290,7 @@ const styles = StyleSheet.create({
   popupCloseBtnText: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#ffffff',
+    color: isDarkMode ? colors.onAccent : '#ffffff',
   },
   // 5. POPUP DETAIL STYLES
   detailPopupOverlay: {
@@ -1301,7 +1308,7 @@ const styles = StyleSheet.create({
   detailPopupCard: {
     width: '100%',
     maxHeight: '85%',
-    backgroundColor: '#ffffff',
+    backgroundColor: isDarkMode ? colors.surface : '#ffffff',
     borderRadius: 20,
     padding: 18,
     shadowColor: '#000',
@@ -1320,21 +1327,21 @@ const styles = StyleSheet.create({
   popupTierTitle: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#0f172a',
+    color: isDarkMode ? colors.text : '#0f172a',
   },
   popupTierSub: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#64748b',
+    color: isDarkMode ? colors.secondary : '#64748b',
     marginTop: 1,
   },
   popupDiscountBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#fef3c7',
+    backgroundColor: isDarkMode ? colors.warningTint : '#fef3c7',
     borderWidth: 1,
-    borderColor: '#fde68a',
+    borderColor: isDarkMode ? colors.border : '#fde68a',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 10,
@@ -1343,7 +1350,7 @@ const styles = StyleSheet.create({
   popupDiscountBannerText: {
     fontSize: 11.5,
     fontWeight: '800',
-    color: '#b45309',
+    color: isDarkMode ? colors.warning : '#b45309',
     flex: 1,
   },
   popupReqBox: {
@@ -1351,7 +1358,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
-    backgroundColor: '#f8fafc',
+    backgroundColor: isDarkMode ? colors.inset : '#f8fafc',
     borderRadius: 10,
     paddingVertical: 8,
     paddingHorizontal: 12,
@@ -1365,35 +1372,35 @@ const styles = StyleSheet.create({
   popupReqText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#334155',
+    color: isDarkMode ? colors.secondary : '#334155',
   },
   popupPerksHeading: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#1e293b',
+    color: isDarkMode ? colors.text : '#1e293b',
     marginBottom: 4,
   },
   popupPerkItem: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    backgroundColor: '#f8fafc',
+    backgroundColor: isDarkMode ? colors.inset : '#f8fafc',
     borderRadius: 10,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#f1f5f9',
+    borderColor: isDarkMode ? colors.border : '#f1f5f9',
   },
   popupPerkText: {
     flex: 1,
     fontSize: 12.5,
-    color: '#334155',
+    color: isDarkMode ? colors.secondary : '#334155',
     lineHeight: 18,
     fontWeight: '600',
   },
   popupUpgradeBtn: {
-    backgroundColor: '#fff7ed',
+    backgroundColor: isDarkMode ? colors.warningTint : '#fff7ed',
     borderWidth: 1.5,
-    borderColor: '#fed7aa',
+    borderColor: isDarkMode ? colors.border : '#fed7aa',
     borderRadius: 14,
     paddingVertical: 13,
     paddingHorizontal: 14,
@@ -1408,22 +1415,22 @@ const styles = StyleSheet.create({
   popupUpgradeBtnText: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#1e293b',
+    color: isDarkMode ? colors.text : '#1e293b',
     textAlign: 'center',
   },
   popupUpgradeXRed: {
     fontSize: 15.5,
     fontWeight: '900',
-    color: '#dc2626',
+    color: isDarkMode ? colors.danger : '#dc2626',
   },
   popupAchievedBox: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#ecfdf5',
+    backgroundColor: isDarkMode ? colors.accentTint : '#ecfdf5',
     borderWidth: 1.5,
-    borderColor: '#a7f3d0',
+    borderColor: isDarkMode ? colors.accentBorder : '#a7f3d0',
     borderRadius: 14,
     paddingVertical: 12,
     paddingHorizontal: 16,
@@ -1431,20 +1438,20 @@ const styles = StyleSheet.create({
   popupAchievedText: {
     fontSize: 13.5,
     fontWeight: '800',
-    color: '#15803d',
+    color: isDarkMode ? colors.accent : '#15803d',
     textAlign: 'center',
   },
   cardStatusBtnAction: {
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: isDarkMode ? colors.inset : '#f8fafc',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: isDarkMode ? colors.border : '#cbd5e1',
     paddingVertical: 9,
     borderRadius: 10,
   },
   cardStatusBtnActionText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#334155',
+    color: isDarkMode ? colors.secondary : '#334155',
   },
 });

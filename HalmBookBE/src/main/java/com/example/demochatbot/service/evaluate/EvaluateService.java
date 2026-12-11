@@ -2,6 +2,8 @@ package com.example.demochatbot.service.evaluate;
 
 import com.example.demochatbot.dto.EvaluateCreateRequest;
 import com.example.demochatbot.dto.EvaluateDto;
+import com.example.demochatbot.model.Book;
+import com.example.demochatbot.model.Customer;
 
 import java.util.List;
 
@@ -38,6 +40,8 @@ public interface EvaluateService {
      * @param accountId ID tài khoản người dùng đăng nhập (nếu có)
      */
     EvaluateDto createEvaluate(EvaluateCreateRequest request, Integer accountId);
+
+    EvaluateDto createAppEvaluate(EvaluateCreateRequest request, Customer customer, Book book);
 
     /**
      * Tăng lượt thích cho 1 đánh giá

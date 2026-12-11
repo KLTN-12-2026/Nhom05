@@ -1,7 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
-import { BlurTargetView } from 'expo-blur';
-import { ComponentRef, ComponentType, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ComponentType, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Animated, AppState, BackHandler, Easing, Modal, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import ChatBotScreen, { ChatMessage } from './src/ux-ui/chatbot';
@@ -16,7 +15,6 @@ import HalmBookHistory from './src/ux-ui/lsgiaodich';
 import ManHinhDoc from './src/ux-ui/manhinhdoc';
 import { AppLanguage, AppNavigate, AppScreen, BookData, GenreBooksParams, NavigationContext, NavigationOptions } from './src/ux-ui/navigation';
 import ThanhToan from './src/ux-ui/PTThanhtoan';
-import SharedHeader from './src/ux-ui/sharedheader';
 import TheLoai from './src/ux-ui/theloai';
 import ThongBaoScreen from './src/ux-ui/thongbao';
 import TimKiem from './src/ux-ui/timkiem';
@@ -30,6 +28,7 @@ import { API_BASE_URL } from './src/ux-ui/apiService';
 import { addToReadingList } from './src/ux-ui/readingHistory';
 import { clearLegacyBookshelfKeys } from './src/ux-ui/userStorage';
 import { installSessionSecurity } from './src/ux-ui/sessionSecurity';
+import { syncCoverage } from './src/ux-ui/coverageSync';
 
 interface ScreenRoute extends NavigationOptions {
   name: AppScreen;
@@ -37,11 +36,6 @@ interface ScreenRoute extends NavigationOptions {
   genre?: GenreBooksParams;
   initialBookshelfTab?: 'dangdoc' | 'dangthue' | 'dathue' | 'yeuthich' | 'tailen' | 'duoctang';
 }
-
-const SCREENS_WITH_SHARED_HEADER: AppScreen[] = [
-  'categories',
-  'transactions',
-];
 
 // Cấu hình hiệu ứng chuyển trang mượt mà (Navigation Transition Options)
 const SCREEN_TRANSITION_OPTIONS: Partial<
@@ -81,6 +75,17 @@ export default function App() {
   const [isFooterVisible, setIsFooterVisible] = useState(true);
   const [homeRefreshKey, setHomeRefreshKey] = useState(0);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(isSessionActive());
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    const controller = new AbortController();
+    const flush = () => {
+      if (AppState.currentState === 'active') void syncCoverage(undefined, controller.signal).catch(() => {});
+    };
+    flush();
+    const timer = setInterval(flush, 30000);
+    const listener = AppState.addEventListener('change', flush);
+    return () => { controller.abort(); clearInterval(timer); listener.remove(); };
+  }, [isLoggedIn]);
   const sessionEnding = useRef(false);
   const sessionEpoch = useRef(0);
   // [GIẢI THÍCH CODE]: Quản lý ảnh đại diện & chữ cái đầu đồng bộ cho các màn được chỉ định
@@ -153,7 +158,6 @@ export default function App() {
     pendingAuthAction.current = null;
   }, []);
 
-  const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
   const [isChatLoading, setIsChatLoading] = useState(false);
   const chatRequest = useRef<AbortController | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
@@ -406,7 +410,7 @@ export default function App() {
       return true;
     });
     return () => subscription.remove();
-  }, [routes.length]);
+  }, [routes.length, goBack]);
 
   const clearLocalSession = useCallback(async () => {
       sessionEpoch.current++;
@@ -674,11 +678,6 @@ export default function App() {
     ]
   );
 
-  const showSharedHeader = useMemo(
-    () => SCREENS_WITH_SHARED_HEADER.includes(currentRoute.name),
-    [currentRoute.name]
-  );
-
   let screen;
   switch (currentRoute.name) {
     case 'auth':
@@ -707,7 +706,7 @@ export default function App() {
       screen = <TuSach key={`bookshelf_${isLoggedIn}_${userAvatarUrl}_${currentRoute.initialBookshelfTab ?? 'dangdoc'}`} initialTab={currentRoute.initialBookshelfTab} />;
       break;
     case 'profile':
-      screen = <TrangCaNhan />;
+      screen = <TrangCaNhan onPasswordLockout={clearLocalSession} />;
       break;
     case 'categories':
       screen = <TheLoai />;
@@ -750,51 +749,22 @@ export default function App() {
     case 'bookDetail':
       screen = currentRoute.book ? (
         <BookDetailScreen
+          key={currentRoute.book.id}
           book={currentRoute.book}
           onBack={goBack}
-          onStartReading={(initialChapterIndex, options) => {
-            const requestedChapterIndex = typeof initialChapterIndex === 'number' ? initialChapterIndex : 0;
-            const isTrialMode = Boolean(options?.isTrialMode);
+          onStartReading={(initialChapterIndex?: number, options?: { isTrialMode?: boolean; startFromBeginning?: boolean; initialChapterTitle?: string }) => {
+            const activeBook = currentRoute.book;
+            if (!activeBook) return;
+            const isTrialMode = options?.isTrialMode;
             const startFromBeginning = Boolean(options?.startFromBeginning);
-            const safeChapterIndex = (!isLoggedIn && !isSessionActive()) || isTrialMode
-              ? Math.min(Math.max(0, requestedChapterIndex), 2)
-              : requestedChapterIndex;
-            if (!isTrialMode && !isLoggedIn && !isSessionActive() && requestedChapterIndex > 2) {
-              showLoginAlert(
-                'Đăng nhập để tiếp tục đến chương này. Khách có thể đọc thử 3 chương đầu.',
-                () => setRoutes((current) => [
-                  ...current,
-                  {
-                    name: 'reader',
-                    book: {
-                      ...currentRoute.book,
-                      id: currentRoute.book?.id || 'book-1',
-                      title: currentRoute.book?.title || 'Đọc sách',
-                      initialChapterIndex: 2,
-                    } as any,
-                  },
-                ])
-              );
-              return;
-            }
-            if (currentRoute.book) {
-              addToReadingList({
-                id: currentRoute.book.id,
-                title: currentRoute.book.title,
-                author: currentRoute.book.author,
-                chapter: currentRoute.book.chapter,
-                img_url: currentRoute.book.img_url,
-                coverImage: currentRoute.book.coverImage,
-              });
-            }
+            void addToReadingList(activeBook);
             navigate('reader', {
-              ...currentRoute.book,
-              id: currentRoute.book?.id || 'book-1',
-              title: currentRoute.book?.title || 'Đọc sách',
-              initialChapterIndex: typeof safeChapterIndex === 'number' ? safeChapterIndex : 0,
+              ...activeBook,
+              initialChapterIndex,
+              initialChapterTitle: options?.initialChapterTitle,
               startFromBeginning,
               isTrialMode,
-            } as any);
+            });
           }}
         />
       ) : null;
@@ -819,7 +789,7 @@ export default function App() {
               backgroundColor:
                 currentRoute.name === 'cart'
                   ? isDarkMode
-                    ? '#242321'
+                    ? '#101319'
                     : '#FFFFFF'
                   : currentRoute.name === 'payment'
                     ? isDarkMode
@@ -828,22 +798,13 @@ export default function App() {
                     : isDarkMode ? '#181716' : '#FFFFFF',
             }}
           >
-            {showSharedHeader && (
-              <SharedHeader
-                isDarkMode={isDarkMode}
-                onToggleDarkMode={toggleDarkMode}
-                blurTarget={blurTargetRef}
-                currentScreen={currentRoute.name}
-              />
-            )}
-            <BlurTargetView
-              ref={blurTargetRef}
+            <View
               style={{ flex: 1, backgroundColor: isDarkMode ? '#101319' : '#fff' }}
             >
               <Animated.View style={{ flex: 1, opacity: screenFadeAnim }}>
                 {screen}
               </Animated.View>
-            </BlurTargetView>
+            </View>
             {!['auth', 'reader', 'chatbot', 'notifications', 'payment', 'transactions', 'genreBooks'].includes(currentRoute.name) && (
               <Footer
                 activeNav={activeNav}

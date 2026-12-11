@@ -1,4 +1,4 @@
-import pako from 'pako';
+import { inflate, inflateRaw } from 'pako';
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 
@@ -45,7 +45,7 @@ function base64ToUint8Array(base64: string): Uint8Array {
 }
 
 // [GIẢI THÍCH CODE]: Đọc tệp PDF từ URI thành mảng byte Uint8Array
-async function getPdfUint8Array(fileUri: string): Promise<Uint8Array> {
+export async function readDocumentBytes(fileUri: string, signal?: AbortSignal): Promise<Uint8Array> {
   if (!fileUri) return new Uint8Array(0);
 
   // 1. Trên Web hoặc URL http/https/blob/data
@@ -57,7 +57,8 @@ async function getPdfUint8Array(fileUri: string): Promise<Uint8Array> {
     fileUri.startsWith('data:')
   ) {
     try {
-      const res = await fetch(fileUri);
+      const res = await fetch(fileUri, { signal });
+      if (!res.ok) return new Uint8Array(0);
       const ab = await res.arrayBuffer();
       return new Uint8Array(ab);
     } catch (e) {
@@ -87,7 +88,8 @@ async function getPdfUint8Array(fileUri: string): Promise<Uint8Array> {
     } catch (fsErr2) {
       console.warn('[PDF] FileSystem đọc lần 2 thất bại, thử fetch fallback:', fsErr2);
       try {
-        const res = await fetch(fileUri);
+        const res = await fetch(fileUri, { signal });
+        if (!res.ok) return new Uint8Array(0);
         const ab = await res.arrayBuffer();
         return new Uint8Array(ab);
       } catch {
@@ -245,10 +247,10 @@ export function extractTextFromPdfUint8Array(uint8: Uint8Array): string[][] {
     let dec = '';
 
     try {
-      dec = new TextDecoder('latin1').decode(pako.inflate(streamBytes));
+      dec = new TextDecoder('latin1').decode(inflate(streamBytes));
     } catch {
       try {
-        dec = new TextDecoder('latin1').decode(pako.inflateRaw(streamBytes));
+        dec = new TextDecoder('latin1').decode(inflateRaw(streamBytes));
       } catch {
         dec = binaryStr.slice(start, end);
       }
@@ -382,7 +384,7 @@ export function extractTextFromPdfUint8Array(uint8: Uint8Array): string[][] {
 }
 
 // [GIẢI THÍCH CODE]: Chia nhỏ trang văn bản quá dài thành các trang đọc vừa mắt
-function paginateLongText(pages: string[][]): string[][] {
+export function paginateLongText(pages: string[][]): string[][] {
   const result: string[][] = [];
 
   for (const page of pages) {
@@ -414,59 +416,11 @@ function paginateLongText(pages: string[][]): string[][] {
 }
 
 // [GIẢI THÍCH CODE]: Hàm chính chuyển đổi tệp PDF tải lên thành các chương sách để hiển thị trong ManHinhDoc
-export async function extractPdfChapters(
-  fileUri: string,
-  fileName: string,
-  bookTitle: string,
-  author: string,
-  fileSizeText: string
-): Promise<Chapter[]> {
-  const bytes = await getPdfUint8Array(fileUri);
-  return extractPdfBytesChapters(bytes, fileName, bookTitle, author, fileSizeText);
-}
-
-export function extractPdfBytesChapters(uint8: Uint8Array, fileName: string, bookTitle: string, author: string, fileSizeText = ''): Chapter[] {
-  try {
-    console.log('[PDF] Đã đọc thành công số byte:', uint8.length);
-
-    if (uint8 && uint8.length > 0) {
-      const streamPages = extractTextFromPdfUint8Array(uint8);
-      console.log('[PDF] Số trang bóc tách được:', streamPages.length);
-
-      if (streamPages.length > 0) {
-        const paginated = paginateLongText(streamPages);
-
-        if (paginated.length > 0) {
-          const chapters: Chapter[] = paginated.map((paragraphs, idx) => ({
-            id: idx + 1,
-            title: `Trang ${idx + 1} - ${bookTitle}`,
-            subtitle: `${author} • ${fileName}`,
-            content: paragraphs,
-          }));
-
-          return chapters;
-        }
-      }
-    }
-  } catch (error) {
-    console.warn('[PDF] Lỗi khi trích xuất PDF:', error);
-  }
-
-  // Trường hợp tệp PDF là hình ảnh quét hoặc tài liệu đồ họa không chứa lớp ký tự text
-  return [
-    {
-      id: 1,
-      title: `Trang 1 - ${bookTitle}`,
-      subtitle: `${author} • ${fileName}`,
-      content: [
-        `Tài liệu: ${bookTitle}`,
-        `Tác giả: ${author}`,
-        `Tệp gốc: ${fileName} ${fileSizeText ? `(${fileSizeText})` : ''}`.trim(),
-        '──────────────────────────────',
-        'Tệp PDF này đã được đồng bộ thành công vào ứng dụng HALM BOOK.',
-        'Lưu ý: Tệp PDF của bạn có thể là tài liệu quét dạng hình ảnh (scanned document) hoặc bản in đồ họa không chứa lớp ký tự text trực tiếp.',
-        'Bạn có thể tiếp tục đánh dấu, theo dõi tiến độ đọc và quản lý tệp này trên thiết bị.',
-      ],
-    },
-  ];
+export function extractPdfBytesChapters(bytes: Uint8Array, fileName: string, bookTitle: string, author: string): Chapter[] {
+  return paginateLongText(extractTextFromPdfUint8Array(bytes)).map((content, index) => ({
+    id: index + 1,
+    title: `Trang ${index + 1} - ${bookTitle}`,
+    subtitle: `${author} • ${fileName}`,
+    content,
+  }));
 }

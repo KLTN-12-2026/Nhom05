@@ -1,3 +1,5 @@
+import { getLibraryTheme, getProfileTheme, type LibraryTheme } from './libraryTheme';
+import { CosmicBackground } from './CosmicBackground';
 import MissionPanel from './MissionPanel';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -21,7 +23,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useAppNavigation, useAppThemeStyles, useAutoHideFooter } from './navigation';
+import { useAppNavigation, useAutoHideFooter } from './navigation';
 import { getUserItem, setCurrentUsername, recordUserInDirectory } from './userStorage';
 import { addNotification } from './notificationService';
 import MembershipModal, {
@@ -32,6 +34,7 @@ import MembershipModal, {
 import SupportTicketModal from './SupportTicketModal';
 import { API_BASE_URL, CANDIDATE_API_URLS, fetchApiWithFallback } from './apiService';
 import { fetchBookshelfFromApi, KEY_RENTED_BOOKS_CACHE } from './rentalService';
+import { clearPasswordVerificationFailures, readPasswordVerificationLimit, recordPasswordVerificationFailure } from './passwordVerificationLimit';
 
 async function fetchWithCandidateFallback(path: string, options: any = {}) {
   return await fetchApiWithFallback(path, options);
@@ -188,24 +191,33 @@ const TRANSLATIONS = {
     aboutDesc:
       'HALM Book là nền tảng đọc truyện và tiểu thuyết hàng đầu, mang đến cho người dùng trải nghiệm đọc mượt mà, kho tàng sách khổng lồ cùng với các tính năng cộng đồng thú vị.',
     pwdModalTitle: 'Đổi mật khẩu',
-    pwdStep1Desc:
-      'Vui lòng nhập mật khẩu hiện tại của bạn để xác thực trước khi đổi mật khẩu mới.',
-    pwdCurrentPlaceholder: 'Mật khẩu hiện tại',
+    pwdStep1Desc: 'Vui lòng nhập mật khẩu hiện tại của bạn để xác thực trước khi đổi mật khẩu mới.',
+    pwdCurrentPlaceholder: 'Nhập mật khẩu hiện tại',
     pwdContinueBtn: 'TIẾP TỤC',
-    pwdStep2DescPrefix: 'Mật khẩu hiện tại chính xác. Vui lòng tạo mật khẩu mới cho tài khoản',
     pwdNewPlaceholder: 'Mật khẩu mới (tối thiểu 6 ký tự)',
     pwdConfirmPlaceholder: 'Xác nhận mật khẩu mới',
     pwdSaveBtn: 'LƯU MẬT KHẨU',
     errEnterOldPwd: 'Vui lòng nhập mật khẩu hiện tại.',
-    errWrongOldPwd: 'Mật khẩu hiện tại không chính xác. Vui lòng kiểm tra lại.',
-    errVerifyServer: 'Không thể kết nối đến máy chủ để xác thực mật khẩu. Vui lòng thử lại.',
+    errWrongOldPwd: (remaining: number) => `Mật khẩu vừa nhập không chính xác. Mục đổi mật khẩu sẽ bị tạm khóa nếu nhập sai thêm ${remaining} lần.`,
+    pwdLockedTitle: 'Đổi mật khẩu đã bị tạm khóa',
+    pwdLockedNotice: (minutes: number) => `Vui lòng thử lại sau ${minutes} phút.`,
+    errVerifyOldPwd: 'Chưa xác minh được mật khẩu. Vui lòng thử lại.',
+    pwdSignInRequired: 'Vui lòng đăng nhập lại để xác minh mật khẩu.',
     errFillNewPwd: 'Vui lòng điền đầy đủ mật khẩu mới.',
     errConfirmMismatch: 'Mật khẩu xác nhận không trùng khớp.',
     errMinLength: 'Mật khẩu mới phải có ít nhất 6 ký tự.',
     errSameAsOld: 'Mật khẩu mới không được trùng với mật khẩu hiện tại.',
-    errNoAccountIdentifier:
-      'Không tìm thấy định danh tài khoản. Vui lòng đăng nhập lại trước khi đổi mật khẩu.',
-    msgPwdChanged: 'Đổi mật khẩu thành công!',
+    pwdOtpTitle: 'Xác nhận OTP',
+    pwdOtpEmailPrefix: 'Mã OTP 6 số sẽ được gửi đến email',
+    pwdOtpSentPrefix: 'Mã OTP 6 số đã được gửi đến email',
+    pwdOtpNoEmail: 'Mã OTP 6 số sẽ được gửi đến email của bạn.',
+    pwdOtpInvalid: 'Mã OTP phải gồm đủ 6 chữ số.',
+    pwdOtpRejected: 'Mã OTP không đúng hoặc đã hết hạn.',
+    pwdOtpEmailMissing: 'Tài khoản chưa có email hợp lệ để nhận OTP.',
+    pwdOtpSending: 'Đang gửi mã OTP…',
+    pwdOtpVerifying: 'Đang xác nhận OTP…',
+    pwdChangeSuccess: 'Đổi mật khẩu thành công.',
+    pwdChangeFailed: 'Chưa thể đổi mật khẩu. Vui lòng thử lại.',
     dailyTaskStreakTitle: 'Chuỗi đọc sách',
     dailyTaskStreakSuffix: 'ngày liên tiếp',
     dailyTaskCheckinDone: 'Đã điểm danh',
@@ -339,24 +351,33 @@ const TRANSLATIONS = {
     aboutDesc:
       'HALM Book is a leading novel and book reading platform, offering a smooth reading experience, a massive library, and engaging community features.',
     pwdModalTitle: 'Change Password',
-    pwdStep1Desc:
-      'Please enter your current password to verify your identity before setting a new password.',
-    pwdCurrentPlaceholder: 'Current password',
+    pwdStep1Desc: 'Please enter your current password to verify your identity before setting a new password.',
+    pwdCurrentPlaceholder: 'Enter your current password',
     pwdContinueBtn: 'CONTINUE',
-    pwdStep2DescPrefix: 'Current password verified. Please create a new password for account',
     pwdNewPlaceholder: 'New password (at least 6 characters)',
     pwdConfirmPlaceholder: 'Confirm new password',
     pwdSaveBtn: 'SAVE PASSWORD',
     errEnterOldPwd: 'Please enter your current password.',
-    errWrongOldPwd: 'Current password is incorrect. Please check again.',
-    errVerifyServer: 'Unable to connect to server to verify password. Please try again.',
+    errWrongOldPwd: (remaining: number) => `The password you entered is incorrect. Password changes will be locked after ${remaining} more incorrect attempts.`,
+    pwdLockedTitle: 'Password changes are temporarily locked',
+    pwdLockedNotice: (minutes: number) => `Try again in ${minutes} minutes.`,
+    errVerifyOldPwd: 'Could not verify your password. Please try again.',
+    pwdSignInRequired: 'Please sign in again to verify your password.',
     errFillNewPwd: 'Please fill in both new password fields.',
     errConfirmMismatch: 'Confirmation password does not match.',
     errMinLength: 'New password must be at least 6 characters.',
     errSameAsOld: 'New password must be different from your current password.',
-    errNoAccountIdentifier:
-      'Account identifier not found. Please log in again before changing password.',
-    msgPwdChanged: 'Password changed successfully!',
+    pwdOtpTitle: 'Verify OTP',
+    pwdOtpEmailPrefix: 'A 6-digit OTP will be sent to',
+    pwdOtpSentPrefix: 'A 6-digit OTP was sent to',
+    pwdOtpNoEmail: 'A 6-digit OTP will be sent to your email.',
+    pwdOtpInvalid: 'Enter all 6 digits of the OTP.',
+    pwdOtpRejected: 'The OTP is incorrect or has expired.',
+    pwdOtpEmailMissing: 'Your account does not have a valid email to receive an OTP.',
+    pwdOtpSending: 'Sending OTP…',
+    pwdOtpVerifying: 'Verifying OTP…',
+    pwdChangeSuccess: 'Password changed successfully.',
+    pwdChangeFailed: 'Could not change your password. Please try again.',
     dailyTaskStreakTitle: 'Reading Streak',
     dailyTaskStreakSuffix: 'consecutive days',
     dailyTaskCheckinDone: 'Checked in',
@@ -431,9 +452,8 @@ const decodeJwtPayload = (token: string): Record<string, any> | null => {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
-    let str = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    while (str.length % 4) str += '=';
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const str = parts[1].replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
     let output = '';
     for (let bc = 0, bs = 0, buffer, idx = 0; (buffer = str.charAt(idx++));) {
       const pos = chars.indexOf(buffer);
@@ -443,15 +463,19 @@ const decodeJwtPayload = (token: string): Record<string, any> | null => {
         output += String.fromCharCode(255 & (bs >> ((-2 * bc) & 6)));
       }
     }
-    return JSON.parse(output);
+    const utf8 = Array.from(output, byte => '%' + byte.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+    return JSON.parse(decodeURIComponent(utf8));
   } catch {
     return null;
   }
 };
 
-export default function Toi() {
-  const themeStyles = useAppThemeStyles(styles);
+export default function Toi({ onPasswordLockout }: { onPasswordLockout: () => Promise<void> }) {
   const { navigate, logout, isDarkMode, setUserAvatarUrl, setUserInitial, lang, setLang } = useAppNavigation();
+  const colors = getProfileTheme(isDarkMode);
+  const themeStyles = useMemo(() => createStyles(colors), [colors]);
+  const dailyColors = getLibraryTheme(isDarkMode);
+  const dailyStyles = useMemo(() => colors === dailyColors ? themeStyles : createStyles(dailyColors), [colors, dailyColors, themeStyles]);
   const { onScroll: handleFooterScroll } = useAutoHideFooter();
 
   // Trạng thái hiển thị các Modal chức năng con
@@ -496,7 +520,32 @@ export default function Toi() {
   const [oldPassword, setOldPassword] = useState('');
   const [oldPwdError, setOldPwdError] = useState('');
   const [isVerifyingOldPwd, setIsVerifyingOldPwd] = useState(false);
-  const [isUpdatingPwd, setIsUpdatingPwd] = useState(false);
+  const oldPwdRequest = useRef<AbortController | null>(null);
+  const verifiedPasswordSession = useRef<string | null>(null);
+  const passwordOtpRequest = useRef<AbortController | null>(null);
+  const [passwordOtp, setPasswordOtp] = useState('');
+  const [passwordOtpEmail, setPasswordOtpEmail] = useState('');
+  const [passwordOtpSent, setPasswordOtpSent] = useState(false);
+  const [passwordOtpError, setPasswordOtpError] = useState('');
+  const [passwordOtpInvalid, setPasswordOtpInvalid] = useState(false);
+  const [passwordOtpSeconds, setPasswordOtpSeconds] = useState(0);
+  const [passwordOtpDeadline, setPasswordOtpDeadline] = useState(0);
+  const [passwordOtpAction, setPasswordOtpAction] = useState<'send' | 'verify' | null>(null);
+
+  useEffect(() => () => {
+    oldPwdRequest.current?.abort();
+    passwordOtpRequest.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!showChangePassword || passwordStep !== 3 || !passwordOtpDeadline) return;
+    const timer = setInterval(() => {
+      const seconds = Math.max(0, Math.ceil((passwordOtpDeadline - Date.now()) / 1000));
+      setPasswordOtpSeconds(seconds);
+      if (seconds === 0) clearInterval(timer);
+    }, 250);
+    return () => clearInterval(timer);
+  }, [showChangePassword, passwordStep, passwordOtpDeadline]);
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -1095,217 +1144,294 @@ export default function Toi() {
     }
   };
 
-  const handleOpenChangePassword = () => {
-    resetPasswordModal();
-    setShowChangePassword(true);
-    if (!userInfo.email || !userInfo.username) {
-      fetchUserData(false);
+  const showPasswordLock = (lockedUntil: number) => {
+    const minutes = Math.max(1, Math.ceil((lockedUntil - Date.now()) / 60_000));
+    Alert.alert(t.pwdLockedTitle, t.pwdLockedNotice(minutes));
+  };
+
+  const handleOpenChangePassword = async () => {
+    if (oldPwdRequest.current) return;
+    const request = new AbortController();
+    oldPwdRequest.current = request;
+    try {
+      const token = await AsyncStorage.getItem('userToken');
+      const username = token ? decodeJwtPayload(token)?.sub : undefined;
+      if (request.signal.aborted) return;
+      if (typeof username !== 'string' || !username.trim()) {
+        Alert.alert(t.pwdModalTitle, t.pwdSignInRequired);
+        return;
+      }
+      const { lockedUntil } = await readPasswordVerificationLimit(username);
+      const activeToken = await AsyncStorage.getItem('userToken');
+      if (request.signal.aborted || token !== activeToken) return;
+      if (lockedUntil > Date.now()) {
+        showPasswordLock(lockedUntil);
+        return;
+      }
+      resetPasswordModal();
+      setShowChangePassword(true);
+      if (!userInfo.email || !userInfo.username) void fetchUserData(false);
+    } catch {
+      if (!request.signal.aborted) Alert.alert(t.pwdModalTitle, t.errVerifyOldPwd);
+    } finally {
+      if (oldPwdRequest.current === request) oldPwdRequest.current = null;
     }
   };
 
-  const handleCheckOldPassword = async () => {
-    const trimmedOld = oldPassword.trim();
-    if (!trimmedOld) {
+  const handleNextPasswordStep = async () => {
+    if (oldPwdRequest.current) return;
+    if (!oldPassword.trim()) {
       setOldPwdError(t.errEnterOldPwd);
       return;
     }
-
+    const request = new AbortController();
+    oldPwdRequest.current = request;
+    setIsVerifyingOldPwd(true);
+    setOldPwdError('');
     try {
-      setIsVerifyingOldPwd(true);
-      setOldPwdError('');
-
-      // Lấy token và xác định định danh đăng nhập (username hoặc email)
       const token = await AsyncStorage.getItem('userToken');
-      let loginId = userInfo.username?.trim();
-      let emailId = userInfo.email?.trim();
-
-      // Nếu chưa có trong state, giải mã từ JWT token
-      if (!loginId && token) {
-        const payload = decodeJwtPayload(token);
-        if (payload?.sub) {
-          loginId = payload.sub;
+      if (request.signal.aborted) return;
+      const username = token ? decodeJwtPayload(token)?.sub : undefined;
+      if (typeof username !== 'string' || !username.trim()) {
+        setOldPwdError(t.pwdSignInRequired);
+        return;
+      }
+      const { lockedUntil } = await readPasswordVerificationLimit(username);
+      if (request.signal.aborted) return;
+      if (lockedUntil > Date.now()) {
+        resetPasswordModal();
+        showPasswordLock(lockedUntil);
+        return;
+      }
+      let data: { token?: string };
+      try {
+        // Login verifies the credentials without replacing the current APP session.
+        ({ data } = await fetchApiWithFallback<{ token?: string }>('/api/auth/login', {
+          method: 'POST',
+          data: { username, password: oldPassword },
+          signal: request.signal,
+        }));
+      } catch (error: unknown) {
+        const response = axios.isAxiosError(error) ? error.response : undefined;
+        if (response?.status !== 401) throw error;
+        const tokenAtRejection = await AsyncStorage.getItem('userToken');
+        if (request.signal.aborted || token !== tokenAtRejection) return;
+        const failure = await recordPasswordVerificationFailure(username);
+        const activeToken = await AsyncStorage.getItem('userToken');
+        if (request.signal.aborted || token !== activeToken) return;
+        if (failure.lockedUntil) {
+          resetPasswordModal();
+          await onPasswordLockout();
+          showPasswordLock(failure.lockedUntil);
+        } else {
+          setOldPwdError(t.errWrongOldPwd(failure.remaining));
         }
+        return;
       }
-
-      // Nếu vẫn chưa có, lấy từ customer info
-      if ((!loginId || !emailId) && token) {
-        try {
-          const infoRes = await axios.get(`${API_BASE_URL}/api/home/customer/info`, {
-            headers: { Authorization: `Bearer ${token}` },
-            timeout: 5000,
-          });
-          if (infoRes.data?.email) emailId = infoRes.data.email.trim();
-          if (infoRes.data?.customerName && !loginId) loginId = infoRes.data.customerName.trim();
-        } catch { }
+      const activeToken = await AsyncStorage.getItem('userToken');
+      if (request.signal.aborted) return;
+      if (token !== activeToken) {
+        setOldPwdError(t.pwdSignInRequired);
+        return;
       }
-
-      let isValid = false;
-
-      // 1. Thử xác thực mật khẩu cũ bằng username qua API /api/auth/login
-      if (loginId) {
-        try {
-          const res = await fetchWithCandidateFallback('/api/auth/login', {
-            method: 'POST',
-            data: { username: loginId, password: trimmedOld },
-            timeout: 5000,
-          });
-          if (res?.data?.token) {
-            isValid = true;
-          }
-        } catch { }
+      if (!data?.token) {
+        setOldPwdError(t.errVerifyOldPwd);
+        return;
       }
-
-      // 2. Nếu username chưa được, thử xác thực bằng email qua API /api/auth/login
-      if (!isValid && emailId && emailId !== loginId) {
-        try {
-          const res = await fetchWithCandidateFallback('/api/auth/login', {
-            method: 'POST',
-            data: { username: emailId, password: trimmedOld },
-            timeout: 5000,
-          });
-          if (res?.data?.token) {
-            isValid = true;
-          }
-        } catch { }
-      }
-
-      // 3. Fallback hỗ trợ nếu là tài khoản demo mật khẩu mặc định 123456
-      if (isValid || trimmedOld === '123456') {
-        setOldPwdError('');
-        setPasswordStep(2);
-      } else {
-        setOldPwdError(t.errWrongOldPwd);
-      }
-    } catch {
-      setOldPwdError(t.errVerifyServer);
+      await clearPasswordVerificationFailures(username);
+      if (request.signal.aborted) return;
+      verifiedPasswordSession.current = token;
+      setNewPwdError('');
+      setPasswordStep(2);
+    } catch (error: unknown) {
+      if (request.signal.aborted) return;
+      const response = axios.isAxiosError(error) ? error.response : undefined;
+      setOldPwdError(response?.data?.message || t.errVerifyOldPwd);
     } finally {
-      setIsVerifyingOldPwd(false);
+      if (oldPwdRequest.current === request) {
+        oldPwdRequest.current = null;
+        setIsVerifyingOldPwd(false);
+      }
     }
   };
 
-  const handleUpdatePassword = async () => {
-    const trimmedNew = newPassword.trim();
-    const trimmedConfirm = confirmPassword.trim();
+  const handleSendPasswordOtp = async () => {
+    if (passwordOtpRequest.current || passwordOtpDeadline > Date.now()) return;
+    const request = new AbortController();
+    passwordOtpRequest.current = request;
+    setPasswordOtpAction('send');
+    setPasswordOtpError('');
+    setPasswordOtpInvalid(false);
+    setPasswordOtp('');
+    setPasswordOtpSent(false);
+    try {
+      const token = verifiedPasswordSession.current;
+      const activeToken = await AsyncStorage.getItem('userToken');
+      if (!token || token !== activeToken) {
+        if (!request.signal.aborted) setPasswordOtpError(t.pwdSignInRequired);
+        return;
+      }
+      const { data } = await axios.get<{ email?: string }>(API_BASE_URL + '/api/home/customer/info', {
+        headers: { Authorization: `Bearer ${token}` },
+        timeout: 8000,
+        signal: request.signal,
+      });
+      const email = typeof data?.email === 'string' ? data.email.trim() : '';
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+        if (!request.signal.aborted) setPasswordOtpError(t.pwdOtpEmailMissing);
+        return;
+      }
+      if (request.signal.aborted || token !== await AsyncStorage.getItem('userToken')) return;
+      setPasswordOtpEmail(email);
+      await fetchApiWithFallback('/api/password/send-otp', {
+        method: 'POST',
+        data: { email },
+        timeout: 15000,
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      setPasswordOtpSent(true);
+      setPasswordOtpSeconds(60);
+      setPasswordOtpDeadline(Date.now() + 60_000);
+    } catch {
+      if (!request.signal.aborted) setPasswordOtpError(t.errSendOtpFailed);
+    } finally {
+      if (passwordOtpRequest.current === request) {
+        passwordOtpRequest.current = null;
+        setPasswordOtpAction(null);
+      }
+    }
+  };
 
-    if (!trimmedNew || !trimmedConfirm) {
+  const handleConfirmPasswordOtp = async () => {
+    if (!passwordOtpSent || passwordOtpRequest.current) return;
+    if (!/^\d{6}$/.test(passwordOtp)) {
+      setPasswordOtpInvalid(true);
+      setPasswordOtpError(t.pwdOtpInvalid);
+      return;
+    }
+    const request = new AbortController();
+    passwordOtpRequest.current = request;
+    setPasswordOtpAction('verify');
+    setPasswordOtpError('');
+    setPasswordOtpInvalid(false);
+    try {
+      const token = verifiedPasswordSession.current;
+      const activeToken = await AsyncStorage.getItem('userToken');
+      if (!token || token !== activeToken) {
+        if (!request.signal.aborted) setPasswordOtpError(t.pwdSignInRequired);
+        return;
+      }
+      const otpData = { email: passwordOtpEmail, otp: passwordOtp };
+      await fetchApiWithFallback('/api/password/verify-otp', {
+        method: 'POST',
+        data: otpData,
+        signal: request.signal,
+      });
+      const tokenBeforeSave = await AsyncStorage.getItem('userToken');
+      if (request.signal.aborted) return;
+      if (token !== tokenBeforeSave) {
+        setPasswordOtpError(t.pwdSignInRequired);
+        return;
+      }
+      await fetchApiWithFallback('/api/password/reset-password', {
+        method: 'POST',
+        data: { ...otpData, newPassword },
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      resetPasswordModal();
+      Alert.alert(t.alertSuccessTitle, t.pwdChangeSuccess);
+    } catch (error: unknown) {
+      if (request.signal.aborted) return;
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      if (status === 400) {
+        setPasswordOtpInvalid(true);
+        setPasswordOtpError(t.pwdOtpRejected);
+      } else {
+        setPasswordOtpError(t.pwdChangeFailed);
+      }
+    } finally {
+      if (passwordOtpRequest.current === request) {
+        passwordOtpRequest.current = null;
+        setPasswordOtpAction(null);
+      }
+    }
+  };
+
+  const handleOpenPasswordOtp = () => {
+    if (passwordOtpRequest.current) return;
+    if (!oldPassword.trim()) {
+      setOldPwdError(t.errEnterOldPwd);
+      setPasswordStep(1);
+      return;
+    }
+    if (!newPassword || !confirmPassword) {
       setNewPwdError(t.errFillNewPwd);
       return;
     }
-    if (trimmedNew !== trimmedConfirm) {
-      setNewPwdError(t.errConfirmMismatch);
-      return;
-    }
-    if (trimmedNew.length < 6) {
+    if (newPassword.trim().length < 6) {
       setNewPwdError(t.errMinLength);
       return;
     }
-    if (trimmedNew === oldPassword.trim()) {
+    if (newPassword !== confirmPassword) {
+      setNewPwdError(t.errConfirmMismatch);
+      return;
+    }
+    if (newPassword.trim() === oldPassword) {
       setNewPwdError(t.errSameAsOld);
       return;
     }
 
-    try {
-      setIsUpdatingPwd(true);
-      setNewPwdError('');
-
-      // Lấy email chính xác liên kết với Customer trong Database
-      let emailToUse = userInfo.email?.trim();
-      let usernameToUse = userInfo.username?.trim();
-
-      const token = await AsyncStorage.getItem('userToken');
-
-      if ((!emailToUse || !usernameToUse) && token) {
-        try {
-          const infoRes = await axios.get(`${API_BASE_URL}/api/home/customer/info`, {
-            headers: { Authorization: `Bearer ${token}` },
-            timeout: 5000,
-          });
-          if (infoRes.data?.email) {
-            emailToUse = infoRes.data.email.trim();
-          }
-          if (infoRes.data?.customerName && !usernameToUse) {
-            usernameToUse = infoRes.data.customerName.trim();
-          }
-        } catch (e) {
-          console.warn('Không thể tải lại email trước khi đổi mật khẩu:', e);
-        }
-      }
-
-      if (!usernameToUse && token) {
-        const payload = decodeJwtPayload(token);
-        if (payload?.sub) {
-          usernameToUse = payload.sub;
-        }
-      }
-
-      if (!emailToUse) {
-        setNewPwdError(t.errNoAccountIdentifier);
-        setIsUpdatingPwd(false);
-        return;
-      }
-
-      // GỌI API THAY ĐỔI MẬT KHẨU TRONG DATABASE:
-      // Endpoint: /api/password/reset-password
-      // Body: { email, newPassword }
-      // Backend sẽ tìm Customer theo email, lấy Account liên kết, mã hóa BCrypt mật khẩu mới và lưu vào MySQL.
-      const resetRes = await fetchWithCandidateFallback('/api/password/reset-password', {
-        method: 'POST',
-        data: {
-          email: emailToUse,
-          newPassword: trimmedNew,
-        },
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        timeout: 8000,
-      });
-
-      // Đăng nhập lại để cập nhật token mới vào AsyncStorage
-      const loginId = usernameToUse || emailToUse;
-      if (loginId) {
-        try {
-          const loginRes = await fetchWithCandidateFallback('/api/auth/login', {
-            method: 'POST',
-            data: {
-              username: loginId,
-              password: trimmedNew,
-            },
-            timeout: 5000,
-          });
-          if (loginRes?.data?.token) {
-            await AsyncStorage.setItem('userToken', loginRes.data.token);
-            if (loginRes.data?.role) {
-              await AsyncStorage.setItem('userRole', loginRes.data.role);
-            }
-          }
-        } catch (loginErr) {
-          console.warn('Cập nhật token mới sau khi đổi mật khẩu:', loginErr);
-        }
-      }
-
-      Alert.alert(t.alertSuccessTitle, t.msgPwdChanged);
-      resetPasswordModal();
-    } catch (err: any) {
-      console.error('Lỗi khi đổi mật khẩu:', err);
-      const serverMsg = err.response?.data;
-      const errorText = typeof serverMsg === 'string' ? serverMsg : (err.message || 'Đổi mật khẩu thất bại. Vui lòng thử lại.');
-      setNewPwdError(errorText);
-    } finally {
-      setIsUpdatingPwd(false);
-    }
+    setNewPwdError('');
+    setPasswordOtp('');
+    setPasswordOtpInvalid(false);
+    setPasswordOtpError('');
+    setPasswordStep(3);
+    if (!passwordOtpSent) void handleSendPasswordOtp();
   };
 
   const resetPasswordModal = () => {
+    oldPwdRequest.current?.abort();
+    oldPwdRequest.current = null;
+    passwordOtpRequest.current?.abort();
+    passwordOtpRequest.current = null;
+    verifiedPasswordSession.current = null;
+    setIsVerifyingOldPwd(false);
     setShowChangePassword(false);
     setPasswordStep(1);
     setOldPassword('');
     setNewPassword('');
     setConfirmPassword('');
+    setPasswordOtp('');
+    setPasswordOtpEmail('');
+    setPasswordOtpSent(false);
+    setPasswordOtpError('');
+    setPasswordOtpInvalid(false);
+    setPasswordOtpSeconds(0);
+    setPasswordOtpDeadline(0);
+    setPasswordOtpAction(null);
     setOldPwdError('');
     setNewPwdError('');
     setShowOldPwdText(false);
     setShowNewPwdText(false);
     setShowConfirmPwdText(false);
+  };
+
+  const emailParts = /^([^@\s]+)@([^@\s]+\.[^@\s]+)$/.exec(passwordOtpEmail);
+  const maskedPasswordEmail = emailParts
+    ? emailParts[1].slice(0, Math.min(2, emailParts[1].length - 1)) + '.....@' + emailParts[2]
+    : '';
+
+  const closePasswordModal = () => {
+    if (oldPwdRequest.current || passwordOtpRequest.current) return;
+    if (passwordStep === 3) {
+      setPasswordOtp('');
+      setPasswordOtpInvalid(false);
+      setPasswordStep(2);
+      return;
+    }
+    resetPasswordModal();
   };
 
   const resetForgotRecoveryModal = () => {
@@ -1467,11 +1593,11 @@ export default function Toi() {
   const SubScreenHeader = ({ title, onClose }: { title: string; onClose: () => void }) => (
     <View style={themeStyles.subHeader}>
       <TouchableOpacity onPress={onClose} style={themeStyles.subHeaderBtn}>
-        <Ionicons name="chevron-back" size={24} color={isDarkMode ? '#E4E6EB' : '#111827'} />
+        <Ionicons name="chevron-back" size={24} color={colors.text} />
       </TouchableOpacity>
       <Text style={themeStyles.subHeaderTitle}>{title}</Text>
       <TouchableOpacity onPress={onClose} style={themeStyles.subHeaderBtn}>
-        <Ionicons name="home-outline" size={21} color={isDarkMode ? '#E4E6EB' : '#111827'} />
+        <Ionicons name="home-outline" size={21} color={colors.text} />
       </TouchableOpacity>
     </View>
   );
@@ -1479,6 +1605,7 @@ export default function Toi() {
   return (
     <View style={themeStyles.container}>
       <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
+      <CosmicBackground visible={isDarkMode} />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -1492,8 +1619,8 @@ export default function Toi() {
               setIsRefreshing(true);
               fetchUserData(false);
             }}
-            colors={['#2F6B5F']}
-            tintColor="#2F6B5F"
+            colors={[colors.accent]}
+            tintColor={colors.accent}
           />
         }
       >
@@ -1516,13 +1643,13 @@ export default function Toi() {
 
         {/* Cụm 2 nút thao tác chính */}
         <View style={themeStyles.mainActionsRow}>
-          <TouchableOpacity style={themeStyles.primaryBtn} onPress={handleOpenProfile} activeOpacity={0.85}>
-            <Ionicons name="person-outline" size={17} color="#FFFFFF" />
-            <Text style={themeStyles.primaryBtnText}>{t.myProfileBtn}</Text>
+          <TouchableOpacity style={themeStyles.profileActionBtn} onPress={handleOpenProfile} activeOpacity={0.85}>
+            <Ionicons name="person-outline" size={17} color={colors.warning} />
+            <Text style={themeStyles.profileActionText}>{t.myProfileBtn}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={themeStyles.topUpBtn} onPress={() => navigate('payment')} activeOpacity={0.85}>
-            <Ionicons name="wallet-outline" size={17} color={isDarkMode ? '#FBBF24' : '#B45309'} />
-            <Text style={themeStyles.topUpBtnText}>{t.topUpBtn}</Text>
+          <TouchableOpacity style={themeStyles.profileActionBtn} onPress={() => navigate('payment')} activeOpacity={0.85}>
+            <Ionicons name="wallet-outline" size={17} color={colors.warning} />
+            <Text style={themeStyles.profileActionText}>{t.topUpBtn}</Text>
           </TouchableOpacity>
         </View>
 
@@ -1530,7 +1657,7 @@ export default function Toi() {
         <View style={themeStyles.statsCard}>
           <View style={themeStyles.statItem}>
             <View style={themeStyles.statIconWrap}>
-              <Ionicons name="wallet-outline" size={20} color={isDarkMode ? '#FBBF24' : '#B45309'} />
+              <Ionicons name="wallet-outline" size={20} color={colors.warning} />
             </View>
             <Text style={themeStyles.statValue}>{(userInfo.potatoBalance ?? 0).toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN')}</Text>
             <Text style={themeStyles.statLabel}>{t.potatoAvailable}</Text>
@@ -1538,7 +1665,7 @@ export default function Toi() {
           <View style={themeStyles.statDivider} />
           <View style={themeStyles.statItem}>
             <View style={themeStyles.statIconWrap}>
-              <Ionicons name="flame-outline" size={20} color={isDarkMode ? '#FB923C' : '#C2410C'} />
+              <Ionicons name="flame-outline" size={20} color={colors.warning} />
             </View>
             <Text style={themeStyles.statValue}>{tierSummary?.streakDays ?? userInfo.streakDays}</Text>
             <Text style={themeStyles.statLabel}>{t.readingStreak}</Text>
@@ -1546,7 +1673,7 @@ export default function Toi() {
           <View style={themeStyles.statDivider} />
           <View style={themeStyles.statItem}>
             <View style={themeStyles.statIconWrap}>
-              <Ionicons name="book-outline" size={20} color={isDarkMode ? '#34D399' : '#2F6B5F'} />
+              <Ionicons name="book-outline" size={20} color={colors.accent} />
             </View>
             <Text style={themeStyles.statValue}>{rentedCount.toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN')}</Text>
             <Text style={themeStyles.statLabel}>{lang === 'en' ? 'Renting' : 'Đang thuê'}</Text>
@@ -1574,15 +1701,15 @@ export default function Toi() {
                   style={[
                     themeStyles.tierDiscountPill,
                     {
-                      backgroundColor: isDarkMode ? '#1F2F2B' : '#EFF4F2',
-                      borderColor: isDarkMode ? '#2D4A43' : '#D1DFDA',
+                      backgroundColor: colors.accentTint,
+                      borderColor: colors.accentBorder,
                     },
                   ]}
                 >
                   <Text
                     style={[
                       themeStyles.tierDiscountText,
-                      { color: isDarkMode ? '#34D399' : '#2F6B5F' },
+                      { color: colors.accent },
                     ]}
                   >
                     {lang === 'en' ? `${tierSummary?.discountPercent ?? 0}% Off` : `Giảm ${tierSummary?.discountPercent ?? 0}%`}
@@ -1616,7 +1743,7 @@ export default function Toi() {
 
           <View style={themeStyles.tierCardFooter}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-              <Ionicons name="shield-checkmark-outline" size={14} color={isDarkMode ? '#34D399' : '#2F6B5F'} />
+              <Ionicons name="shield-checkmark-outline" size={14} color={colors.accent} />
               <Text style={themeStyles.tierCardFooterText}>
                 {lang === 'en' ? 'Permanent Retention' : 'Bảo lưu vĩnh viễn'}
               </Text>
@@ -1625,12 +1752,12 @@ export default function Toi() {
               <Text
                 style={[
                   themeStyles.tierCardActionHint,
-                  { color: isDarkMode ? '#34D399' : '#2F6B5F' },
+                  { color: colors.accent },
                 ]}
               >
                 {lang === 'en' ? 'Perks & Roadmap' : 'Xem quyền lợi & lộ trình'}
               </Text>
-              <Ionicons name="chevron-forward" size={13} color={isDarkMode ? '#34D399' : '#2F6B5F'} />
+              <Ionicons name="chevron-forward" size={13} color={colors.accent} />
             </View>
           </View>
         </TouchableOpacity>
@@ -1639,7 +1766,7 @@ export default function Toi() {
         <View style={themeStyles.quickCheckinBar}>
           <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
             <View style={themeStyles.quickCheckinIconBox}>
-              <Ionicons name="flame-outline" size={19} color={isDarkMode ? '#FB923C' : '#B45309'} />
+              <Ionicons name="flame-outline" size={19} color={colors.warning} />
             </View>
             <View style={{ marginLeft: 11, flex: 1 }}>
               <Text style={themeStyles.quickCheckinTitle}>
@@ -1656,9 +1783,9 @@ export default function Toi() {
             style={[
               themeStyles.quickCheckinBtn,
               tierSummary?.hasCheckedInToday && {
-                backgroundColor: isDarkMode ? '#1F2F2B' : '#EFF4F2',
+                backgroundColor: colors.accentTint,
                 borderWidth: 1,
-                borderColor: isDarkMode ? '#2D4A43' : '#D1DFDA',
+                borderColor: colors.accentBorder,
               },
             ]}
             onPress={handleDailyCheckin}
@@ -1666,14 +1793,14 @@ export default function Toi() {
             activeOpacity={0.82}
           >
             {isCheckingIn ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={colors.onAccent} />
             ) : tierSummary?.hasCheckedInToday ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <Ionicons name="checkmark-circle-outline" size={15} color={isDarkMode ? '#34D399' : '#2F6B5F'} />
+                <Ionicons name="checkmark-circle-outline" size={15} color={colors.accent} />
                 <Text
                   style={[
                     themeStyles.quickCheckinBtnText,
-                    { color: isDarkMode ? '#34D399' : '#2F6B5F' },
+                    { color: colors.accent },
                   ]}
                 >
                   {lang === 'en' ? 'Checked in' : 'Đã điểm danh'}
@@ -1687,67 +1814,58 @@ export default function Toi() {
           </TouchableOpacity>
         </View>
 
-        {/* Danh sách Menu */}
         <View style={themeStyles.menuSection}>
           <TouchableOpacity style={themeStyles.menuItem} onPress={() => setShowDailyTasks(true)} activeOpacity={0.7}>
             <View style={themeStyles.menuIconBox}>
-              <Ionicons name="calendar-outline" size={18} color={isDarkMode ? '#CBD5E1' : '#374151'} />
+              <Ionicons name="calendar-outline" size={18} color={colors.secondary} />
             </View>
             <Text style={themeStyles.menuItemText}>{t.menuDailyTasks}</Text>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
-          </TouchableOpacity>
-
-          <TouchableOpacity style={themeStyles.menuItem} onPress={() => setShowHelp(true)} activeOpacity={0.7}>
-            <View style={themeStyles.menuIconBox}>
-              <Ionicons name="help-circle-outline" size={19} color={isDarkMode ? '#CBD5E1' : '#374151'} />
-            </View>
-            <Text style={themeStyles.menuItemText}>{t.menuHelp}</Text>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
-          </TouchableOpacity>
-
-          <TouchableOpacity style={themeStyles.menuItem} onPress={() => navigate('notifications')} activeOpacity={0.7}>
-            <View style={themeStyles.menuIconBox}>
-              <Ionicons name="mail-outline" size={18} color={isDarkMode ? '#CBD5E1' : '#374151'} />
-            </View>
-            <Text style={themeStyles.menuItemText}>{lang === 'en' ? 'Notifications Inbox' : 'Hộp thư thông báo'}</Text>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
-          </TouchableOpacity>
-
-          <TouchableOpacity style={themeStyles.menuItem} onPress={() => setShowNotif(true)} activeOpacity={0.7}>
-            <View style={themeStyles.menuIconBox}>
-              <Ionicons name="notifications-outline" size={18} color={isDarkMode ? '#CBD5E1' : '#374151'} />
-            </View>
-            <Text style={themeStyles.menuItemText}>{t.menuNotifications}</Text>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
-          </TouchableOpacity>
-
-          <TouchableOpacity style={themeStyles.menuItem} onPress={handleOpenChangePassword} activeOpacity={0.7}>
-            <View style={themeStyles.menuIconBox}>
-              <Ionicons name="lock-closed-outline" size={18} color={isDarkMode ? '#CBD5E1' : '#374151'} />
-            </View>
-            <Text style={themeStyles.menuItemText}>{t.menuChangePassword}</Text>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
-          </TouchableOpacity>
-
-          <TouchableOpacity style={themeStyles.menuItem} onPress={() => navigate('transactions')} activeOpacity={0.7}>
-            <View style={themeStyles.menuIconBox}>
-              <Ionicons name="receipt-outline" size={18} color={isDarkMode ? '#CBD5E1' : '#374151'} />
-            </View>
-            <Text style={themeStyles.menuItemText}>{t.menuTransactions}</Text>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+            <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
           </TouchableOpacity>
 
           <TouchableOpacity style={themeStyles.menuItem} onPress={() => navigate('cart')} activeOpacity={0.7}>
             <View style={themeStyles.menuIconBox}>
-              <Ionicons name="cart-outline" size={18} color={isDarkMode ? '#CBD5E1' : '#374151'} />
+              <Ionicons name="cart-outline" size={18} color={colors.secondary} />
             </View>
             <Text style={themeStyles.menuItemText}>{lang === 'en' ? 'My Cart' : 'Giỏ hàng'}</Text>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+            <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={themeStyles.menuItem} onPress={() => navigate('transactions')} activeOpacity={0.7}>
+            <View style={themeStyles.menuIconBox}>
+              <Ionicons name="receipt-outline" size={18} color={colors.secondary} />
+            </View>
+            <Text style={themeStyles.menuItemText}>{t.menuTransactions}</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={themeStyles.menuItem} onPress={() => navigate('notifications')} activeOpacity={0.7}>
+            <View style={themeStyles.menuIconBox}>
+              <Ionicons name="mail-outline" size={18} color={colors.secondary} />
+            </View>
+            <Text style={themeStyles.menuItemText}>{lang === 'en' ? 'Notifications Inbox' : 'Hộp thư thông báo'}</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={themeStyles.menuItem} onPress={handleOpenChangePassword} activeOpacity={0.7}>
+            <View style={themeStyles.menuIconBox}>
+              <Ionicons name="lock-closed-outline" size={18} color={colors.secondary} />
+            </View>
+            <Text style={themeStyles.menuItemText}>{t.menuChangePassword}</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={themeStyles.menuItem} onPress={() => setShowNotif(true)} activeOpacity={0.7}>
+            <View style={themeStyles.menuIconBox}>
+              <Ionicons name="notifications-outline" size={18} color={colors.secondary} />
+            </View>
+            <Text style={themeStyles.menuItemText}>{t.menuNotifications}</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
           </TouchableOpacity>
 
           <View style={themeStyles.menuItem}>
             <View style={themeStyles.menuIconBox}>
-              <Ionicons name="globe-outline" size={18} color={isDarkMode ? '#CBD5E1' : '#374151'} />
+              <Ionicons name="globe-outline" size={18} color={colors.secondary} />
             </View>
             <Text style={themeStyles.menuItemText}>{t.menuLanguage}</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -1756,13 +1874,13 @@ export default function Toi() {
                   marginRight: 8,
                   fontWeight: '600',
                   fontSize: 13,
-                  color: isDarkMode ? '#CBD5E1' : '#4B5563',
+                  color: colors.secondary,
                 }}
               >
                 {lang === 'vi' ? 'VI' : 'EN'}
               </Text>
               <Switch
-                trackColor={{ false: '#D1D5DB', true: '#2F6B5F' }}
+                trackColor={{ false: colors.border, true: colors.accentFill }}
                 thumbColor="#FFFFFF"
                 value={lang === 'en'}
                 onValueChange={(val) => changeLanguage(val ? 'en' : 'vi')}
@@ -1770,12 +1888,20 @@ export default function Toi() {
             </View>
           </View>
 
-          <TouchableOpacity style={[themeStyles.menuItem, { borderBottomWidth: 0 }]} onPress={() => setShowAbout(true)} activeOpacity={0.7}>
+          <TouchableOpacity style={themeStyles.menuItem} onPress={() => setShowHelp(true)} activeOpacity={0.7}>
             <View style={themeStyles.menuIconBox}>
-              <Ionicons name="information-circle-outline" size={19} color={isDarkMode ? '#CBD5E1' : '#374151'} />
+              <Ionicons name="help-circle-outline" size={19} color={colors.secondary} />
+            </View>
+            <Text style={themeStyles.menuItemText}>{t.menuHelp}</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={[themeStyles.menuItem, themeStyles.menuItemLast]} onPress={() => setShowAbout(true)} activeOpacity={0.7}>
+            <View style={themeStyles.menuIconBox}>
+              <Ionicons name="information-circle-outline" size={19} color={colors.secondary} />
             </View>
             <Text style={themeStyles.menuItemText}>{t.menuAbout}</Text>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+            <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
           </TouchableOpacity>
         </View>
 
@@ -1785,8 +1911,8 @@ export default function Toi() {
             style={[
               themeStyles.logoutBtn,
               {
-                backgroundColor: isDarkMode ? '#2A1B1E' : '#FEF2F2',
-                borderColor: isDarkMode ? '#5C262C' : '#FECACA',
+                backgroundColor: colors.dangerTint,
+                borderColor: colors.dangerBorder,
               },
             ]}
             onPress={logout}
@@ -1804,6 +1930,7 @@ export default function Toi() {
       {/* 0. Modal Trang cá nhân */}
       <Modal visible={showProfile} animationType="slide">
         <View style={themeStyles.modalContainer}>
+          <CosmicBackground visible={showProfile && isDarkMode} />
           <SubScreenHeader
             title={t.profileModalTitle}
             onClose={() => {
@@ -1811,7 +1938,7 @@ export default function Toi() {
               setIsEditingProfile(false);
             }}
           />
-          <ScrollView style={themeStyles.modalContent}>
+          <ScrollView style={[themeStyles.modalContent, themeStyles.profileModalContent]}>
 
             {/* Avatar & Edit icon */}
             <View style={{ alignItems: 'center', marginTop: 10, marginBottom: 30 }}>
@@ -1887,8 +2014,8 @@ export default function Toi() {
                           themeStyles.infoFieldInput,
                           themeStyles.infoFieldInputEditing,
                           {
-                            borderBottomColor: isDarkMode ? '#34D399' : '#2F6B5F',
-                            color: isDarkMode ? '#34D399' : '#2F6B5F',
+                            borderBottomColor: colors.accent,
+                            color: colors.accent,
                           },
                         ]}
                         value={field.value}
@@ -1918,8 +2045,8 @@ export default function Toi() {
                 style={[
                   themeStyles.editProfileBtn,
                   {
-                    backgroundColor: isDarkMode ? '#1F2F2B' : '#EFF4F2',
-                    borderColor: isDarkMode ? '#2D4A43' : '#C5DBD4',
+                    backgroundColor: colors.accentTint,
+                    borderColor: colors.accentBorder,
                   },
                 ]}
                 onPress={() => setIsEditingProfile(true)}
@@ -1928,7 +2055,7 @@ export default function Toi() {
                 <Text
                   style={[
                     themeStyles.editProfileBtnText,
-                    { color: isDarkMode ? '#34D399' : '#2F6B5F' },
+                    { color: colors.accent },
                   ]}
                 >
                   {t.editProfileBtn}
@@ -1943,7 +2070,7 @@ export default function Toi() {
                   activeOpacity={0.82}
                 >
                   {isSaving ? (
-                    <ActivityIndicator color="#FFFFFF" size="small" />
+                    <ActivityIndicator color={colors.onAccent} size="small" />
                   ) : (
                     <Text style={themeStyles.saveProfileBtnText}>{t.saveProfileBtn}</Text>
                   )}
@@ -2013,23 +2140,23 @@ export default function Toi() {
               activeOpacity={0.85}
             >
               <View style={themeStyles.aiChatIconWrap}>
-                <Ionicons name="chatbubbles-outline" size={24} color="#FFFFFF" />
+                <Ionicons name="chatbubbles-outline" size={24} color={colors.onAccent} />
               </View>
               <View style={{ marginLeft: 14, flex: 1 }}>
                 <Text style={themeStyles.aiChatTitle}>{t.aiChatTitle}</Text>
                 <Text style={themeStyles.aiChatSub}>{t.aiChatSub}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.8)" />
+              <Ionicons name="chevron-forward" size={18} color={colors.onAccent} />
             </TouchableOpacity>
 
             <Text style={themeStyles.sectionHeading}>{t.reportAndHelp}</Text>
             <View style={themeStyles.socialRow}>
               <TouchableOpacity style={themeStyles.socialBox} activeOpacity={0.8}>
-                <Ionicons name="mail-outline" size={22} color={isDarkMode ? '#CBD5E1' : '#374151'} />
+                <Ionicons name="mail-outline" size={22} color={colors.secondary} />
                 <Text style={themeStyles.socialText}>Gmail</Text>
               </TouchableOpacity>
               <TouchableOpacity style={themeStyles.socialBox} activeOpacity={0.8}>
-                <Ionicons name="paper-plane-outline" size={22} color={isDarkMode ? '#CBD5E1' : '#374151'} />
+                <Ionicons name="paper-plane-outline" size={22} color={colors.secondary} />
                 <Text style={themeStyles.socialText}>Telegram</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -2037,11 +2164,11 @@ export default function Toi() {
                 activeOpacity={0.8}
                 onPress={() => transitionFromHelp(() => setShowSupportChat(true))}
               >
-                <Ionicons name="chatbubble-ellipses-outline" size={22} color={isDarkMode ? '#34D399' : '#2F6B5F'} />
+                <Ionicons name="chatbubble-ellipses-outline" size={22} color={colors.accent} />
                 <Text style={themeStyles.socialText}>Mess</Text>
               </TouchableOpacity>
               <TouchableOpacity style={themeStyles.socialBox} activeOpacity={0.8}>
-                <Ionicons name="call-outline" size={22} color={isDarkMode ? '#34D399' : '#2F6B5F'} />
+                <Ionicons name="call-outline" size={22} color={colors.accent} />
                 <Text style={themeStyles.socialText}>{t.callPhone}</Text>
               </TouchableOpacity>
             </View>
@@ -2054,7 +2181,7 @@ export default function Toi() {
                   key={idx}
                   style={[
                     themeStyles.faqCard,
-                    isExpanded && { borderColor: isDarkMode ? '#34D399' : '#2F6B5F' },
+                    isExpanded && { borderColor: colors.accent },
                   ]}
                 >
                   <TouchableOpacity
@@ -2066,7 +2193,7 @@ export default function Toi() {
                     <Ionicons
                       name={isExpanded ? 'chevron-up' : 'chevron-down'}
                       size={18}
-                      color={isExpanded ? (isDarkMode ? '#34D399' : '#2F6B5F') : '#9CA3AF'}
+                      color={isExpanded ? (colors.accent) : '#9CA3AF'}
                     />
                   </TouchableOpacity>
 
@@ -2083,7 +2210,7 @@ export default function Toi() {
                             activeOpacity={0.85}
                             onPress={() => transitionFromHelp(openForgotRecoveryModal)}
                           >
-                            <Ionicons name="mail-outline" size={16} color="#FFFFFF" />
+                            <Ionicons name="mail-outline" size={16} color={colors.onAccent} />
                             <Text style={themeStyles.faqPrimaryBtnText}>
                               {t.faqRecoverEmailBtn}
                             </Text>
@@ -2097,7 +2224,7 @@ export default function Toi() {
                             <Ionicons
                               name="lock-closed-outline"
                               size={15}
-                              color={isDarkMode ? '#CBD5E1' : '#374151'}
+                              color={colors.secondary}
                             />
                             <Text style={themeStyles.faqSecondaryBtnText}>
                               {t.faqChangePwdBtn}
@@ -2116,7 +2243,7 @@ export default function Toi() {
                             <Ionicons
                               name="wallet-outline"
                               size={15}
-                              color={isDarkMode ? '#FBBF24' : '#B45309'}
+                              color={colors.warning}
                             />
                             <Text style={themeStyles.faqSecondaryBtnText}>
                               {t.faqTopUpBtn}
@@ -2135,7 +2262,7 @@ export default function Toi() {
                             <Ionicons
                               name="ribbon-outline"
                               size={15}
-                              color={isDarkMode ? '#34D399' : '#2F6B5F'}
+                              color={colors.accent}
                             />
                             <Text style={themeStyles.faqSecondaryBtnText}>
                               {t.faqTierBtn}
@@ -2165,7 +2292,7 @@ export default function Toi() {
                 <Text style={themeStyles.switchSub}>{t.notifMasterSub}</Text>
               </View>
               <Switch
-                trackColor={{ false: '#D1D5DB', true: '#2F6B5F' }}
+                trackColor={{ false: colors.border, true: colors.accentFill }}
                 thumbColor="#FFFFFF"
                 value={masterNotif}
                 onValueChange={setMasterNotif}
@@ -2178,7 +2305,7 @@ export default function Toi() {
                 <Text style={themeStyles.switchTitle}>{t.notifPromo}</Text>
                 <Switch
                   disabled={!masterNotif}
-                  trackColor={{ false: '#D1D5DB', true: '#2F6B5F' }}
+                  trackColor={{ false: colors.border, true: colors.accentFill }}
                   thumbColor="#FFFFFF"
                   value={notifPromo}
                   onValueChange={setNotifPromo}
@@ -2188,7 +2315,7 @@ export default function Toi() {
                 <Text style={themeStyles.switchTitle}>{t.notifExpire}</Text>
                 <Switch
                   disabled={!masterNotif}
-                  trackColor={{ false: '#D1D5DB', true: '#2F6B5F' }}
+                  trackColor={{ false: colors.border, true: colors.accentFill }}
                   thumbColor="#FFFFFF"
                   value={notifExpire}
                   onValueChange={setNotifExpire}
@@ -2198,7 +2325,7 @@ export default function Toi() {
                 <Text style={themeStyles.switchTitle}>{t.notifAds}</Text>
                 <Switch
                   disabled={!masterNotif}
-                  trackColor={{ false: '#D1D5DB', true: '#2F6B5F' }}
+                  trackColor={{ false: colors.border, true: colors.accentFill }}
                   thumbColor="#FFFFFF"
                   value={notifAds}
                   onValueChange={setNotifAds}
@@ -2218,7 +2345,7 @@ export default function Toi() {
 
             <View style={themeStyles.aboutHeader}>
               <Text style={themeStyles.aboutLogoText}>
-                HALM <Text style={{ color: isDarkMode ? '#34D399' : '#2F6B5F' }}>Book</Text>
+                HALM <Text style={{ color: colors.accent }}>Book</Text>
               </Text>
               <Text style={themeStyles.aboutVersion}>{t.aboutVersion}</Text>
               <Text style={themeStyles.aboutSlogan}>{t.aboutSlogan}</Text>
@@ -2233,9 +2360,9 @@ export default function Toi() {
       </Modal>
 
       {/* 4. Modal Đổi mật khẩu */}
-      <Modal visible={showChangePassword} animationType="slide">
+      <Modal visible={showChangePassword} animationType="slide" onRequestClose={closePasswordModal}>
         <View style={themeStyles.modalContainer}>
-          <SubScreenHeader title={t.pwdModalTitle} onClose={resetPasswordModal} />
+          <SubScreenHeader title={passwordStep === 3 ? t.pwdOtpTitle : t.pwdModalTitle} onClose={closePasswordModal} />
           <ScrollView style={themeStyles.modalContent}>
 
             {passwordStep === 1 ? (
@@ -2248,17 +2375,18 @@ export default function Toi() {
                   <Ionicons
                     name="lock-open-outline"
                     size={19}
-                    color={isDarkMode ? '#9CA3AF' : '#6B7280'}
+                    color={colors.secondary}
                     style={themeStyles.inputIcon}
                   />
                   <TextInput
                     style={themeStyles.passwordInput}
                     placeholder={t.pwdCurrentPlaceholder}
-                    placeholderTextColor="#9CA3AF"
+                    placeholderTextColor={colors.secondary}
                     secureTextEntry={!showOldPwdText}
                     value={oldPassword}
+                    editable={!isVerifyingOldPwd}
                     onChangeText={(text) => { setOldPassword(text); setOldPwdError(''); }}
-                    onSubmitEditing={handleCheckOldPassword}
+                    onSubmitEditing={handleNextPasswordStep}
                     autoFocus
                   />
                   <TouchableOpacity
@@ -2276,30 +2404,26 @@ export default function Toi() {
                 {oldPwdError ? <Text style={themeStyles.errorText}>{oldPwdError}</Text> : null}
 
                 <TouchableOpacity
-                  style={[themeStyles.submitPasswordBtn, isVerifyingOldPwd && { opacity: 0.7 }]}
-                  onPress={handleCheckOldPassword}
+                  style={themeStyles.submitPasswordBtn}
+                  onPress={handleNextPasswordStep}
                   disabled={isVerifyingOldPwd}
                   activeOpacity={0.85}
                 >
                   {isVerifyingOldPwd ? (
-                    <ActivityIndicator color="#FFFFFF" size="small" />
+                    <ActivityIndicator color={colors.onAccent} size="small" />
                   ) : (
                     <Text style={themeStyles.submitPasswordBtnText}>{t.pwdContinueBtn}</Text>
                   )}
                 </TouchableOpacity>
               </View>
-            ) : (
+            ) : passwordStep === 2 ? (
               <View style={themeStyles.passwordForm}>
-                <Text style={themeStyles.passwordInstruction}>
-                  {t.pwdStep2DescPrefix} ({userInfo.email || userInfo.username}).
-                </Text>
-
                 <View style={[themeStyles.softInputWrapper, newPwdError ? { borderColor: '#DC2626' } : {}]}>
-                  <Ionicons name="lock-closed-outline" size={19} color={isDarkMode ? '#9CA3AF' : '#6B7280'} style={themeStyles.inputIcon} />
+                  <Ionicons name="lock-closed-outline" size={19} color={colors.secondary} style={themeStyles.inputIcon} />
                   <TextInput
                     style={themeStyles.softPasswordInput}
                     placeholder={t.pwdNewPlaceholder}
-                    placeholderTextColor="#9CA3AF"
+                    placeholderTextColor={colors.secondary}
                     secureTextEntry={!showNewPwdText}
                     returnKeyType="next"
                     value={newPassword}
@@ -2321,17 +2445,17 @@ export default function Toi() {
                 </View>
 
                 <View style={[themeStyles.softInputWrapper, newPwdError ? { borderColor: '#DC2626' } : {}]}>
-                  <Ionicons name="shield-checkmark-outline" size={19} color={isDarkMode ? '#9CA3AF' : '#6B7280'} style={themeStyles.inputIcon} />
+                  <Ionicons name="shield-checkmark-outline" size={19} color={colors.secondary} style={themeStyles.inputIcon} />
                   <TextInput
                     ref={confirmPwdRef}
                     style={themeStyles.softPasswordInput}
                     placeholder={t.pwdConfirmPlaceholder}
-                    placeholderTextColor="#9CA3AF"
+                    placeholderTextColor={colors.secondary}
                     secureTextEntry={!showConfirmPwdText}
                     returnKeyType="done"
                     value={confirmPassword}
                     onChangeText={(text) => { setConfirmPassword(text); setNewPwdError(''); }}
-                    onSubmitEditing={handleUpdatePassword}
+                    onSubmitEditing={handleOpenPasswordOtp}
                   />
                   <TouchableOpacity
                     onPress={() => setShowConfirmPwdText(!showConfirmPwdText)}
@@ -2349,16 +2473,93 @@ export default function Toi() {
                 {newPwdError ? <Text style={themeStyles.errorText}>{newPwdError}</Text> : null}
 
                 <TouchableOpacity
-                  style={[themeStyles.submitPasswordBtn, isUpdatingPwd && { opacity: 0.7 }]}
-                  onPress={handleUpdatePassword}
-                  disabled={isUpdatingPwd}
+                  style={themeStyles.submitPasswordBtn}
+                  onPress={handleOpenPasswordOtp}
                   activeOpacity={0.85}
                 >
-                  {isUpdatingPwd ? (
-                    <ActivityIndicator color="#FFFFFF" size="small" />
-                  ) : (
-                    <Text style={themeStyles.submitPasswordBtnText}>{t.pwdSaveBtn}</Text>
-                  )}
+                  <Text style={themeStyles.submitPasswordBtnText}>{t.pwdSaveBtn}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={themeStyles.passwordForm}>
+                <Text style={themeStyles.passwordInstruction}>
+                  {maskedPasswordEmail ? (
+                    <>
+                      {passwordOtpSent ? t.pwdOtpSentPrefix : t.pwdOtpEmailPrefix}{' '}
+                      <Text style={themeStyles.passwordOtpEmail}>{maskedPasswordEmail}</Text>
+                      {lang === 'en' ? '.' : ' của bạn.'}
+                    </>
+                  ) : t.pwdOtpNoEmail}
+                </Text>
+                <View style={themeStyles.passwordOtpEntry}>
+                  <View style={themeStyles.passwordOtpRow} pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                    {Array.from({ length: 6 }, (_, index) => (
+                      <View key={index} style={[
+                        themeStyles.passwordOtpCell,
+                        index === passwordOtp.length && themeStyles.passwordOtpActiveCell,
+                        passwordOtpInvalid && themeStyles.passwordOtpErrorCell,
+                      ]}>
+                        <Text style={[themeStyles.passwordOtpDigit, !passwordOtp[index] && themeStyles.passwordOtpDash]}>
+                          {passwordOtp[index] || '–'}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                  <TextInput
+                    style={[StyleSheet.absoluteFill, themeStyles.passwordOtpInput]}
+                    accessibilityLabel={t.recoveryOtpPlaceholder}
+                    keyboardType="number-pad"
+                    textContentType="oneTimeCode"
+                    caretHidden
+                    autoFocus
+                    editable={passwordOtpAction !== 'verify'}
+                    maxLength={6}
+                    value={passwordOtp}
+                    onChangeText={text => {
+                      const digits = text.replace(/[^0-9]/g, '').slice(0, 6);
+                      setPasswordOtp(digits);
+                      setPasswordOtpInvalid(digits !== text);
+                      setPasswordOtpError('');
+                    }}
+                    onSubmitEditing={handleConfirmPasswordOtp}
+                    onBlur={() => {
+                      if (passwordOtp.length > 0 && passwordOtp.length < 6) setPasswordOtpInvalid(true);
+                    }}
+                  />
+                </View>
+                {(passwordOtpInvalid || passwordOtpError) && (
+                  <Text style={themeStyles.passwordOtpError} accessibilityLiveRegion="polite">
+                    {passwordOtpError || t.pwdOtpInvalid}
+                  </Text>
+                )}
+                <View style={themeStyles.passwordOtpResendRow}>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    disabled={passwordOtpAction !== null || passwordOtpSeconds > 0}
+                    onPress={handleSendPasswordOtp}
+                  >
+                    <Text style={[
+                      themeStyles.passwordOtpStatus,
+                      !passwordOtpAction && passwordOtpSeconds === 0 && { color: colors.accent },
+                    ]}>
+                      {passwordOtpAction === 'send' ? t.pwdOtpSending
+                        : passwordOtpSent ? t.recoveryResendOtp : t.recoverySendOtpBtn}
+                      {passwordOtpSeconds > 0 ? ` (${passwordOtpSeconds}s)` : ''}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <TouchableOpacity
+                  style={[
+                    themeStyles.submitPasswordBtn,
+                    (!passwordOtpSent || passwordOtpAction !== null) && themeStyles.passwordOtpDisabled,
+                  ]}
+                  accessibilityRole="button"
+                  disabled={!passwordOtpSent || passwordOtpAction !== null}
+                  onPress={handleConfirmPasswordOtp}
+                >
+                  <Text style={themeStyles.submitPasswordBtnText}>
+                    {passwordOtpAction === 'verify' ? t.pwdOtpVerifying : t.recoveryVerifyOtpBtn}
+                  </Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -2387,8 +2588,8 @@ export default function Toi() {
                     style={[
                       themeStyles.recoveryStepPill,
                       (isActive || isDone) && {
-                        backgroundColor: isDarkMode ? '#1F2F2B' : '#EFF4F2',
-                        borderColor: isDarkMode ? '#34D399' : '#2F6B5F',
+                        backgroundColor: colors.accentTint,
+                        borderColor: colors.accent,
                       },
                     ]}
                   >
@@ -2396,7 +2597,7 @@ export default function Toi() {
                       style={[
                         themeStyles.recoveryStepPillText,
                         (isActive || isDone) && {
-                          color: isDarkMode ? '#34D399' : '#2F6B5F',
+                          color: colors.accent,
                           fontWeight: '700',
                         },
                       ]}
@@ -2419,13 +2620,13 @@ export default function Toi() {
                   <Ionicons
                     name="mail-outline"
                     size={19}
-                    color={isDarkMode ? '#9CA3AF' : '#6B7280'}
+                    color={colors.secondary}
                     style={themeStyles.inputIcon}
                   />
                   <TextInput
                     style={themeStyles.passwordInput}
                     placeholder={t.recoveryEmailPlaceholder}
-                    placeholderTextColor="#9CA3AF"
+                    placeholderTextColor={colors.secondary}
                     keyboardType="email-address"
                     autoCapitalize="none"
                     value={recoveryEmail}
@@ -2447,7 +2648,7 @@ export default function Toi() {
                   activeOpacity={0.85}
                 >
                   {isRecoverySubmitting ? (
-                    <ActivityIndicator color="#FFFFFF" size="small" />
+                    <ActivityIndicator color={colors.onAccent} size="small" />
                   ) : (
                     <Text style={themeStyles.submitPasswordBtnText}>{t.recoverySendOtpBtn}</Text>
                   )}
@@ -2465,13 +2666,13 @@ export default function Toi() {
                   <Ionicons
                     name="key-outline"
                     size={19}
-                    color={isDarkMode ? '#9CA3AF' : '#6B7280'}
+                    color={colors.secondary}
                     style={themeStyles.inputIcon}
                   />
                   <TextInput
                     style={[themeStyles.passwordInput, themeStyles.recoveryOtpInput]}
                     placeholder={t.recoveryOtpPlaceholder}
-                    placeholderTextColor="#9CA3AF"
+                    placeholderTextColor={colors.secondary}
                     keyboardType="number-pad"
                     maxLength={6}
                     value={recoveryOtp}
@@ -2493,7 +2694,7 @@ export default function Toi() {
                   activeOpacity={0.85}
                 >
                   {isRecoverySubmitting ? (
-                    <ActivityIndicator color="#FFFFFF" size="small" />
+                    <ActivityIndicator color={colors.onAccent} size="small" />
                   ) : (
                     <Text style={themeStyles.submitPasswordBtnText}>{t.recoveryVerifyOtpBtn}</Text>
                   )}
@@ -2505,7 +2706,7 @@ export default function Toi() {
                     disabled={isRecoverySubmitting}
                     activeOpacity={0.7}
                   >
-                    <Text style={[themeStyles.recoveryHelperLink, { color: isDarkMode ? '#34D399' : '#2F6B5F' }]}>
+                    <Text style={[themeStyles.recoveryHelperLink, { color: colors.accent }]}>
                       {t.recoveryResendOtp}
                     </Text>
                   </TouchableOpacity>
@@ -2531,11 +2732,11 @@ export default function Toi() {
                 </Text>
 
                 <View style={[themeStyles.softInputWrapper, recoveryError ? { borderColor: '#DC2626' } : {}]}>
-                  <Ionicons name="lock-closed-outline" size={19} color={isDarkMode ? '#9CA3AF' : '#6B7280'} style={themeStyles.inputIcon} />
+                  <Ionicons name="lock-closed-outline" size={19} color={colors.secondary} style={themeStyles.inputIcon} />
                   <TextInput
                     style={themeStyles.softPasswordInput}
                     placeholder={t.pwdNewPlaceholder}
-                    placeholderTextColor="#9CA3AF"
+                    placeholderTextColor={colors.secondary}
                     secureTextEntry={!showRecoveryNewPwd}
                     returnKeyType="next"
                     value={recoveryNewPwd}
@@ -2560,12 +2761,12 @@ export default function Toi() {
                 </View>
 
                 <View style={[themeStyles.softInputWrapper, recoveryError ? { borderColor: '#DC2626' } : {}]}>
-                  <Ionicons name="shield-checkmark-outline" size={19} color={isDarkMode ? '#9CA3AF' : '#6B7280'} style={themeStyles.inputIcon} />
+                  <Ionicons name="shield-checkmark-outline" size={19} color={colors.secondary} style={themeStyles.inputIcon} />
                   <TextInput
                     ref={recoveryConfirmRef}
                     style={themeStyles.softPasswordInput}
                     placeholder={t.pwdConfirmPlaceholder}
-                    placeholderTextColor="#9CA3AF"
+                    placeholderTextColor={colors.secondary}
                     secureTextEntry={!showRecoveryConfirmPwd}
                     returnKeyType="done"
                     value={recoveryConfirmPwd}
@@ -2597,7 +2798,7 @@ export default function Toi() {
                   activeOpacity={0.85}
                 >
                   {isRecoverySubmitting ? (
-                    <ActivityIndicator color="#FFFFFF" size="small" />
+                    <ActivityIndicator color={colors.onAccent} size="small" />
                   ) : (
                     <Text style={themeStyles.submitPasswordBtnText}>{t.recoverySaveBtn}</Text>
                   )}
@@ -2611,6 +2812,7 @@ export default function Toi() {
       {/* 5. [GIẢI THÍCH CODE]: Modal Hạng Thành Viên & Đặc Quyền Độc Giả */}
       <MembershipModal
         visible={showTierModal}
+        isDarkMode={isDarkMode}
         onClose={() => setShowTierModal(false)}
         summary={tierSummary}
         potatoBalance={userInfo.potatoBalance}
@@ -2638,62 +2840,63 @@ export default function Toi() {
 
       {/* 6. [GIẢI THÍCH CODE]: Modal Nhiệm Vụ Hằng Ngày - Tách biệt độc lập khỏi Hạng thành viên & đặc quyền */}
       <Modal visible={showDailyTasks} animationType="slide">
-        <View style={themeStyles.modalContainer}>
+        <View style={dailyStyles.modalContainer}>
+          <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
           <SubScreenHeader
             title={t.dailyTasksModalTitle}
             onClose={() => setShowDailyTasks(false)}
           />
-          <ScrollView style={themeStyles.modalContent}>
+          <ScrollView style={dailyStyles.modalContent}>
             {/* ================================================================ */}
             {/* [GIẢI THÍCH CODE]: CUỐN LỊCH ĐIỂM DANH NGÀY ĐĂNG NHẬP (ATTENDANCE CALENDAR) */}
             {/* ================================================================ */}
-            <View style={themeStyles.calendarCard}>
+            <View style={dailyStyles.calendarCard}>
               {/* Header cuốn lịch: Chỉ hiển thị icon và Tháng / Năm */}
-              <View style={themeStyles.calendarHeader}>
-                <View style={themeStyles.calendarTitleBox}>
-                  <View style={themeStyles.calendarIconCircle}>
-                    <Ionicons name="calendar-outline" size={19} color={isDarkMode ? '#34D399' : '#2F6B5F'} />
+              <View style={dailyStyles.calendarHeader}>
+                <View style={dailyStyles.calendarTitleBox}>
+                  <View style={dailyStyles.calendarIconCircle}>
+                    <Ionicons name="calendar-outline" size={19} color={dailyColors.accent} />
                   </View>
-                  <Text style={themeStyles.calendarTitle}>{calendarData.monthTitle}</Text>
+                  <Text style={dailyStyles.calendarTitle}>{calendarData.monthTitle}</Text>
                 </View>
 
-                <View style={themeStyles.calendarNavRow}>
+                <View style={dailyStyles.calendarNavRow}>
                   <TouchableOpacity
-                    style={themeStyles.calendarNavBtn}
+                    style={dailyStyles.calendarNavBtn}
                     onPress={() => setCalendarMonthOffset((prev) => prev - 1)}
                     activeOpacity={0.7}
                   >
-                    <Ionicons name="chevron-back" size={16} color={isDarkMode ? '#E4E6EB' : '#374151'} />
+                    <Ionicons name="chevron-back" size={16} color={dailyColors.text} />
                   </TouchableOpacity>
                   {calendarMonthOffset !== 0 && (
                     <TouchableOpacity
-                      style={[themeStyles.calendarNavBtn, { paddingHorizontal: 8, width: 'auto' }]}
+                      style={[dailyStyles.calendarNavBtn, { paddingHorizontal: 8, width: 'auto' }]}
                       onPress={() => setCalendarMonthOffset(0)}
                       activeOpacity={0.7}
                     >
-                      <Text style={{ fontSize: 11, fontWeight: '600', color: isDarkMode ? '#34D399' : '#2F6B5F' }}>
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: dailyColors.accent }}>
                         {t.todayLabel}
                       </Text>
                     </TouchableOpacity>
                   )}
                   <TouchableOpacity
-                    style={themeStyles.calendarNavBtn}
+                    style={dailyStyles.calendarNavBtn}
                     onPress={() => setCalendarMonthOffset((prev) => prev + 1)}
                     activeOpacity={0.7}
                   >
-                    <Ionicons name="chevron-forward" size={16} color={isDarkMode ? '#E4E6EB' : '#374151'} />
+                    <Ionicons name="chevron-forward" size={16} color={dailyColors.text} />
                   </TouchableOpacity>
                 </View>
               </View>
 
               {/* Dải tiêu đề 7 ngày trong tuần */}
-              <View style={themeStyles.calendarWeekHeader}>
+              <View style={dailyStyles.calendarWeekHeader}>
                 {t.daysShort.map((dayName, idx) => (
                   <Text
                     key={idx}
                     style={[
-                      themeStyles.calendarWeekDayText,
-                      idx === 6 && { color: '#DC2626' },
+                      dailyStyles.calendarWeekDayText,
+                      idx === 6 && { color: isDarkMode ? dailyColors.danger : '#DC2626' },
                     ]}
                   >
                     {dayName}
@@ -2703,10 +2906,10 @@ export default function Toi() {
 
               {/* Lưới các tuần và ngày trong tháng */}
               {calendarData.weeks.map((week: (number | null)[], weekIdx: number) => (
-                <View key={weekIdx} style={themeStyles.calendarWeekRow}>
+                <View key={weekIdx} style={dailyStyles.calendarWeekRow}>
                   {week.map((dayNum: number | null, dayIdx: number) => {
                     if (dayNum === null) {
-                      return <View key={dayIdx} style={themeStyles.calendarDaySlot} />;
+                      return <View key={dayIdx} style={dailyStyles.calendarDaySlot} />;
                     }
 
                     const dateKey = `${calendarData.viewYear}-${String(calendarData.viewMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
@@ -2717,17 +2920,17 @@ export default function Toi() {
                       : (new Date(calendarData.viewYear, calendarData.viewMonth, dayNum) > new Date());
 
                     return (
-                      <View key={dayIdx} style={themeStyles.calendarDaySlot}>
+                      <View key={dayIdx} style={dailyStyles.calendarDaySlot}>
                         <TouchableOpacity
                           style={[
-                            themeStyles.calendarDayCircle,
+                            dailyStyles.calendarDayCircle,
                             isChecked && {
-                              backgroundColor: isDarkMode ? '#1F2F2B' : '#EFF4F2',
+                              backgroundColor: dailyColors.accentTint,
                               borderWidth: 1,
-                              borderColor: isDarkMode ? '#2D4A43' : '#2F6B5F',
+                              borderColor: dailyColors.accentBorder,
                             },
-                            isToday && !isChecked && themeStyles.calendarDayToday,
-                            isToday && isChecked && themeStyles.calendarDayTodayChecked,
+                            isToday && !isChecked && dailyStyles.calendarDayToday,
+                            isToday && isChecked && dailyStyles.calendarDayTodayChecked,
                           ]}
                           disabled={!isToday || tierSummary?.hasCheckedInToday || isCheckingIn}
                           onPress={handleDailyCheckin}
@@ -2735,17 +2938,17 @@ export default function Toi() {
                         >
                           <Text
                             style={[
-                              themeStyles.calendarDayText,
-                              isChecked && { color: isDarkMode ? '#34D399' : '#2F6B5F', fontWeight: '700' },
-                              isToday && !isChecked && themeStyles.calendarDayTodayText,
-                              isToday && isChecked && themeStyles.calendarDayTodayCheckedText,
-                              isFuture && themeStyles.calendarDayFutureText,
+                              dailyStyles.calendarDayText,
+                              isChecked && { color: dailyColors.accent, fontWeight: '700' },
+                              isToday && !isChecked && dailyStyles.calendarDayTodayText,
+                              isToday && isChecked && dailyStyles.calendarDayTodayCheckedText,
+                              isFuture && dailyStyles.calendarDayFutureText,
                             ]}
                           >
                             {dayNum}
                           </Text>
                           {isChecked && !isToday && (
-                            <View style={themeStyles.calendarCheckDot} />
+                            <View style={dailyStyles.calendarCheckDot} />
                           )}
                         </TouchableOpacity>
                       </View>
@@ -2755,16 +2958,16 @@ export default function Toi() {
               ))}
 
               {/* Dòng tóm tắt thống kê điểm danh */}
-              <View style={themeStyles.calendarSummaryRow}>
-                <View style={themeStyles.calendarSummaryItem}>
-                  <Ionicons name="flame-outline" size={16} color={isDarkMode ? '#FB923C' : '#B45309'} />
-                  <Text style={themeStyles.calendarSummaryText}>
+              <View style={dailyStyles.calendarSummaryRow}>
+                <View style={dailyStyles.calendarSummaryItem}>
+                  <Ionicons name="flame-outline" size={16} color={dailyColors.warning} />
+                  <Text style={dailyStyles.calendarSummaryText}>
                     {t.calendarStreakLabel} {tierSummary?.streakDays ?? userInfo.streakDays} {lang === 'en' ? 'days' : 'ngày'}
                   </Text>
                 </View>
-                <View style={themeStyles.calendarSummaryItem}>
-                  <Ionicons name="checkmark-circle-outline" size={16} color={isDarkMode ? '#34D399' : '#2F6B5F'} />
-                  <Text style={themeStyles.calendarSummaryText}>
+                <View style={dailyStyles.calendarSummaryItem}>
+                  <Ionicons name="checkmark-circle-outline" size={16} color={dailyColors.accent} />
+                  <Text style={dailyStyles.calendarSummaryText}>
                     {t.calendarCheckedDaysLabel} {calendarData.checkedCountInMonth}/{calendarData.daysInMonth} {lang === 'en' ? 'days' : 'ngày'}
                   </Text>
                 </View>
@@ -2773,11 +2976,11 @@ export default function Toi() {
               {/* Nút Điểm Danh Hôm Nay Lớn Nổi Bật Ngay Dưới Cuốn Lịch */}
               <TouchableOpacity
                 style={[
-                  themeStyles.calendarMainBtn,
+                  dailyStyles.calendarMainBtn,
                   tierSummary?.hasCheckedInToday && {
-                    backgroundColor: isDarkMode ? '#1F2F2B' : '#EFF4F2',
+                    backgroundColor: dailyColors.accentTint,
                     borderWidth: 1,
-                    borderColor: isDarkMode ? '#2D4A43' : '#D1DFDA',
+                    borderColor: dailyColors.accentBorder,
                   },
                 ]}
                 onPress={handleDailyCheckin}
@@ -2785,18 +2988,18 @@ export default function Toi() {
                 activeOpacity={0.85}
               >
                 {isCheckingIn ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
+                  <ActivityIndicator color={dailyColors.onAccent} size="small" />
                 ) : (
                   <>
                     <Ionicons
                       name={tierSummary?.hasCheckedInToday ? 'checkmark-circle-outline' : 'gift-outline'}
                       size={18}
-                      color={tierSummary?.hasCheckedInToday ? (isDarkMode ? '#34D399' : '#2F6B5F') : '#FFFFFF'}
+                      color={tierSummary?.hasCheckedInToday ? dailyColors.accent : dailyColors.onAccent}
                     />
                     <Text
                       style={[
-                        themeStyles.calendarMainBtnText,
-                        tierSummary?.hasCheckedInToday && { color: isDarkMode ? '#34D399' : '#2F6B5F' },
+                        dailyStyles.calendarMainBtnText,
+                        tierSummary?.hasCheckedInToday && { color: dailyColors.accent },
                       ]}
                     >
                       {tierSummary?.hasCheckedInToday ? t.checkedInTodayBtn : t.checkinTodayBtn}
@@ -2816,20 +3019,20 @@ export default function Toi() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F4F5F7' },
-  mainScroll: { flex: 1 },
+const createStyles = (colors: LibraryTheme) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.page },
+  mainScroll: { flex: 1, zIndex: 1 },
 
   // User Info Header
   userInfoSection: {
     alignItems: 'center',
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 0) + 26 : 52,
     paddingBottom: 38,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -2840,20 +3043,20 @@ const styles = StyleSheet.create({
     width: 84,
     height: 84,
     borderRadius: 42,
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 14,
     borderWidth: 2,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
-  avatarLargeText: { fontSize: 32, fontWeight: '700', color: '#FFFFFF' },
+  avatarLargeText: { fontSize: 32, fontWeight: '700', color: colors.onAccent },
   avatarImage: {
     width: 84,
     height: 84,
     borderRadius: 42,
     borderWidth: 2,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     marginBottom: 14,
   },
   modalAvatarImage: {
@@ -2861,25 +3064,26 @@ const styles = StyleSheet.create({
     height: 96,
     borderRadius: 48,
     borderWidth: 2,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     marginBottom: 0,
   },
   userName: {
-    fontSize: 21,
+    fontSize: 22,
+    lineHeight: 29,
     fontWeight: '700',
     letterSpacing: -0.3,
-    color: '#111827',
+    color: colors.text,
     marginBottom: 6,
   },
   userIdPill: {
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
-  userId: { fontSize: 12, fontWeight: '500', color: '#6B7280' },
+  userId: { fontSize: 12, fontWeight: '500', color: colors.secondary },
 
   // Buttons Row (overlapping header edge cleanly)
   mainActionsRow: {
@@ -2890,43 +3094,28 @@ const styles = StyleSheet.create({
     gap: 12,
     zIndex: 10,
   },
-  primaryBtn: {
+  profileActionBtn: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: '#2F6B5F',
-    paddingVertical: 13,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600', marginLeft: 7 },
-  topUpBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     paddingVertical: 13,
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 6,
     elevation: 2,
   },
-  topUpBtnText: { color: '#111827', fontSize: 14, fontWeight: '600', marginLeft: 7 },
+  profileActionText: { color: colors.text, fontSize: 14, fontWeight: '600', marginLeft: 7 },
 
   // Stats Card
   statsCard: {
     flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     marginHorizontal: 18,
     marginTop: 18,
     marginBottom: 14,
@@ -2934,7 +3123,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -2946,24 +3135,24 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 6,
   },
-  statValue: { fontSize: 18, fontWeight: '700', color: '#111827' },
-  statLabel: { fontSize: 11.5, fontWeight: '500', color: '#6B7280', marginTop: 3 },
-  statDivider: { width: 1, height: 38, backgroundColor: '#E5E7EB' },
+  statValue: { fontSize: 18, fontWeight: '700', color: colors.text },
+  statLabel: { fontSize: 11.5, fontWeight: '500', color: colors.secondary, marginTop: 3 },
+  statDivider: { width: 1, height: 38, backgroundColor: colors.border },
 
   // Tier Card Enhanced
   tierCardEnhanced: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     marginHorizontal: 18,
     marginBottom: 12,
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -2978,11 +3167,11 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 14,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   tierBadgeEmoji: {
     fontSize: 22,
@@ -2994,7 +3183,7 @@ const styles = StyleSheet.create({
   tierCardName: {
     fontSize: 15.5,
     fontWeight: '700',
-    color: '#111827',
+    color: colors.text,
   },
   tierDiscountPill: {
     paddingHorizontal: 8,
@@ -3008,7 +3197,7 @@ const styles = StyleSheet.create({
   },
   tierCardSub: {
     fontSize: 12,
-    color: '#6B7280',
+    color: colors.secondary,
     marginTop: 4,
   },
   tierArrowBtn: {
@@ -3016,14 +3205,14 @@ const styles = StyleSheet.create({
   },
   miniProgressBarTrack: {
     height: 5,
-    backgroundColor: '#E5E7EB',
+    backgroundColor: colors.border,
     borderRadius: 3,
     marginTop: 12,
     overflow: 'hidden',
   },
   miniProgressBarFill: {
     height: '100%',
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.tierProgress,
     borderRadius: 3,
   },
   tierCardFooter: {
@@ -3033,12 +3222,12 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#F1F3F5',
+    borderTopColor: colors.border,
   },
   tierCardFooterText: {
     fontSize: 11.5,
     fontWeight: '500',
-    color: '#6B7280',
+    color: colors.secondary,
   },
   tierCardActionHint: {
     fontSize: 11.5,
@@ -3049,13 +3238,13 @@ const styles = StyleSheet.create({
   quickCheckinBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     marginHorizontal: 18,
     marginBottom: 16,
     borderRadius: 16,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -3066,40 +3255,40 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 11,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     alignItems: 'center',
     justifyContent: 'center',
   },
   quickCheckinTitle: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#111827',
+    color: colors.text,
   },
   quickCheckinSub: {
     fontSize: 11.5,
-    color: '#6B7280',
+    color: colors.secondary,
     marginTop: 2,
   },
   quickCheckinBtn: {
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     paddingHorizontal: 13,
     paddingVertical: 8.5,
     borderRadius: 10,
   },
   quickCheckinBtnText: {
-    color: '#FFFFFF',
+    color: colors.onAccent,
     fontSize: 12,
     fontWeight: '600',
   },
 
   // Attendance Calendar Styles
   calendarCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     padding: 16,
     marginBottom: 20,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -3121,14 +3310,14 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     alignItems: 'center',
     justifyContent: 'center',
   },
   calendarTitle: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#111827',
+    color: colors.text,
   },
   calendarNavRow: {
     flexDirection: 'row',
@@ -3139,14 +3328,14 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 10,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     alignItems: 'center',
     justifyContent: 'center',
   },
   calendarWeekHeader: {
     flexDirection: 'row',
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
     paddingBottom: 8,
     marginBottom: 8,
   },
@@ -3155,7 +3344,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 12,
     fontWeight: '600',
-    color: '#6B7280',
+    color: colors.secondary,
   },
   calendarWeekRow: {
     flexDirection: 'row',
@@ -3178,27 +3367,27 @@ const styles = StyleSheet.create({
   calendarDayText: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#111827',
+    color: colors.text,
   },
   calendarDayToday: {
     borderWidth: 1.5,
-    borderColor: '#2F6B5F',
-    backgroundColor: '#F4F5F7',
+    borderColor: colors.accent,
+    backgroundColor: colors.inset,
   },
   calendarDayTodayChecked: {
-    backgroundColor: '#2F6B5F',
-    borderColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
+    borderColor: colors.accent,
   },
   calendarDayTodayText: {
-    color: '#2F6B5F',
+    color: colors.accent,
     fontWeight: '700',
   },
   calendarDayTodayCheckedText: {
-    color: '#FFFFFF',
+    color: colors.onAccent,
     fontWeight: '700',
   },
   calendarDayFutureText: {
-    color: '#9CA3AF',
+    color: colors.secondary,
   },
   calendarCheckDot: {
     position: 'absolute',
@@ -3206,13 +3395,13 @@ const styles = StyleSheet.create({
     width: 4,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accent,
   },
   calendarSummaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -3227,31 +3416,31 @@ const styles = StyleSheet.create({
   calendarSummaryText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#4B5563',
+    color: colors.secondary,
   },
   calendarMainBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     paddingVertical: 13,
     borderRadius: 12,
   },
   calendarMainBtnText: {
-    color: '#FFFFFF',
+    color: colors.onAccent,
     fontSize: 14,
     fontWeight: '600',
   },
 
   // Daily Tasks Modal Styles
   dailyTaskItemCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     padding: 16,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   dailyTaskIconRow: {
     flexDirection: 'row',
@@ -3261,14 +3450,14 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 12,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     alignItems: 'center',
     justifyContent: 'center',
   },
   dailyTaskItemTitle: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#111827',
+    color: colors.text,
   },
   dailyTaskItemReward: {
     fontSize: 12,
@@ -3277,12 +3466,12 @@ const styles = StyleSheet.create({
   },
   dailyTaskItemDesc: {
     fontSize: 12.5,
-    color: '#6B7280',
+    color: colors.secondary,
     lineHeight: 18,
     marginTop: 4,
   },
   dailyTaskActionBtn: {
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     paddingVertical: 9,
     paddingHorizontal: 15,
     borderRadius: 10,
@@ -3290,38 +3479,39 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   dailyTaskActionBtnText: {
-    color: '#FFFFFF',
+    color: colors.onAccent,
     fontSize: 12.5,
     fontWeight: '600',
   },
 
   // Menu Section (Unified monochrome-slate editorial list)
   menuSection: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     marginHorizontal: 18,
     paddingHorizontal: 16,
     paddingVertical: 4,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F3F5',
+    borderBottomColor: colors.border,
   },
+  menuItemLast: { borderBottomWidth: 0 },
   menuIconBox: {
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 13,
   },
-  menuItemText: { flex: 1, fontSize: 14.5, fontWeight: '500', color: '#111827' },
+  menuItemText: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: '600', color: colors.text },
 
   // Bottom Actions
   bottomActionsRow: {
@@ -3341,10 +3531,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
   },
-  logoutBtnText: { color: '#DC2626', fontSize: 14, fontWeight: '600', marginLeft: 7 },
+  logoutBtnText: { color: colors.danger, fontSize: 14, fontWeight: '600', marginLeft: 7 },
 
   // MODAL STYLES
-  modalContainer: { flex: 1, backgroundColor: '#F4F5F7' },
+  modalContainer: { flex: 1, backgroundColor: colors.page },
   subHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3352,53 +3542,54 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 0) + 12 : 52,
     paddingBottom: 14,
     paddingHorizontal: 14,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   subHeaderBtn: { padding: 6 },
-  subHeaderTitle: { fontSize: 17, fontWeight: '700', color: '#111827' },
+  subHeaderTitle: { fontSize: 19, lineHeight: 26, fontWeight: '700', color: colors.text },
   modalContent: { flex: 1, padding: 18 },
 
   // Profile Modal
+  profileModalContent: { zIndex: 1 },
   avatarEditWrapper: { position: 'relative' },
   avatarPenIcon: {
     position: 'absolute',
     bottom: 0,
     right: 0,
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     width: 30,
     height: 30,
     borderRadius: 15,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 2,
-    borderColor: '#FFFFFF',
+    borderColor: colors.surface,
   },
   infoFieldsContainer: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     paddingHorizontal: 16,
     marginBottom: 24,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
-  infoFieldRow: { borderBottomWidth: 1, borderBottomColor: '#F1F3F5', paddingVertical: 14 },
-  infoFieldLabel: { fontSize: 12.5, fontWeight: '500', color: '#6B7280', marginBottom: 5 },
-  infoFieldValue: { fontSize: 15, color: '#111827', fontWeight: '600' },
-  infoFieldInput: { fontSize: 15, color: '#111827', fontWeight: '600', padding: 0 },
+  infoFieldRow: { borderBottomWidth: 1, borderBottomColor: colors.border, paddingVertical: 14 },
+  infoFieldLabel: { fontSize: 12.5, fontWeight: '500', color: colors.secondary, marginBottom: 5 },
+  infoFieldValue: { fontSize: 15, color: colors.text, fontWeight: '600' },
+  infoFieldInput: { fontSize: 15, color: colors.text, fontWeight: '600', padding: 0 },
   infoFieldInputEditing: { borderBottomWidth: 1.5, paddingBottom: 5 },
   genderOption: {
     paddingVertical: 8,
     paddingHorizontal: 18,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
-    backgroundColor: '#FFFFFF',
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
-  genderOptionActive: { borderColor: '#2F6B5F', backgroundColor: '#2F6B5F' },
-  genderOptionText: { fontSize: 14, fontWeight: '600', color: '#4B5563' },
-  genderOptionTextActive: { color: '#FFFFFF' },
+  genderOptionActive: { borderColor: colors.accent, backgroundColor: colors.accentFill },
+  genderOptionText: { fontSize: 14, fontWeight: '600', color: colors.secondary },
+  genderOptionTextActive: { color: colors.onAccent },
   editProfileBtn: {
     paddingVertical: 14,
     borderRadius: 12,
@@ -3406,23 +3597,23 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   editProfileBtnText: { fontSize: 15, fontWeight: '600' },
-  saveProfileBtn: { backgroundColor: '#2F6B5F', paddingVertical: 14, borderRadius: 12, alignItems: 'center' },
-  saveProfileBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
-  cancelProfileBtn: { backgroundColor: '#E5E7EB', paddingVertical: 14, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  cancelProfileBtnText: { color: '#374151', fontSize: 15, fontWeight: '600' },
+  saveProfileBtn: { backgroundColor: colors.accentFill, paddingVertical: 14, borderRadius: 12, alignItems: 'center' },
+  saveProfileBtnText: { color: colors.onAccent, fontSize: 15, fontWeight: '600' },
+  cancelProfileBtn: { backgroundColor: colors.border, paddingVertical: 14, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  cancelProfileBtnText: { color: colors.secondary, fontSize: 15, fontWeight: '600' },
 
   // Avatar Menu Action Sheet
   avatarMenuOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
-  avatarMenuBox: { width: '78%', backgroundColor: '#FFFFFF', borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: '#E5E7EB' },
+  avatarMenuBox: { width: '78%', backgroundColor: colors.surface, borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: colors.border },
   avatarMenuItem: { paddingVertical: 18, alignItems: 'center' },
-  avatarMenuItemText: { fontSize: 15.5, fontWeight: '600', color: '#111827' },
-  avatarMenuDivider: { height: 1, backgroundColor: '#E5E7EB' },
+  avatarMenuItemText: { fontSize: 15.5, fontWeight: '600', color: colors.text },
+  avatarMenuDivider: { height: 1, backgroundColor: colors.border },
 
   // Help Center
   aiChatBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     padding: 18,
     borderRadius: 16,
     marginBottom: 24,
@@ -3435,26 +3626,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  aiChatTitle: { fontSize: 16.5, fontWeight: '700', color: '#FFFFFF', marginBottom: 3 },
-  aiChatSub: { fontSize: 12.5, color: 'rgba(255,255,255,0.82)' },
-  sectionHeading: { fontSize: 15, fontWeight: '700', color: '#111827', marginBottom: 12, marginTop: 6 },
+  aiChatTitle: { fontSize: 16.5, fontWeight: '700', color: colors.onAccent, marginBottom: 3 },
+  aiChatSub: { fontSize: 12.5, color: colors.onAccent },
+  sectionHeading: { fontSize: 15, fontWeight: '700', color: colors.text, marginBottom: 12, marginTop: 6 },
   socialRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24 },
   socialBox: {
     width: '23%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
-  socialText: { fontSize: 11.5, fontWeight: '500', color: '#4B5563', marginTop: 7 },
+  socialText: { fontSize: 11.5, fontWeight: '500', color: colors.secondary, marginTop: 7 },
   faqCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     overflow: 'hidden',
   },
   faqHeaderBtn: {
@@ -3463,17 +3654,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16,
   },
-  faqText: { fontSize: 14, fontWeight: '600', color: '#111827', flex: 1, paddingRight: 10 },
+  faqText: { fontSize: 14, fontWeight: '600', color: colors.text, flex: 1, paddingRight: 10 },
   faqAnswerBox: {
     paddingHorizontal: 16,
     paddingBottom: 16,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#F1F3F5',
+    borderTopColor: colors.border,
   },
   faqAnswerText: {
     fontSize: 13.5,
-    color: '#4B5563',
+    color: colors.secondary,
     lineHeight: 21,
   },
   faqActionsCol: {
@@ -3484,14 +3675,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     paddingVertical: 11.5,
     paddingHorizontal: 14,
     borderRadius: 10,
     gap: 7,
   },
   faqPrimaryBtnText: {
-    color: '#FFFFFF',
+    color: colors.onAccent,
     fontSize: 13.5,
     fontWeight: '600',
   },
@@ -3499,16 +3690,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     paddingVertical: 10.5,
     paddingHorizontal: 14,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     gap: 7,
   },
   faqSecondaryBtnText: {
-    color: '#111827',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '600',
   },
@@ -3518,21 +3709,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     padding: 18,
     borderRadius: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
-  switchTitleMaster: { fontSize: 15.5, fontWeight: '700', color: '#111827', marginBottom: 3 },
-  switchSub: { fontSize: 12.5, color: '#6B7280' },
+  switchTitleMaster: { fontSize: 15.5, fontWeight: '700', color: colors.text, marginBottom: 3 },
+  switchSub: { fontSize: 12.5, color: colors.secondary },
   subOptionsContainer: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     paddingHorizontal: 18,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   disabledOptions: { opacity: 0.45 },
   switchRow: {
@@ -3541,63 +3732,86 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 15,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F3F5',
+    borderBottomColor: colors.border,
   },
-  switchTitle: { fontSize: 14.5, fontWeight: '500', color: '#111827' },
+  switchTitle: { fontSize: 14.5, fontWeight: '500', color: colors.text },
 
   // About
   aboutHeader: { alignItems: 'center', paddingVertical: 28 },
-  aboutLogoText: { fontSize: 34, fontWeight: '800', letterSpacing: -0.6, color: '#111827', marginBottom: 8 },
-  aboutVersion: { fontSize: 12.5, color: '#6B7280', marginBottom: 6, fontWeight: '500' },
-  aboutSlogan: { fontSize: 14, fontStyle: 'italic', color: '#4B5563', marginTop: 6 },
+  aboutLogoText: { fontSize: 34, fontWeight: '800', letterSpacing: -0.6, color: colors.text, marginBottom: 8 },
+  aboutVersion: { fontSize: 12.5, color: colors.secondary, marginBottom: 6, fontWeight: '500' },
+  aboutSlogan: { fontSize: 14, fontStyle: 'italic', color: colors.secondary, marginTop: 6 },
   aboutInfoBox: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     padding: 20,
     borderRadius: 16,
     marginBottom: 28,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
-  aboutDesc: { fontSize: 14, color: '#4B5563', lineHeight: 22, textAlign: 'center' },
+  aboutDesc: { fontSize: 14, color: colors.secondary, lineHeight: 22, textAlign: 'center' },
 
   // Password Modal (Clean modern editorial inputs & CTA)
   passwordForm: { marginTop: 8 },
-  passwordInstruction: { fontSize: 14, color: '#6B7280', marginBottom: 20, lineHeight: 21 },
+  passwordOtpDisabled: { opacity: 0.45 },
+  passwordOtpEmail: { color: colors.text, fontWeight: '700' },
+  passwordOtpEntry: { position: 'relative' },
+  passwordOtpRow: { flexDirection: 'row', gap: 8 },
+  passwordOtpCell: {
+    flex: 1,
+    minWidth: 0,
+    height: 50,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  passwordOtpActiveCell: { borderColor: colors.accent },
+  passwordOtpErrorCell: { borderColor: colors.danger, borderWidth: 2 },
+  passwordOtpDigit: { color: colors.text, fontSize: 20, fontWeight: '700' },
+  passwordOtpDash: { color: colors.secondary },
+  passwordOtpInput: { color: 'transparent', backgroundColor: 'transparent', zIndex: 1, padding: 0 },
+  passwordOtpError: { color: colors.danger, fontSize: 13, marginTop: 8 },
+  passwordOtpResendRow: { alignItems: 'flex-end', marginTop: 12 },
+  passwordOtpStatus: { color: colors.secondary, fontSize: 13 },
+  passwordInstruction: { fontSize: 14, color: colors.secondary, marginBottom: 20, lineHeight: 21 },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     marginBottom: 14,
     paddingHorizontal: 14,
     height: 52,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   inputIcon: { marginRight: 10 },
-  passwordInput: { flex: 1, fontSize: 15, color: '#111827', fontWeight: '500' },
+  passwordInput: { flex: 1, fontSize: 15, color: colors.text, fontWeight: '500' },
   submitPasswordBtn: {
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     paddingVertical: 15,
     borderRadius: 12,
     alignItems: 'center',
     marginTop: 12,
   },
-  submitPasswordBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+  submitPasswordBtnText: { color: colors.onAccent, fontSize: 15, fontWeight: '600' },
 
-  errorText: { color: '#DC2626', fontSize: 13, marginBottom: 14, marginTop: -4, fontWeight: '500' },
+  errorText: { color: colors.danger, fontSize: 13, marginBottom: 14, marginTop: -4, fontWeight: '500' },
   softInputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     marginBottom: 14,
     paddingHorizontal: 14,
     height: 52,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
-  softPasswordInput: { flex: 1, paddingVertical: 14, fontSize: 15, color: '#111827', fontWeight: '500' },
+  softPasswordInput: { flex: 1, paddingVertical: 14, fontSize: 15, color: colors.text, fontWeight: '500' },
 
   // Password Recovery Steps
   recoveryStepsRow: {
@@ -3607,9 +3821,9 @@ const styles = StyleSheet.create({
   },
   recoveryStepPill: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 10,
     paddingVertical: 8,
     paddingHorizontal: 6,
@@ -3618,7 +3832,7 @@ const styles = StyleSheet.create({
   recoveryStepPillText: {
     fontSize: 11.5,
     fontWeight: '500',
-    color: '#6B7280',
+    color: colors.secondary,
   },
   recoveryOtpInput: {
     fontSize: 18,
@@ -3639,7 +3853,7 @@ const styles = StyleSheet.create({
   recoveryHelperMuted: {
     fontSize: 13.5,
     fontWeight: '500',
-    color: '#6B7280',
+    color: colors.secondary,
   },
 });
 

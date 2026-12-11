@@ -42,6 +42,7 @@ export interface BookData {
   fileName?: string;
   chapters?: any[];
   initialChapterIndex?: number;
+  initialChapterTitle?: string;
   startFromBeginning?: boolean;
   isTrialMode?: boolean;
   totalChapters?: number;

@@ -64,6 +64,13 @@ const getRawBooksData = (): Record<string, any[]> => {
   return cachedData || {};
 };
 
+export const PREVIEW_CHAPTER_LIMIT = 3;
+
+export const getBookPreviewChapters = (bookId: string): Chapter[] => {
+  const key = BOOK_KEY_MAP[bookId.trim().toUpperCase()];
+  return key ? (getRawBooksData()[key] ?? []).slice(0, PREVIEW_CHAPTER_LIMIT) : [];
+};
+
 export const getBookRealChapters = (book: any): Chapter[] => {
   if (!book) {
     return [

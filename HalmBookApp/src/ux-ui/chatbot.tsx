@@ -1,3 +1,5 @@
+import { getLibraryTheme, type LibraryTheme } from './libraryTheme';
+import { CosmicBackground } from './CosmicBackground';
 import { 
   ArrowLeft, 
   BookOpen, 
@@ -6,9 +8,9 @@ import {
   Send, 
   Sparkles 
 } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
-import { useAppNavigation, useAppThemeStyles } from './navigation';
+import { useAppNavigation } from './navigation';
 import {
   ActivityIndicator,
   Alert,
@@ -62,8 +64,9 @@ export default function ChatBotScreen({
   onSendMessage,
   onClearChat
 }: ChatBotUIProps) {
-  const themeStyles = useAppThemeStyles(styles);
   const { navigate, isDarkMode } = useAppNavigation();
+  const colors = getLibraryTheme(isDarkMode);
+  const themeStyles = useMemo(() => createStyles(colors), [colors]);
   const [inputText, setInputText] = useState('');
   const flatListRef = useRef<FlatList<any>>(null);
 
@@ -154,7 +157,7 @@ export default function ChatBotScreen({
               })}
             >
               <View style={themeStyles.bookSuggestCover}>
-                <BookOpen size={20} color="#2c3a7a" />
+                <BookOpen size={20} color={colors.accent} />
               </View>
               <View style={themeStyles.bookSuggestInfo}>
                 <Text style={themeStyles.bookSuggestTitle} numberOfLines={2}>{item.book.title}</Text>
@@ -198,7 +201,7 @@ export default function ChatBotScreen({
           </View>
         </View>
         <View style={[themeStyles.messageBubble, themeStyles.botBubble, themeStyles.loadingBubble]}>
-          <ActivityIndicator size="small" color="#2c3a7a" style={{ marginRight: 8 }} />
+          <ActivityIndicator size="small" color={colors.accent} style={{ marginRight: 8 }} />
           <Text style={themeStyles.loadingText} numberOfLines={2}>
             HALM.AI đang soạn câu trả lời...
           </Text>
@@ -210,6 +213,7 @@ export default function ChatBotScreen({
   return (
     <SafeAreaView style={themeStyles.safeArea}>
       <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
+      <CosmicBackground visible={isDarkMode} />
 
       {/* 1. Header cao cấp */}
       <View style={themeStyles.header}>
@@ -218,7 +222,7 @@ export default function ChatBotScreen({
           onPress={onBack} 
           activeOpacity={0.7}
         >
-          <ArrowLeft size={22} color="#1e293b" />
+          <ArrowLeft size={22} color={colors.text} />
         </TouchableOpacity>
         
         <View style={themeStyles.headerProfile}>
@@ -300,10 +304,10 @@ export default function ChatBotScreen({
 // ==========================================
 // 3. STYLESHEET CHUẨN HIỆN ĐẠI (MODERN SLEEK)
 // ==========================================
-const styles = StyleSheet.create({
+const createStyles = (colors: LibraryTheme) => StyleSheet.create({
   safeArea: { 
     flex: 1, 
-    backgroundColor: '#f8fafc' 
+    backgroundColor: colors.page
   },
   keyboardAvoid: { 
     flex: 1 
@@ -316,7 +320,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16, 
     paddingVertical: 12,
-    backgroundColor: '#ffffff', 
+    backgroundColor: colors.surface,
     borderBottomWidth: 1, 
     borderBottomColor: '#e2e8f0',
     shadowColor: '#000',
@@ -330,7 +334,7 @@ const styles = StyleSheet.create({
     width: 38, 
     height: 38, 
     borderRadius: 19, 
-    backgroundColor: '#f1f5f9',
+    backgroundColor: colors.inset,
     justifyContent: 'center', 
     alignItems: 'center'
   },
@@ -344,7 +348,7 @@ const styles = StyleSheet.create({
     width: 42, 
     height: 42, 
     borderRadius: 21, 
-    backgroundColor: '#2c3a7a',
+    backgroundColor: colors.accentFill,
     justifyContent: 'center', 
     alignItems: 'center', 
     marginRight: 10,
@@ -374,19 +378,19 @@ const styles = StyleSheet.create({
   headerTitle: { 
     fontSize: 16, 
     fontWeight: '800', 
-    color: '#0f172a' 
+    color: colors.text
   },
   headerSubtitle: { 
     fontSize: 12, 
     fontWeight: '500', 
-    color: '#64748b', 
+    color: colors.secondary,
     marginTop: 2 
   },
   headerActionBtn: {
     width: 38, 
     height: 38, 
     borderRadius: 19, 
-    backgroundColor: '#f1f5f9',
+    backgroundColor: colors.inset,
     justifyContent: 'center', 
     alignItems: 'center'
   },
@@ -394,7 +398,7 @@ const styles = StyleSheet.create({
   // Danh sách tin nhắn
   chatArea: { 
     flex: 1, 
-    backgroundColor: '#f8fafc' 
+    backgroundColor: 'transparent'
   },
   chatContent: { 
     paddingHorizontal: 16, 
@@ -415,12 +419,12 @@ const styles = StyleSheet.create({
   dateDividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#e2e8f0'
+    backgroundColor: colors.border
   },
   dateDividerText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#94a3b8',
+    color: colors.secondary,
     marginHorizontal: 12
   },
 
@@ -447,7 +451,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: '#2c3a7a',
+    backgroundColor: colors.accentFill,
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#2c3a7a',
@@ -471,13 +475,13 @@ const styles = StyleSheet.create({
     elevation: 2
   },
   userBubble: { 
-    backgroundColor: '#2c3a7a', 
+    backgroundColor: colors.accentFill,
     borderBottomRightRadius: 4,
     shadowColor: '#2c3a7a',
     alignSelf: 'flex-end',
   },
   botBubble: { 
-    backgroundColor: '#ffffff', 
+    backgroundColor: colors.surface,
     borderBottomLeftRadius: 4,
     borderWidth: 1,
     borderColor: '#e2e8f0',
@@ -497,10 +501,10 @@ const styles = StyleSheet.create({
   botBadgeName: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#2c3a7a'
+    color: colors.accent
   },
   aiBadge: {
-    backgroundColor: '#ecfdf5',
+    backgroundColor: colors.accentTint,
     paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: 4
@@ -508,7 +512,7 @@ const styles = StyleSheet.create({
   aiBadgeText: {
     fontSize: 9,
     fontWeight: '700',
-    color: '#059669'
+    color: colors.accent
   },
 
   // Văn bản tin nhắn
@@ -519,11 +523,11 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   userText: { 
-    color: '#ffffff',
+    color: colors.onAccent,
     fontWeight: '500' 
   },
   botText: { 
-    color: '#1e293b',
+    color: colors.text,
     fontWeight: '500' 
   },
 
@@ -534,18 +538,18 @@ const styles = StyleSheet.create({
     marginTop: 2 
   },
   userTimeText: { 
-    color: '#cbd5e1', 
+    color: colors.onAccent,
     textAlign: 'right' 
   },
   botTimeText: { 
-    color: '#94a3b8', 
+    color: colors.secondary,
     textAlign: 'left' 
   },
 
   // Thẻ gợi ý sách
   bookSuggestCard: {
     flexDirection: 'row', 
-    backgroundColor: '#f1f5f9',
+    backgroundColor: colors.inset,
     borderRadius: 12, 
     padding: 10, 
     marginTop: 8, 
@@ -557,7 +561,7 @@ const styles = StyleSheet.create({
   bookSuggestCover: { 
     width: 44, 
     height: 58, 
-    backgroundColor: '#e2e8f0', 
+    backgroundColor: colors.border,
     borderRadius: 8, 
     justifyContent: 'center', 
     alignItems: 'center',
@@ -572,13 +576,13 @@ const styles = StyleSheet.create({
   bookSuggestTitle: { 
     fontSize: 13, 
     fontWeight: '800', 
-    color: '#0f172a', 
+    color: colors.text,
     marginBottom: 3 
   },
   bookSuggestAuthor: { 
     fontSize: 11, 
     fontWeight: '500', 
-    color: '#64748b', 
+    color: colors.secondary,
     marginBottom: 6 
   },
   bookSuggestTagRow: { 
@@ -589,8 +593,8 @@ const styles = StyleSheet.create({
   bookSuggestTag: { 
     fontSize: 10, 
     fontWeight: '700', 
-    backgroundColor: '#e0e7ff', 
-    color: '#3730a3',
+    backgroundColor: colors.accentTint,
+    color: colors.accent,
     paddingHorizontal: 7, 
     paddingVertical: 2, 
     borderRadius: 6, 
@@ -609,7 +613,7 @@ const styles = StyleSheet.create({
   loadingText: {
     fontSize: 13,
     fontStyle: 'italic',
-    color: '#475569',
+    color: colors.secondary,
     fontWeight: '500',
     flex: 1,
     flexShrink: 1,
@@ -617,7 +621,7 @@ const styles = StyleSheet.create({
 
   // Khung nhập tin nhắn
   inputAreaWrapper: {
-    backgroundColor: '#ffffff',
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderTopColor: '#e2e8f0',
     paddingHorizontal: 12,
@@ -627,7 +631,7 @@ const styles = StyleSheet.create({
   inputBarContainer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    backgroundColor: '#f1f5f9',
+    backgroundColor: colors.inset,
     borderRadius: 24,
     borderWidth: 1,
     borderColor: '#e2e8f0',
@@ -638,7 +642,7 @@ const styles = StyleSheet.create({
   textInput: { 
     flex: 1, 
     fontSize: 14.5, 
-    color: '#0f172a', 
+    color: colors.text,
     fontWeight: '500',
     paddingTop: Platform.OS === 'ios' ? 10 : 8,
     paddingBottom: Platform.OS === 'ios' ? 10 : 8,
@@ -648,7 +652,7 @@ const styles = StyleSheet.create({
   sendButton: {
     width: 38, 
     height: 38, 
-    backgroundColor: '#e2e8f0',
+    backgroundColor: colors.border,
     borderRadius: 19,
     justifyContent: 'center', 
     alignItems: 'center', 
@@ -656,7 +660,7 @@ const styles = StyleSheet.create({
     marginBottom: 3
   },
   sendButtonActive: { 
-    backgroundColor: '#2c3a7a',
+    backgroundColor: colors.accentFill,
     shadowColor: '#2c3a7a',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,

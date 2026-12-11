@@ -1,4 +1,6 @@
-import { CANDIDATE_API_URLS } from './apiService';
+import { getLibraryTheme } from './libraryTheme';
+import { syncCoverage } from './coverageSync';
+import { API_BASE_URL, CANDIDATE_API_URLS } from './apiService';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -39,7 +41,9 @@ import {
 import axios from 'axios';
 import { getBookCoverSource } from './bookCovers';
 import { useAppNavigation } from './navigation';
-import { getBookRealChapters, getBookChapterLabel } from './bookContentService';
+import { getBookPreviewChapters, getBookChapterLabel } from './bookContentService';
+import { readReaderPosition } from './readerPositionStore';
+import { getCurrentUsername } from './userStorage';
 import { useBookFavorite } from './useBookFavorite';
 import {
   BookAccessDetail,
@@ -286,7 +290,7 @@ interface BookDetailProps {
   onBack: () => void;
   onStartReading: (
     initialChapterIndex?: number,
-    options?: { startFromBeginning?: boolean; isTrialMode?: boolean }
+    options?: { startFromBeginning?: boolean; isTrialMode?: boolean; initialChapterTitle?: string }
   ) => void;
 }
 
@@ -467,7 +471,8 @@ const getBookChapterDisplay = (book: any, chaptersList: ChapterItem[]): string =
 
 // Danh sách chương thật từ Database / Tác phẩm số hoá
 const getBookChapters = (book: any): ChapterItem[] => {
-  const realList = getBookRealChapters(book);
+  const realList = isPersonalOrLocalBook(book) && Array.isArray(book.chapters)
+    ? book.chapters : getBookPreviewChapters(book.id);
   if (realList && realList.length > 0) {
     return realList.map((c: any, index: number) => {
       const wordCount = (c.content?.join(' ') || '').split(/\s+/).length;
@@ -491,11 +496,10 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
   const [rentalStatus, setRentalStatus] = useState<'checking' | 'rented' | 'unrented' | 'unknown'>(() =>
     isPersonalOrLocalBook(book) ? 'rented' : 'checking'
   );
-  const [accessDetail, setAccessDetail] = useState<BookAccessDetail | null>(null);
   const [showRentModal, setShowRentModal] = useState(false);
   const [showTrialChoiceModal, setShowTrialChoiceModal] = useState(false);
-  const [rentSuccessBanner, setRentSuccessBanner] = useState<string | null>(null);
   const [showInsufficientProgressModal, setShowInsufficientProgressModal] = useState(false);
+  const [confirmedReviewProgress, setConfirmedReviewProgress] = useState<number | null>(null);
   const [reviewSystemErrorModal, setReviewSystemErrorModal] = useState<string | null>(null);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [isWritingReview, setIsWritingReview] = useState(false);
@@ -527,7 +531,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
     coverImage: book.coverImage || undefined,
   }), [book.id, book.title, book.author, book.chapter, book.category_name, book.img_url, book.coverImage]);
   const { isLiked, isBusy: isFavoriteBusy, message: favoriteMessage, toggle: toggleFavorite } = useBookFavorite(favoriteBook, isLoggedIn);
-  const [savedChapter, setSavedChapter] = useState<{ chapterNum: number; title: string } | null>(null);
+  const [savedChapter, setSavedChapter] = useState<number | null>(null);
   const [chapterRowHeight, setChapterRowHeight] = useState(0);
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(true);
@@ -590,9 +594,9 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
   }, []);
 
   useEffect(() => {
-    if (favoriteMessage) {
-      showTopToast(favoriteMessage, isLiked ? 'favorite' : 'info');
-    }
+    if (!favoriteMessage) return;
+    const timer = setTimeout(() => showTopToast(favoriteMessage, isLiked ? 'favorite' : 'info'), 0);
+    return () => clearTimeout(timer);
   }, [favoriteMessage, isLiked, showTopToast]);
 
   // Đảm bảo footer luôn hiển thị khi vừa mở màn hình chi tiết sách
@@ -622,14 +626,12 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
     async (targetBookId: string, signal?: AbortSignal): Promise<BookAccessDetail | null> => {
       if (isPersonalBook) {
         setRentalStatus('rented');
-        setAccessDetail(null);
         return null;
       }
       setRentalStatus('checking');
       try {
         const detail = await checkBookAccessDetailApi(targetBookId, signal);
         if (signal?.aborted) return null;
-        setAccessDetail(detail);
         if (!detail.checkedFromServer) {
           setRentalStatus('unknown');
         } else if (detail.hasAccess && detail.status === 'ACTIVE') {
@@ -693,7 +695,6 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
   useEffect(() => {
     let isMounted = true;
     const controller = new AbortController();
-    setRentSuccessBanner(null);
 
     const initializeRealBookAndCart = async () => {
       try {
@@ -753,34 +754,16 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
     return () => subscription.remove();
   }, [book.id, isPersonalBook, realBookId, verifyRentalAccess]);
 
-  // Đọc tiến độ đọc thật từ AsyncStorage (chỉ dùng cho luồng đọc tiếp / đọc từ đầu, KHÔNG dùng để xác định trạng thái thuê)
+  // Mốc đọc thử dùng để mở hộp thoại tiếp tục đọc.
   useEffect(() => {
-    let isMounted = true;
-    const loadReadingProgress = async () => {
-      try {
-        let stored = await AsyncStorage.getItem(`@halm_reading_progress_${book.id}`);
-        if (!stored && realBookId && realBookId !== book.id) {
-          stored = await AsyncStorage.getItem(`@halm_reading_progress_${realBookId}`);
-        }
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (isMounted) setSavedChapter(parsed);
-        } else {
-          if (isMounted) setSavedChapter(null);
-        }
-      } catch {
-        if (isMounted) setSavedChapter(null);
-      }
-    };
-    void loadReadingProgress();
-    return () => {
-      isMounted = false;
-    };
-  }, [book.id, realBookId]);
-
-  useEffect(() => {
-    setChapterRowHeight(0);
-  }, [book.id]);
+    let active = true;
+    void (async () => {
+      const account = isLoggedIn ? await getCurrentUsername() : 'guest';
+      const saved = await readReaderPosition(account, 'preview', book.id);
+      if (active) setSavedChapter(saved && Number.isInteger(saved.unitIndex) ? saved.unitIndex + 1 : null);
+    })();
+    return () => { active = false; };
+  }, [book.id, isLoggedIn]);
 
   const categoryName = useMemo(() => getStandardCategory(book, dbBookDetails), [book, dbBookDetails]);
   const authorName = useMemo(() => getBookAuthor(book, dbBookDetails), [book, dbBookDetails]);
@@ -884,6 +867,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
     setIsSubmittingReview(true);
     try {
       const targetBookId = realBookId || book.id;
+      const syncIssue = await syncCoverage(targetBookId).catch(() => 'network' as const);
       const eligibility = await checkEvaluateEligibilityApi(targetBookId);
 
       if (eligibility.status === 'AUTH_REQUIRED') {
@@ -899,40 +883,43 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
         return;
       }
 
-      if (eligibility.status === 'INSUFFICIENT_PROGRESS' || !eligibility.canEvaluate || eligibility.readingPercentage < 50) {
+      if (eligibility.status === 'UNSUPPORTED_COVERAGE') {
+        setReviewSystemErrorModal(eligibility.message ?? 'Phiên bản sách này chưa hỗ trợ xác nhận tiến độ.');
+        return;
+      }
+
+      if (!eligibility.canEvaluate) {
+        if (syncIssue === 'network') {
+          setReviewSystemErrorModal('Tiến độ đọc chưa đồng bộ xong. Vui lòng thử gửi đánh giá lại khi có kết nối mạng.');
+          return;
+        }
+        if (syncIssue === 'access') {
+          setReviewSystemErrorModal('Máy chủ chưa xác nhận phần vừa đọc vì quyền đọc sách không còn hiệu lực.');
+          return;
+        }
+        if (syncIssue === 'version') {
+          setReviewSystemErrorModal('Có tiến độ đang chờ thuộc phiên bản sách khác với bản máy chủ xác nhận. Hãy mở lại sách để APP tải phiên bản hiện hành.');
+          return;
+        }
+        setConfirmedReviewProgress(Math.min(49.99, eligibility.readingPercentage));
         setShowInsufficientProgressModal(true);
         return;
       }
 
+      if (!token || token !== await AsyncStorage.getItem('userToken')) return;
       const headers = { Authorization: `Bearer ${token}` };
       let submittedReview: ReviewItem | null = null;
       let lastErr: any = null;
 
-      for (const baseUrl of CANDIDATE_API_URLS) {
-        try {
-          const res = await axios.post<ReviewItem>(
-            `${baseUrl}/api/home/books/${encodeURIComponent(targetBookId)}/evaluates`,
-            {
-              bookId: targetBookId,
-              star: reviewStar,
-              content: reviewText.trim(),
-            },
-            {
-              headers,
-              timeout: 6000,
-            }
-          );
-          if (res.status === 201 || res.status === 200) {
-            submittedReview = res.data || null;
-            break;
-          }
-        } catch (err: any) {
-          lastErr = err;
-          const status = err?.response?.status;
-          if (status === 401 || status === 403 || status === 400) {
-            break;
-          }
-        }
+      try {
+        const res = await axios.post<ReviewItem>(
+          `${API_BASE_URL}/api/app/books/${encodeURIComponent(targetBookId)}/evaluates`,
+          { star: reviewStar, content: reviewText.trim() },
+          { headers, timeout: 6000 }
+        );
+        if (res.status === 201 || res.status === 200) submittedReview = res.data || null;
+      } catch (err: any) {
+        lastErr = err;
       }
 
       if (submittedReview) {
@@ -961,6 +948,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
       }
 
       if (errStatus === 403 || errCode === 'INSUFFICIENT_READING_PROGRESS') {
+        setConfirmedReviewProgress(null);
         setShowInsufficientProgressModal(true);
         return;
       }
@@ -1035,21 +1023,11 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
   }, [realBookId, book.id, dbBookDetails, book.rent_price, book.price]);
 
   const handleRentedContinueReading = () => {
-    const resumePage =
-      accessDetail?.currentPage && accessDetail.currentPage > 0
-        ? accessDetail.currentPage
-        : savedChapter?.chapterNum || 1;
-    onStartReading(Math.max(0, resumePage - 1), {
-      startFromBeginning: false,
-      isTrialMode: false,
-    });
+    onStartReading(undefined, { isTrialMode: false });
   };
 
   const handleRentedReadFromStart = () => {
-    onStartReading(0, {
-      startFromBeginning: true,
-      isTrialMode: false,
-    });
+    onStartReading(undefined, { startFromBeginning: true, isTrialMode: false });
   };
 
   const handleOpenRentModal = async () => {
@@ -1087,29 +1065,25 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
               : ''
           }).`
         : result.message;
-    setRentSuccessBanner(summary);
     showTopToast(summary, 'success');
   };
 
   const handleTrialReadPress = () => {
-    if (savedChapter && savedChapter.chapterNum > 0) {
+    if (savedChapter && savedChapter > 0) {
       setShowTrialChoiceModal(true);
       return;
     }
-    onStartReading(0, { startFromBeginning: false, isTrialMode: true });
+    onStartReading(undefined, { isTrialMode: true });
   };
 
   const handleTrialContinue = () => {
     setShowTrialChoiceModal(false);
-    const resumeIdx = savedChapter
-      ? Math.min(2, Math.max(0, savedChapter.chapterNum - 1))
-      : 0;
-    onStartReading(resumeIdx, { startFromBeginning: false, isTrialMode: true });
+    onStartReading(undefined, { isTrialMode: true });
   };
 
   const handleTrialFromStart = () => {
     setShowTrialChoiceModal(false);
-    onStartReading(0, { startFromBeginning: true, isTrialMode: true });
+    onStartReading(undefined, { startFromBeginning: true, isTrialMode: true });
   };
 
   /**
@@ -1666,7 +1640,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
             >
               <View style={themeStyles.chaptersCardBox}>
               {chapters.map((chap, index) => {
-                const isCurrentChapter = savedChapter?.chapterNum === chap.id;
+                const isCurrentChapter = savedChapter === index + 1;
                 return (
                   <TouchableOpacity
                     key={chap.id}
@@ -1683,8 +1657,11 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
                     activeOpacity={0.7}
                     onPress={() =>
                       onStartReading(
-                        chap.id - 1,
-                        rentalStatus === 'unrented' ? { isTrialMode: true } : undefined
+                        rentalStatus === 'rented' && !isPersonalBook ? undefined : index,
+                        {
+                          isTrialMode: !isPersonalBook && rentalStatus !== 'rented',
+                          initialChapterTitle: !isPersonalBook && rentalStatus === 'rented' ? chap.title : undefined,
+                        }
                       )
                     }
                   >
@@ -1960,7 +1937,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
 
             {/* Nội dung thông báo */}
             <Text style={themeStyles.cartModalMessage}>
-              Cuốn sách <Text style={themeStyles.cartModalBookTitle}>"{book.title}"</Text> hiện đã có trong giỏ hàng của bạn.
+              Cuốn sách <Text style={themeStyles.cartModalBookTitle}>“{book.title}”</Text> hiện đã có trong giỏ hàng của bạn.
             </Text>
 
             {/* Thông báo lỗi nếu có */}
@@ -2051,8 +2028,8 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
             <Text style={themeStyles.cartModalTitle}>Đọc thử tác phẩm</Text>
 
             <Text style={themeStyles.cartModalMessage}>
-              Bạn đã từng đọc tác phẩm <Text style={themeStyles.cartModalBookTitle}>"{book.title}"</Text>
-              {savedChapter?.chapterNum ? ` (đang ở Chương ${savedChapter.chapterNum})` : ''}. Bạn muốn tiếp tục vị trí đã đọc hay đọc lại từ đầu?
+              Bạn đã từng đọc tác phẩm <Text style={themeStyles.cartModalBookTitle}>“{book.title}”</Text>
+              {savedChapter ? ` (đang ở Chương ${savedChapter})` : ''}. Bạn muốn tiếp tục vị trí đã đọc hay đọc lại từ đầu?
             </Text>
 
             <View style={themeStyles.cartModalButtonRow}>
@@ -2130,7 +2107,9 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
             </Text>
 
             <Text style={themeStyles.cartModalMessage}>
-              Để đảm bảo chất lượng đánh giá khách quan, độc giả cần hoàn thành tối thiểu 50% tiến độ đọc của tác phẩm trước khi gửi cảm nhận.
+              {confirmedReviewProgress === null
+                ? 'Bạn cần đọc ít nhất 50% nội dung sách để gửi đánh giá.'
+                : `Máy chủ đã xác nhận ${confirmedReviewProgress.toFixed(2).replace('.', ',')}% nội dung sách. Bạn cần đạt 50% để gửi đánh giá.`}
             </Text>
 
             <View style={themeStyles.cartModalButtonRow}>
@@ -2230,10 +2209,11 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
 
 // Hàm xây dựng Styles chuẩn xác cho cả Light Mode và Dark Mode (theo màu sắc web TrangChu)
 function getThemedStyles(isDarkMode: boolean) {
+  const palette = getLibraryTheme(isDarkMode);
   return StyleSheet.create({
     safeArea: {
       flex: 1,
-      backgroundColor: isDarkMode ? '#111210' : '#f8fafc',
+      backgroundColor: palette.page,
     },
     header: {
       flexDirection: 'row',
@@ -2241,14 +2221,14 @@ function getThemedStyles(isDarkMode: boolean) {
       alignItems: 'center',
       paddingHorizontal: 16,
       paddingVertical: 12,
-      backgroundColor: isDarkMode ? 'rgba(22, 24, 27, 0.92)' : '#ffffff',
+      backgroundColor: palette.surface,
       borderBottomWidth: 1,
-      borderBottomColor: isDarkMode ? '#262A33' : '#f1f5f9',
+      borderBottomColor: palette.border,
     },
     headerTitle: {
       fontSize: 16,
       fontWeight: '800',
-      color: isDarkMode ? '#EDE9DF' : '#0f172a',
+      color: palette.text,
       flex: 1,
       textAlign: 'center',
       marginHorizontal: 12,
@@ -2256,12 +2236,12 @@ function getThemedStyles(isDarkMode: boolean) {
     iconButton: {
       width: 38,
       height: 38,
-      backgroundColor: isDarkMode ? '#20242D' : '#f8fafc',
+      backgroundColor: palette.inset,
       borderRadius: 19,
       justifyContent: 'center',
       alignItems: 'center',
       borderWidth: 1,
-      borderColor: isDarkMode ? '#333842' : '#e2e8f0',
+      borderColor: palette.border,
     },
     headerActions: {
       flexDirection: 'row',
@@ -2287,9 +2267,9 @@ function getThemedStyles(isDarkMode: boolean) {
     heroSection: {
       flexDirection: 'row',
       padding: 16,
-      backgroundColor: isDarkMode ? 'rgba(22, 24, 27, 0.92)' : '#ffffff',
+      backgroundColor: palette.surface,
       borderBottomWidth: 1,
-      borderBottomColor: isDarkMode ? '#262A33' : '#f1f5f9',
+      borderBottomColor: palette.border,
       alignItems: 'stretch',
     },
     bookCoverLarge: {
@@ -2332,7 +2312,7 @@ function getThemedStyles(isDarkMode: boolean) {
     bookTitleLarge: {
       fontSize: 19,
       fontWeight: '800',
-      color: isDarkMode ? '#EDE9DF' : '#0f172a',
+      color: palette.text,
       lineHeight: 24,
     },
     metaGroup: {
@@ -2361,7 +2341,7 @@ function getThemedStyles(isDarkMode: boolean) {
       paddingHorizontal: 9,
       paddingVertical: 3,
       borderRadius: 6,
-      backgroundColor: isDarkMode ? 'rgba(212, 175, 55, 0.14)' : 'rgba(56, 115, 103, 0.12)',
+      backgroundColor: palette.accentTint,
       borderWidth: 1,
       borderColor: isDarkMode ? 'rgba(212, 175, 55, 0.34)' : 'rgba(56, 115, 103, 0.28)',
     },
@@ -2427,7 +2407,7 @@ function getThemedStyles(isDarkMode: boolean) {
       gap: 8,
       backgroundColor: isDarkMode ? 'rgba(19, 21, 24, 0.92)' : '#ffffff',
       borderBottomWidth: 1,
-      borderBottomColor: isDarkMode ? '#262A33' : '#f1f5f9',
+      borderBottomColor: palette.border,
       alignItems: 'center',
     },
     actionStatusRow: {
@@ -2784,7 +2764,7 @@ function getThemedStyles(isDarkMode: boolean) {
     sectionTitle: {
       fontSize: 16,
       fontWeight: '800',
-      color: isDarkMode ? '#EDE9DF' : '#0f172a',
+      color: palette.text,
       marginBottom: 8,
     },
 
@@ -2836,7 +2816,7 @@ function getThemedStyles(isDarkMode: boolean) {
       width: '100%',
     },
     chaptersCardBox: {
-      backgroundColor: isDarkMode ? 'rgba(22, 24, 27, 0.92)' : '#ffffff',
+      backgroundColor: palette.surface,
       borderRadius: 14,
       borderWidth: 1,
       borderColor: isDarkMode ? '#262A33' : '#e2e8f0',
@@ -2920,7 +2900,7 @@ function getThemedStyles(isDarkMode: boolean) {
       color: isDarkMode ? '#D4AF37' : '#b45309',
     },
     emptyBox: {
-      backgroundColor: isDarkMode ? 'rgba(22, 24, 27, 0.92)' : '#ffffff',
+      backgroundColor: palette.surface,
       borderRadius: 14,
       borderWidth: 1,
       borderColor: isDarkMode ? '#262A33' : '#e2e8f0',
@@ -2979,7 +2959,7 @@ function getThemedStyles(isDarkMode: boolean) {
       marginTop: 14,
       padding: 12,
       borderRadius: 12,
-      backgroundColor: isDarkMode ? 'rgba(22, 24, 27, 0.92)' : '#ffffff',
+      backgroundColor: palette.surface,
       borderWidth: 1,
       borderColor: isDarkMode ? '#262A33' : '#e2e8f0',
     },
@@ -3080,7 +3060,7 @@ function getThemedStyles(isDarkMode: boolean) {
     reviewItem: {
       padding: 12,
       borderRadius: 12,
-      backgroundColor: isDarkMode ? 'rgba(22, 24, 27, 0.92)' : '#ffffff',
+      backgroundColor: palette.surface,
       borderWidth: 1,
       borderColor: isDarkMode ? '#262A33' : '#e2e8f0',
     },

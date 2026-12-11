@@ -252,8 +252,10 @@ public class HomeController {
      */
     @GetMapping("/books/{bookId}/read-url")
     public ResponseEntity<?> getBookReadUrl(@PathVariable("bookId") String bookId) {
+        ResponseEntity<?> denied = requireBookAccess(bookId);
+        if (denied != null) return denied;
         try {
-            Book book = bookService.findBookById(bookId);
+            BookDto book = bookService.findBookDetailById(bookId);
             if (book == null) {
                 return ResponseEntity.status(HttpStatus.NOT_FOUND)
                         .body(Map.of("message", "Không tìm thấy cuốn sách với mã: " + bookId));
@@ -284,6 +286,8 @@ public class HomeController {
      */
     @GetMapping("/books/{bookId}/content")
     public ResponseEntity<?> getBookContent(@PathVariable("bookId") String bookId) {
+        ResponseEntity<?> denied = requireBookAccess(bookId);
+        if (denied != null) return denied;
         try {
             Book book = bookService.findBookById(bookId);
             if (book == null) {
@@ -302,6 +306,21 @@ public class HomeController {
                     ? book.getBookName().replaceAll("[^a-zA-Z0-9.-]", "_")
                     : "book";
             String fileName = safeBookName + fileExt;
+
+            // Imported catalog entries identify the original document by its legacy route.
+            if (("/api/books/" + bookId + "/content").equals(book.getPdf_url())
+                    && bookId.matches("[A-Za-z0-9_-]+")) {
+                Resource original = new ClassPathResource("catalog-books/" + bookId + ".epub");
+                if (!original.exists()) {
+                    return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                            .body(Map.of("message", "Chưa tìm thấy tệp gốc của cuốn sách này."));
+                }
+                return ResponseEntity.ok()
+                        .contentType(MediaType.parseMediaType("application/epub+zip"))
+                        .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                        .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + safeBookName + ".epub\"")
+                        .body(original);
+            }
 
             String publicId = book.getPdfPublicId();
             // 1. Kiểm tra nếu file lưu ở cục bộ (uploads/)
@@ -360,25 +379,6 @@ public class HomeController {
                 } catch (Exception ex) {
                     System.err.println("Lỗi nạp file từ targetUrl " + targetUrl + ": " + ex.getMessage());
                 }
-            }
-
-            // 3. Fallback đọc thử tài liệu mẫu nếu sách chưa có file PDF riêng
-            Path samplePath = Paths.get("uploads", "pdfs", "sample.pdf");
-            if (Files.exists(samplePath)) {
-                Resource resource = new UrlResource(samplePath.toUri());
-                return ResponseEntity.ok()
-                        .contentType(MediaType.APPLICATION_PDF)
-                        .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
-                        .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fileName + "\"")
-                        .body(resource);
-            }
-            ClassPathResource sampleResource = new ClassPathResource("static/sample.pdf");
-            if (sampleResource.exists()) {
-                return ResponseEntity.ok()
-                        .contentType(MediaType.APPLICATION_PDF)
-                        .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
-                        .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fileName + "\"")
-                        .body(sampleResource);
             }
 
             return ResponseEntity.status(HttpStatus.NOT_FOUND)

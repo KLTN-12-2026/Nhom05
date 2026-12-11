@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import axios from 'axios';
 import { API_BASE_URL, CANDIDATE_API_URLS } from '../config/api';
 
-import { ComponentRef,Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Constants from 'expo-constants';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
 import {
@@ -62,9 +62,6 @@ const CANDIDATE_API_URLS_OLD = [
   'http://10.0.2.2:8082',
 ];
 */
-
-// Fallback Banner khi chưa có dữ liệu từ backend
-const CAROUSEL: any[] = [];
 
 // --- COMPONENT HIỆU ỨNG SAO VÀ VŨ TRỤ (copy từ uudai.tsx, đổi prefix Offers → Home) ---
 
@@ -325,23 +322,130 @@ interface TrangChuProps {
   onRefresh: () => void;
 }
 
+export function BookPreviewPopup({ book, onClose }: { book: HomeBookItem; onClose: () => void }) {
+  const { navigate, isDarkMode } = useAppNavigation();
+  const window = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const styles = useMemo(() => getStyles(isDarkMode, window.width), [isDarkMode, window.width]);
+
+  return (
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={() => onClose()}
+    >
+      <View
+        style={styles.modalOverlay}
+      >
+        <TouchableOpacity
+          style={StyleSheet.absoluteFill}
+          activeOpacity={1}
+          onPress={() => onClose()}
+          accessibilityRole="button"
+          accessibilityLabel="Đóng thông tin tác phẩm"
+        />
+        <View
+          style={[styles.previewPopupCard, { maxHeight: Math.max(160, window.height - insets.top - insets.bottom - 32) }]}
+        >
+          <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
+          {/* Header Popup */}
+          <View style={styles.popupHeader}>
+            <View style={styles.popupBadge}>
+              <Ionicons name="information-circle" size={15} color={isDarkMode ? '#8FC3B5' : '#8B4A3C'} />
+              <Text style={styles.popupBadgeText}>Thông tin tác phẩm</Text>
+            </View>
+            <TouchableOpacity
+              style={styles.popupCloseBtn}
+              onPress={() => onClose()}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <Ionicons name="close" size={18} color={isDarkMode ? '#B9B7AF' : '#77736C'} />
+            </TouchableOpacity>
+          </View>
+
+          {/* Thông tin chính: Bìa + Cột chi tiết */}
+          <View style={styles.popupMainRow}>
+            <View style={styles.popupCoverWrap}>
+              <HomeCover book={book} />
+            </View>
+
+            <View style={styles.popupDetailCol}>
+              <Text style={styles.popupBookTitle} numberOfLines={2}>
+                {book.title}
+              </Text>
+
+              <View style={styles.popupInfoRow}>
+                <Ionicons name="person" size={13} color={isDarkMode ? '#8FC3B5' : '#8B4A3C'} />
+                <Text style={styles.popupAuthorText} numberOfLines={1}>
+                  {book.author || 'HALM BOOK'}
+                </Text>
+              </View>
+
+              <View style={styles.popupInfoRow}>
+                <Ionicons name="bookmark" size={13} color={isDarkMode ? '#8FC3B5' : '#4B8176'} />
+                <Text style={styles.popupTagText} numberOfLines={1}>
+                  {book.tag || book.category_name || 'Sách hay'}
+                </Text>
+              </View>
+
+              <View style={styles.popupInfoRow}>
+                <Ionicons name="document-text" size={13} color={isDarkMode ? '#8FC3B5' : '#35695F'} />
+                <Text style={styles.popupChapterText} numberOfLines={1}>
+                  {book.chapter || 'Chưa có thông tin chương'}
+                </Text>
+              </View>
+
+              {(book.updatedAt || book.createdAt) ? (
+                <View style={styles.popupInfoRow}>
+                  <Ionicons name="time-outline" size={13} color={isDarkMode ? '#A39F99' : '#85817A'} />
+                  <Text style={styles.popupMetaText} numberOfLines={1}>
+                    {formatHomeBookDate(book)}
+                  </Text>
+                </View>
+              ) : null}
+
+              {(book.rating || book.reads) ? <View style={styles.popupRatingRow}>
+                {book.rating && <><Ionicons name="star" size={13} color="#B87968" /><Text style={styles.popupRatingText}>{book.rating}</Text></>}
+                {book.reads && <Text style={styles.popupReadsText}>{book.reads} lượt đọc</Text>}
+              </View> : null}
+            </View>
+          </View>
+
+          {/* Tóm tắt sơ bộ nếu có */}
+          {book.description ? (
+            <View style={styles.popupDescBox}>
+              <Text style={styles.popupDescText} numberOfLines={3}>
+                {book.description}
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Nút hành động xem chi tiết */}
+          <TouchableOpacity
+            style={styles.popupActionBtn}
+            activeOpacity={0.85}
+            onPress={() => {
+              onClose();
+              navigate('bookDetail', book);
+            }}
+          >
+            <Text style={styles.popupActionBtnText}>Xem chi tiết sách</Text>
+            <Ionicons name="arrow-forward" size={16} color={isDarkMode ? '#12151B' : '#ffffff'} />
+          </TouchableOpacity>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 export default function TrangChu({ isDarkMode, onToggleDarkMode }: TrangChuProps) {
   const { navigate, setFooterVisible, isLoggedIn } = useAppNavigation();
   const unreadNotifications = useUnreadNotificationCount(isLoggedIn);
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const width = Math.min(1040, window.width - insets.left - insets.right);
-  const featuredWidth = Math.max(200, width - 32);
-  const featuredRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const featuredAutoAdvanceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const featuredDragEndRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const featuredIndexRef = useRef(0);
-  const featuredOffsetRef = useRef(0);
-  const featuredAutoTargetRef = useRef<number | null>(null);
-  const featuredDraggingRef = useRef(false);
-  const featuredMomentumRef = useRef(false);
-
-  const [featuredIndex, setFeaturedIndex] = useState(0);
   const [showAllRecentBooks, setShowAllRecentBooks] = useState(false);
   const [selectedPreviewBook, setSelectedPreviewBook] = useState<HomeBookItem | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -551,94 +655,7 @@ export default function TrangChu({ isDarkMode, onToggleDarkMode }: TrangChuProps
   const primary = isDarkMode ? '#E5A93C' : '#4B8176';
   const textColor = isDarkMode ? '#F7F5F0' : '#242321';
   const homeCardWidth = width < 380 ? 116 : 132;
-  // Use real catalog books; there is no Featured API or synthetic fallback content.
-  const featuredItems = useMemo(() => (books.length > 0
-    ? books.slice(0, 3).map((book) => ({
-      id: `book-${book.id}`,
-      eyebrow: 'GIỚI THIỆU SÁCH',
-      title: book.title,
-      description: book.description?.replace(/<[^>]*>/g, '').trim() || `Tác phẩm của ${book.author || 'tác giả HALMBOOK'}.`,
-      book,
-    }))
-    : []), [books]);
-  const featuredTrackItems = useMemo(() => {
-    const items = featuredItems.map(item => ({ item, isClone: false }));
-    if (featuredItems.length > 1) {
-      items.push({ item: featuredItems[0], isClone: true });
-    }
-    return items;
-  }, [featuredItems]);
-  const activeFeatured = Math.min(featuredIndex, Math.max(0, featuredItems.length - 1));
-  const clearFeaturedAutoAdvance = useCallback(() => {
-    if (featuredAutoAdvanceRef.current) clearTimeout(featuredAutoAdvanceRef.current);
-    featuredAutoAdvanceRef.current = null;
-  }, []);
-  const scheduleFeaturedAutoAdvance = useCallback(() => {
-    clearFeaturedAutoAdvance();
-    if (
-      featuredItems.length < 2
-      || featuredDraggingRef.current
-      || featuredMomentumRef.current
-    ) return;
-
-    featuredAutoAdvanceRef.current = setTimeout(() => {
-      featuredAutoAdvanceRef.current = null;
-      if (featuredDraggingRef.current || featuredMomentumRef.current) return;
-
-      const step = featuredWidth + 12;
-      const nextPosition = Math.min(
-        featuredItems.length,
-        Math.floor(featuredOffsetRef.current / step + 0.000001) + 1,
-      );
-      featuredAutoTargetRef.current = nextPosition;
-      featuredRef.current?.scrollTo({ x: nextPosition * step, animated: true });
-    }, 4000);
-  }, [clearFeaturedAutoAdvance, featuredItems.length, featuredWidth]);
-  const finishFeaturedScroll = useCallback((offset: number) => {
-    const step = featuredWidth + 12;
-    const clonePosition = featuredItems.length * step;
-    const reachedEndClone = featuredItems.length > 1 && offset >= clonePosition - 1;
-    const finalOffset = reachedEndClone ? 0 : offset;
-
-    featuredAutoTargetRef.current = null;
-    featuredOffsetRef.current = finalOffset;
-    if (reachedEndClone) {
-      // The clone matches panel 1, so this non-animated reset is visually seamless.
-      featuredRef.current?.scrollTo({ x: 0, animated: false });
-    }
-
-    const nextIndex = featuredItems.length > 1
-      ? Math.round(finalOffset / step) % featuredItems.length
-      : 0;
-    featuredIndexRef.current = nextIndex;
-    setFeaturedIndex(nextIndex);
-    scheduleFeaturedAutoAdvance();
-  }, [featuredItems.length, featuredWidth, scheduleFeaturedAutoAdvance]);
-  const scheduleFeaturedInteractionEnd = useCallback(() => {
-    if (featuredDragEndRef.current) clearTimeout(featuredDragEndRef.current);
-    featuredDragEndRef.current = setTimeout(() => {
-      featuredDragEndRef.current = null;
-      if (!featuredDraggingRef.current && !featuredMomentumRef.current) {
-        finishFeaturedScroll(featuredOffsetRef.current);
-      }
-    }, 120);
-  }, [finishFeaturedScroll]);
-  useEffect(() => {
-    scheduleFeaturedAutoAdvance();
-    return () => {
-      clearFeaturedAutoAdvance();
-      if (featuredDragEndRef.current) clearTimeout(featuredDragEndRef.current);
-    };
-  }, [clearFeaturedAutoAdvance, scheduleFeaturedAutoAdvance]);
   const rankedBooks = useMemo(() => getRankedHomeBooks(books), [books]);
-  useEffect(() => {
-    featuredAutoTargetRef.current = null;
-    featuredOffsetRef.current = 0;
-    featuredIndexRef.current = 0;
-    featuredRef.current?.scrollTo({ x: 0, animated: false });
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize the carousel indicator with its imperative scroll reset.
-    setFeaturedIndex(0);
-  }, [featuredWidth, featuredItems.length]);
   useEffect(() => {
     setFooterVisible?.(true);
     return () => setFooterVisible?.(true);
@@ -930,102 +947,7 @@ export default function TrangChu({ isDarkMode, onToggleDarkMode }: TrangChuProps
               )}
             </TouchableOpacity>
           </View>
-          {featuredItems.length > 0 ? <>
-            <ScrollView ref={featuredRef} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.carouselContainer}
-              scrollEventThrottle={16}
-              onTouchStart={() => {
-                featuredDraggingRef.current = true;
-                featuredMomentumRef.current = false;
-                featuredAutoTargetRef.current = null;
-                clearFeaturedAutoAdvance();
-                if (featuredDragEndRef.current) clearTimeout(featuredDragEndRef.current);
-              }}
-              onTouchEnd={() => {
-                featuredDraggingRef.current = false;
-                scheduleFeaturedInteractionEnd();
-              }}
-              onTouchCancel={() => {
-                featuredDraggingRef.current = false;
-                scheduleFeaturedInteractionEnd();
-              }}
-              onScroll={event => {
-                const offset = Math.max(0, event.nativeEvent.contentOffset.x);
-                const step = featuredWidth + 12;
-                featuredOffsetRef.current = offset;
-
-                const visibleIndex = featuredItems.length > 1
-                  ? Math.round(offset / step) % featuredItems.length
-                  : 0;
-                if (featuredIndexRef.current !== visibleIndex) {
-                  featuredIndexRef.current = visibleIndex;
-                  setFeaturedIndex(visibleIndex);
-                }
-
-                const target = featuredAutoTargetRef.current;
-                if (target !== null && Math.abs(offset - target * step) <= 1) {
-                  finishFeaturedScroll(target * step);
-                }
-              }}
-              onScrollBeginDrag={() => {
-                featuredDraggingRef.current = true;
-                featuredMomentumRef.current = false;
-                featuredAutoTargetRef.current = null;
-                clearFeaturedAutoAdvance();
-                if (featuredDragEndRef.current) clearTimeout(featuredDragEndRef.current);
-              }}
-              onScrollEndDrag={() => {
-                featuredDraggingRef.current = false;
-                scheduleFeaturedInteractionEnd();
-              }}
-              onMomentumScrollBegin={() => {
-                featuredMomentumRef.current = true;
-                clearFeaturedAutoAdvance();
-                if (featuredDragEndRef.current) {
-                  clearTimeout(featuredDragEndRef.current);
-                  featuredDragEndRef.current = null;
-                }
-              }}
-              onMomentumScrollEnd={event => {
-                featuredMomentumRef.current = false;
-                if (featuredDragEndRef.current) {
-                  clearTimeout(featuredDragEndRef.current);
-                  featuredDragEndRef.current = null;
-                }
-                finishFeaturedScroll(Math.max(0, event.nativeEvent.contentOffset.x));
-              }}>
-              {featuredTrackItems.map(({ item, isClone }) => (
-                 <View
-                   key={isClone ? item.id + '-loop-clone' : item.id}
-                   style={[styles.featuredPanel, isDarkMode && styles.featuredPanelDark, { width: featuredWidth }]}
-                 >
-                  <View style={styles.featuredEditorialCopy}>
-                    <Text style={[styles.featuredEyebrow, isDarkMode && styles.featuredEyebrowDark]}>{item.eyebrow}</Text>
-                    <Text style={[styles.featuredTitle, isDarkMode && styles.featuredTitleDark]} numberOfLines={2}>{item.title}</Text>
-                    <Text style={[styles.featuredDescription, isDarkMode && styles.featuredDescriptionDark]} numberOfLines={3}>{item.description}</Text>
-                  </View>
-                  <View style={[styles.featuredEditorialImage, isDarkMode && styles.featuredEditorialImageDark]}>
-                    {item.book ? <HomeCover book={item.book} /> : <Ionicons name="book-outline" size={40} color={isDarkMode ? '#E5A93C' : '#8B4A3C'} />}
-                  </View>
-                </View>
-              ))}
-            </ScrollView>
-            <View style={styles.paginationDots}>
-              {featuredItems.map((item, index) => <TouchableOpacity key={item.id} style={styles.dotTarget} accessibilityRole="button" accessibilityLabel={`Chuyển đến nội dung ${index + 1}`} accessibilityState={{ selected: index === activeFeatured }} onPress={() => {
-                clearFeaturedAutoAdvance();
-                const target = index * (featuredWidth + 12);
-                if (Math.abs(featuredOffsetRef.current - target) < 0.5) {
-                  featuredIndexRef.current = index;
-                  setFeaturedIndex(index);
-                  scheduleFeaturedAutoAdvance();
-                } else {
-                  featuredAutoTargetRef.current = index;
-                  featuredRef.current?.scrollTo({ x: target, animated: true });
-                }
-              }}>
-                <View style={[styles.dot, index === activeFeatured && styles.dotActive]} />
-              </TouchableOpacity>)}
-            </View>
-          </> : null}
+          <HomeBannerCarousel width={width} refreshKey={historyRefreshKey} />
         </View>
 
         {errorMessage && books.length > 0 && <View style={styles.refreshNotice} accessibilityLiveRegion="polite">
@@ -1133,7 +1055,14 @@ export default function TrangChu({ isDarkMode, onToggleDarkMode }: TrangChuProps
             <View style={{ paddingHorizontal: 16 }}>
               <View style={styles.rankPage}>
                 <View style={styles.rankPageHeader}>
-                  <Text style={styles.rankPageTitle} numberOfLines={1}>Top những sách được độc giả yêu thích và lựa chọn</Text>
+                  <Text
+                    style={styles.rankPageTitle}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                  >
+                    Top những sách được độc giả yêu thích và lựa chọn
+                  </Text>
                 </View>
                 {rankedBooks.map((novel, index) => renderRankItem(novel, index))}
               </View>
@@ -1216,118 +1145,7 @@ export default function TrangChu({ isDarkMode, onToggleDarkMode }: TrangChuProps
 
       </Animated.View>
 
-      {/* POPUP XEM SƠ BỘ THÔNG TIN SÁCH (CHÈN BƯỚC Ở GIỮA TRƯỚC KHI VÀO CHI TIẾT) */}
-      <Modal
-        visible={!!selectedPreviewBook}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedPreviewBook(null)}
-      >
-        <View
-          style={styles.modalOverlay}
-        >
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={() => setSelectedPreviewBook(null)}
-            accessibilityRole="button"
-            accessibilityLabel="Đóng thông tin tác phẩm"
-          />
-          <View
-            style={[styles.previewPopupCard, { maxHeight: Math.max(160, window.height - insets.top - insets.bottom - 32) }]}
-          >
-            <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
-            {/* Header Popup */}
-            <View style={styles.popupHeader}>
-              <View style={styles.popupBadge}>
-                <Ionicons name="information-circle" size={15} color={isDarkMode ? '#8FC3B5' : '#8B4A3C'} />
-                <Text style={styles.popupBadgeText}>Thông tin tác phẩm</Text>
-              </View>
-              <TouchableOpacity
-                style={styles.popupCloseBtn}
-                onPress={() => setSelectedPreviewBook(null)}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              >
-                <Ionicons name="close" size={18} color={isDarkMode ? '#B9B7AF' : '#77736C'} />
-              </TouchableOpacity>
-            </View>
-
-            {/* Thông tin chính: Bìa + Cột chi tiết */}
-            <View style={styles.popupMainRow}>
-              <View style={styles.popupCoverWrap}>
-                {selectedPreviewBook && <HomeCover book={selectedPreviewBook} />}
-              </View>
-
-              <View style={styles.popupDetailCol}>
-                <Text style={styles.popupBookTitle} numberOfLines={2}>
-                  {selectedPreviewBook?.title}
-                </Text>
-
-                <View style={styles.popupInfoRow}>
-                  <Ionicons name="person" size={13} color={isDarkMode ? '#8FC3B5' : '#8B4A3C'} />
-                  <Text style={styles.popupAuthorText} numberOfLines={1}>
-                    {selectedPreviewBook?.author || 'HALM BOOK'}
-                  </Text>
-                </View>
-
-                <View style={styles.popupInfoRow}>
-                  <Ionicons name="bookmark" size={13} color={isDarkMode ? '#8FC3B5' : '#4B8176'} />
-                  <Text style={styles.popupTagText} numberOfLines={1}>
-                    {selectedPreviewBook?.tag || selectedPreviewBook?.category_name || 'Sách hay'}
-                  </Text>
-                </View>
-
-                <View style={styles.popupInfoRow}>
-                  <Ionicons name="document-text" size={13} color={isDarkMode ? '#8FC3B5' : '#35695F'} />
-                  <Text style={styles.popupChapterText} numberOfLines={1}>
-                    {selectedPreviewBook?.chapter || 'Chưa có thông tin chương'}
-                  </Text>
-                </View>
-
-                {(selectedPreviewBook?.updatedAt || selectedPreviewBook?.createdAt) ? (
-                  <View style={styles.popupInfoRow}>
-                    <Ionicons name="time-outline" size={13} color={isDarkMode ? '#A39F99' : '#85817A'} />
-                    <Text style={styles.popupMetaText} numberOfLines={1}>
-                      {formatHomeBookDate(selectedPreviewBook)}
-                    </Text>
-                  </View>
-                ) : null}
-
-                {(selectedPreviewBook?.rating || selectedPreviewBook?.reads) ? <View style={styles.popupRatingRow}>
-                  {selectedPreviewBook.rating && <><Ionicons name="star" size={13} color="#B87968" /><Text style={styles.popupRatingText}>{selectedPreviewBook.rating}</Text></>}
-                  {selectedPreviewBook.reads && <Text style={styles.popupReadsText}>{selectedPreviewBook.reads} lượt đọc</Text>}
-                </View> : null}
-              </View>
-            </View>
-
-            {/* Tóm tắt sơ bộ nếu có */}
-            {selectedPreviewBook?.description ? (
-              <View style={styles.popupDescBox}>
-                <Text style={styles.popupDescText} numberOfLines={3}>
-                  {selectedPreviewBook.description}
-                </Text>
-              </View>
-            ) : null}
-
-            {/* Nút hành động xem chi tiết */}
-            <TouchableOpacity
-              style={styles.popupActionBtn}
-              activeOpacity={0.85}
-              onPress={() => {
-                if (selectedPreviewBook) {
-                  const bookToOpen = selectedPreviewBook;
-                  setSelectedPreviewBook(null);
-                  navigate('bookDetail', bookToOpen);
-                }
-              }}
-            >
-              <Text style={styles.popupActionBtnText}>Xem chi tiết sách</Text>
-              <Ionicons name="arrow-forward" size={16} color={isDarkMode ? '#12151B' : '#ffffff'} />
-            </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+      {selectedPreviewBook && <BookPreviewPopup book={selectedPreviewBook} onClose={() => setSelectedPreviewBook(null)} />}
 
       {/* THANH ĐIỀU HƯỚNG DRAWER (NAVBAR DỌC TRƯỢT TỪ BÊN TRÁI) */}
       <Modal
@@ -1534,27 +1352,8 @@ const getStyles = (isDark: boolean, width: number) => {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: pageBg },
     homeFrame: { width: '100%', maxWidth: 1040, alignSelf: 'center' },
-    featuredHeading: { paddingHorizontal: 16, marginBottom: 8 },
     pageTitle: { fontSize: 28, lineHeight: 36, fontWeight: '700', color: textMain, marginTop: 6 },
-    featuredPanel: { minHeight: 156, flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', padding: width < 360 ? 14 : 18, borderRadius: 16, marginRight: 12, borderWidth: 1, borderColor: '#E6E1D8', shadowColor: '#242321', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 8, elevation: 2 },
-    featuredPanelDark: { backgroundColor: '#242321', borderColor: '#383633', shadowColor: '#000000', shadowOpacity: 0.2 },
-    featuredEditorialCopy: { flex: 1, minWidth: 0, paddingRight: 12 },
-    featuredEditorialImage: { width: width < 360 ? 74 : 90, height: width < 360 ? 108 : 126, borderRadius: 10, backgroundColor: '#F3EEE7', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-    featuredEditorialImageDark: { backgroundColor: '#2D2B28' },
-    featuredCopy: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
     featuredEyebrow: { fontSize: 11, lineHeight: 16, fontWeight: '700', letterSpacing: 0.6, color: '#8B4A3C' },
-    featuredEyebrowDark: { color: '#E5A93C' },
-    featuredTitle: { fontSize: width < 360 ? 19 : 22, lineHeight: width < 360 ? 25 : 29, fontWeight: '700', color: '#242321', marginTop: 7 },
-    featuredTitleDark: { color: '#F7F5F0' },
-    featuredAuthor: { fontSize: 13, lineHeight: 19, color: '#625E57', marginTop: 6 },
-    featuredDescription: { fontSize: 12, lineHeight: 18, color: '#625E57', marginTop: 8 },
-    featuredDescriptionDark: { color: '#A39F99' },
-    featuredCover: { width: width < 360 ? 80 : width < 600 ? 100 : 150, aspectRatio: 0.68, backgroundColor: isDark ? '#2D2B28' : '#E6E1D8', borderRadius: 4, overflow: 'hidden' },
-    featuredCta: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, marginTop: 14, backgroundColor: isDark ? '#E5A93C' : '#4B8176', borderRadius: 6 },
-    featuredCtaText: { fontSize: 13, fontWeight: '600', color: isDark ? '#181716' : '#FFFFFF' },
-    featuredEmpty: { minHeight: 112, borderRadius: 12, marginHorizontal: 16, paddingHorizontal: 18, paddingVertical: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: isDark ? '#242321' : '#B7E3D8', borderWidth: 1, borderColor: isDark ? '#383633' : '#7DBBAE' },
-    featuredEmptyText: { marginTop: 7, fontSize: 13, lineHeight: 19, textAlign: 'center', color: isDark ? '#A39F99' : '#245C53' },
-    dotTarget: { minWidth: 24, minHeight: 20, alignItems: 'center', justifyContent: 'center' },
     editorialPanel: { margin: 16, marginBottom: 28, padding: 20, backgroundColor: isDark ? '#242321' : '#F7F5F0', borderLeftWidth: 3, borderLeftColor: isDark ? '#E5A93C' : '#8B4A3C', borderWidth: isDark ? 1 : 0, borderColor: isDark ? '#383633' : 'transparent' },
     editorialTitle: { fontSize: 20, lineHeight: 28, color: textMain, fontWeight: '700', marginTop: 8 },
     editorialDescription: { fontSize: 14, lineHeight: 22, color: textSub, marginTop: 8 },
@@ -1705,17 +1504,6 @@ const getStyles = (isDark: boolean, width: number) => {
       backgroundColor: isDark ? '#E5A93C' : '#8B4A3C',
       opacity: 0.75,
     },
-
-    carouselContainer: { paddingLeft: 16, paddingRight: 4 },
-    paginationDots: { flexDirection: 'row', justifyContent: 'center', marginTop: -2, marginBottom: -2 },
-    dot: {
-      width: 5,
-      height: 5,
-      borderRadius: 3,
-      backgroundColor: isDark ? '#383633' : '#D6D0C6',
-      marginHorizontal: 3,
-    },
-    dotActive: { width: 12, backgroundColor: isDark ? '#E5A93C' : '#245C53' },
 
     section: { marginBottom: 28 },
     sectionTitleBox: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', paddingHorizontal: 15, marginBottom: 14, gap: 9 },
@@ -1972,7 +1760,7 @@ const getStyles = (isDark: boolean, width: number) => {
       width: '100%', backgroundColor: cardBg, borderRadius: 8, borderWidth: 1, borderColor: isDark ? '#383633' : '#E6E1D8', padding: 16,
     },
     rankPageHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15, borderBottomWidth: 1, borderBottomColor: isDark ? '#383633' : '#E6E1D8', paddingBottom: 10 },
-    rankPageTitle: { fontSize: 14, fontWeight: '900', color: textMain },
+    rankPageTitle: { fontSize: 13, fontWeight: '800', color: textMain },
     rankPageMore: { fontSize: 12, fontWeight: '700', color: isDark ? '#E5A93C' : textSub },
 
     rankItem: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },

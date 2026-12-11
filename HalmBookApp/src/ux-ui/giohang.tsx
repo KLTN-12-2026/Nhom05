@@ -1,7 +1,9 @@
+import { getLibraryTheme } from './libraryTheme';
 import { CartQuote, getCartQuote, clearCartCoupon } from './offersService';
+import { comboCheckoutChanges, groupCartItems } from './cartCombos';
 import { CommercePolicy, fetchCommercePolicy, rentalPlanPrice } from './commercePolicy';
 import { API_BASE_URL, CANDIDATE_API_URLS as CANDIDATE_URLS } from './apiService';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -17,6 +19,7 @@ import {
   Platform,
   StatusBar,
   Dimensions,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -25,6 +28,7 @@ import { BookData, useAppNavigation, useAutoHideFooter } from './navigation';
 import { getBookChapterLabel } from './bookContentService';
 import {
   RentalDurationDays,
+  checkBookAccessDetailApi,
   calculateDynamicKhoai,
   normalizeRentalDays,
   resolveBaseKhoaiForBook,
@@ -32,6 +36,7 @@ import {
 import { getUserItem, KEY_POTATO_BALANCE, setUserItem } from './userStorage';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { DarkModeBackgroundEffects } from './trangchu';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -233,6 +238,7 @@ export default function GioHang() {
   } = useAppNavigation();
   const { onScroll, showFooter } = useAutoHideFooter();
   const insets = useSafeAreaInsets();
+  const windowDims = useWindowDimensions();
   const footerVisible = isFooterVisible !== false;
   // Footer reserves 8px top padding, a 56px tab bar, and the bottom safe-area inset.
   const footerSlotHeight = 64 + Math.max(insets.bottom, 6);
@@ -271,20 +277,21 @@ export default function GioHang() {
   // BẢNG MÀU DUAL-THEME (HALMBOOK TOKEN)
   // ==============================================================
   const isDark = isDarkMode;
+  const theme = getLibraryTheme(isDark);
   const colors = {
-    screenBg: isDark ? '#181716' : '#F7F5F0',
+    screenBg: theme.page,
     cardBg: isDark ? '#242321' : '#FFFFFF',
     cardBorder: isDark ? '#383633' : '#E6E1D8',
     textPrimary: isDark ? '#F7F5F0' : '#242321',
     textSecondary: isDark ? '#A39F99' : '#85817A',
-    accent: isDark ? '#E5A93C' : '#8B4A3C',
-    accentText: isDark ? '#181716' : '#FFFFFF',
+    accent: theme.accent,
+    accentText: theme.onAccent,
     chipBg: isDark ? '#2D2B28' : '#EFECE6',
     placeholderBg: isDark ? '#2D2B28' : '#EFECE6',
     disabledBg: isDark ? '#33312E' : '#D9D4CA',
     disabledText: isDark ? '#78746E' : '#9E9A92',
     modalOverlay: 'rgba(15, 14, 13, 0.62)',
-    dangerSoft: isDark ? 'rgba(229, 169, 60, 0.14)' : 'rgba(139, 74, 60, 0.1)',
+    dangerSoft: theme.dangerTint,
   };
 
   // ==============================================================
@@ -612,7 +619,7 @@ export default function GioHang() {
   const toggleSelectItem = (cartItemId: number) => {
     const current = cartItems.find(item => item.cartItemId === cartItemId);
     const group = current?.offerId ? cartItems.filter(item => item.offerId === current.offerId).map(item => item.cartItemId) : [cartItemId];
-    setSelectedIds(prev => prev.includes(cartItemId) ? prev.filter(id => !group.includes(id)) : [...new Set([...prev, ...group])]);
+    setSelectedIds(prev => group.every(id => prev.includes(id)) ? prev.filter(id => !group.includes(id)) : [...new Set([...prev, ...group])]);
   };
 
   const isAllSelected =
@@ -686,9 +693,10 @@ export default function GioHang() {
   // 4. XÓA TỪNG CUỐN KHỎI GIỎ HÀNG (DELETE /api/cart/{cartItemId})
   // ==============================================================
   const handleRemoveItem = async (item: CartItemModel) => {
-    // Cập nhật danh sách và selectedIds ngay lập tức
-    setCartItems((prev) => prev.filter((ci) => ci.cartItemId !== item.cartItemId));
-    setSelectedIds((prev) => prev.filter((id) => id !== item.cartItemId));
+    const removedIds = new Set(cartItems.filter(row => row.cartItemId === item.cartItemId ||
+      (item.offerId && row.offerId === item.offerId)).map(row => row.cartItemId));
+    setCartItems(prev => prev.filter(row => !removedIds.has(row.cartItemId)));
+    setSelectedIds(prev => prev.filter(id => !removedIds.has(id)));
 
     try {
       const headers = await getAuthHeaders();
@@ -711,10 +719,16 @@ export default function GioHang() {
   // ==============================================================
   // 5. TÍNH TỔNG SỐ LƯỢNG & TỔNG KHOAI THANH TOÁN
   // ==============================================================
-  const selectedItems = cartItems.filter((item) => selectedIds.includes(item.cartItemId));
+  const cartGroups = groupCartItems(cartItems);
+  const selectedGroups = cartGroups.filter(group => group.members.every(item => isItemSelected(item.cartItemId)));
+  const selectedItems = selectedGroups.flatMap(group => group.members);
+  const selectedComboItems = selectedGroups.filter(group => group.members.length > 1).flatMap(group => group.members);
+  const onlyCombo = selectedGroups.length === 1 && selectedComboItems.length > 0;
   const selectedCount = selectedItems.length;
   const quoteIdentity = selectedItems.map(item => item.cartItemId + ':' + item.rentalDays + ':' + item.offerId + ':' + item.priceKhoai).sort().join('|') + ':' + policy?.revision;
   const serverQuote = quotedSelection?.selectionIdentity === quoteIdentity ? quotedSelection : null;
+  const checkoutVersion = useRef(0);
+  useLayoutEffect(() => () => { checkoutVersion.current++; }, [quoteIdentity, serverQuote?.quoteFingerprint, isLoggedIn]);
   const totalPriceKhoai = serverQuote?.totalKhoaiPaid ?? 0;
   useEffect(() => {
     if (!isLoggedIn || !selectedCount) return;
@@ -758,7 +772,7 @@ export default function GioHang() {
   // ==============================================================
   const handleReadTrial = () => {
     if (selectedCount === 1) {
-      navigate('reader', selectedItems[0].bookData);
+      navigate('reader', { ...selectedItems[0].bookData, isTrialMode: true });
     }
   };
 
@@ -767,19 +781,40 @@ export default function GioHang() {
     if (!serverQuote || quoteLoading) { Alert.alert('Báo giá', 'Vui lòng chờ giá được xác nhận hoặc tải lại giỏ hàng.'); return; }
     if (!policy) { Alert.alert('Biểu giá', 'Chưa tải được chính sách giá. Hãy tải lại giỏ hàng.'); return; }
 
-    const token = await AsyncStorage.getItem('userToken');
-    if (!isLoggedIn && !token) {
-      showLoginAlert('Vui lòng đăng nhập để tiếp tục thuê sách bằng Khoai.');
-      return;
-    }
-
     checkoutPending.current = true;
     setSubmittingCheckout(true);
+    const version = checkoutVersion.current;
+    let checkoutSent = false;
     try {
       const headers = await getAuthHeaders();
+      if (!headers.Authorization) {
+        showLoginAlert('Vui lòng đăng nhập để tiếp tục thuê sách bằng Khoai.');
+        return;
+      }
+      let changes: string[] = [];
+      if (selectedComboItems.length > 0) {
+        const access = await Promise.all(selectedComboItems.map(item => checkBookAccessDetailApi(item.bookId)));
+        changes = comboCheckoutChanges(selectedComboItems.map(item => ({
+          title: item.bookData.title, rentalDays: item.rentalDays,
+        })), access);
+        if (version !== checkoutVersion.current) return;
+        if (changes.length > 0) {
+          const message = changes.join('\n') + '\n\nTổng thanh toán: ' + serverQuote.totalKhoaiPaid + ' Khoai.';
+          const confirmed = Platform.OS === 'web' ? window.confirm(message) : await new Promise<boolean>(resolve => {
+            Alert.alert('Xác nhận thuê lại combo', message, [
+              { text: 'Quay lại', style: 'cancel', onPress: () => resolve(false) },
+              { text: 'Xác nhận thanh toán', onPress: () => resolve(true) },
+            ], { cancelable: true, onDismiss: () => resolve(false) });
+          });
+          if (!confirmed) return;
+        }
+        if (headers.Authorization !== (await getAuthHeaders()).Authorization) return;
+      }
+      if (version !== checkoutVersion.current) return;
+      checkoutSent = true;
       const response = await axios.post(API_BASE_URL + '/api/home/checkout', {
         items: selectedItems.map(item => ({ bookId: item.bookId, cartItemId: item.cartItemId, planKey: item.rentalDays === 36500 ? 'forever' : String(item.rentalDays) })),
-        cartItemIds: selectedIds,
+        cartItemIds: selectedItems.map(item => item.cartItemId),
         policyRevision: serverQuote.policyRevision, expectedTotal: serverQuote.totalKhoaiPaid, quoteFingerprint: serverQuote.quoteFingerprint,
       }, { headers, timeout: 10000 });
       const checkoutResult = response.data;
@@ -815,7 +850,7 @@ export default function GioHang() {
       await fetchCartFromDatabase(false);
 
       Alert.alert(
-        'Thuê sách thành công!',
+        changes.length > 0 ? 'Thanh toán combo thành công!' : 'Thuê sách thành công!',
         `${
           checkoutResult?.message ||
           `Đã thanh toán thuê ${selectedCount} cuốn sách và thêm vào Tủ Sách Cá Nhân.`
@@ -838,8 +873,12 @@ export default function GioHang() {
         err?.response?.data?.message ||
         err?.response?.data?.error ||
         (typeof err?.response?.data === 'string' ? err.response.data : null) ||
-        'Không thể thực hiện giao dịch thuê sách. Vui lòng kiểm tra số dư Khoai hoặc thử lại.';
+        err?.message || 'Không thể thực hiện giao dịch thuê sách. Vui lòng thử lại.';
 
+      if (!checkoutSent) {
+        Alert.alert('Chưa thể thanh toán', serverMsg);
+        return;
+      }
       if (err?.response?.status === 409) await fetchCartFromDatabase(true);
       Alert.alert('Thanh toán chưa hoàn tất', serverMsg, [
         {
@@ -896,7 +935,7 @@ export default function GioHang() {
               styles.checkbox,
               {
                 borderColor: isSelected ? colors.accent : colors.textSecondary,
-                backgroundColor: isSelected ? colors.accent : 'transparent',
+                backgroundColor: isSelected ? theme.accentFill : 'transparent',
               },
             ]}
           >
@@ -1020,6 +1059,13 @@ export default function GioHang() {
     <View style={[styles.container, { backgroundColor: colors.screenBg }]}>
       <ExpoStatusBar style={isDark ? 'light' : 'dark'} />
 
+      {/* HIỆU ỨNG BẦU TRỜI ĐẦY SAO VÀ SAO BĂNG ĐỒNG BỘ TRANG CHỦ */}
+      <DarkModeBackgroundEffects
+        visible={isDark}
+        screenWidth={windowDims.width}
+        screenHeight={windowDims.height}
+      />
+
       {/* ============================================================== */}
       {/* HEADER GIỎ HÀNG KÈM SỐ DƯ KHOAI THỰC TẾ                        */}
       {/* ============================================================== */}
@@ -1109,7 +1155,7 @@ export default function GioHang() {
             Hãy thêm những cuốn sách yêu thích vào giỏ để lựa chọn kỳ hạn thuê phù hợp.
           </Text>
           <TouchableOpacity
-            style={[styles.exploreBtn, { backgroundColor: colors.accent }]}
+            style={[styles.exploreBtn, { backgroundColor: theme.accentFill }]}
             activeOpacity={0.85}
             onPress={() => navigateTab('home')}
           >
@@ -1121,9 +1167,42 @@ export default function GioHang() {
         </View>
       ) : (
         <FlatList
-          data={cartItems}
-          keyExtractor={(item) => String(item.cartItemId)}
-          renderItem={renderCartItem}
+          data={cartGroups}
+          keyExtractor={group => group.key}
+          renderItem={({ item: group }) => {
+            const first = group.members[0];
+            if (group.members.length === 1) return renderCartItem({ item: first });
+            const name = first.offerName || 'Combo sách';
+            const checked = group.members.every(row => isItemSelected(row.cartItemId));
+            const price = group.members.reduce((total, row) => total + row.priceKhoai, 0);
+            return (
+              <View style={[styles.itemCard, { backgroundColor: colors.cardBg, borderColor: checked ? colors.accent : colors.cardBorder }]}>
+                <TouchableOpacity style={styles.itemCheckArea} accessibilityRole="checkbox"
+                  accessibilityLabel={name} accessibilityState={{ checked }}
+                  onPress={() => toggleSelectItem(first.cartItemId)}>
+                  <View style={[styles.checkbox, { borderColor: checked ? colors.accent : colors.textSecondary, backgroundColor: checked ? theme.accentFill : 'transparent' }]}>
+                    {checked && <Ionicons name="checkmark" size={14} color={colors.accentText} />}
+                  </View>
+                </TouchableOpacity>
+                <View style={[styles.itemContent, { paddingRight: 24, gap: 5 }]}>
+                  <Text style={[styles.bookTitle, { color: colors.textPrimary }]}>{name}</Text>
+                  <Text style={{ color: colors.textSecondary }}>
+                    Combo {group.members.length} cuốn · {first.rentalDays === 36500 ? 'Vĩnh viễn' : first.rentalDays + ' ngày'}
+                  </Text>
+                  {group.members.map(row => (
+                    <TouchableOpacity key={row.cartItemId} accessibilityRole="button" onPress={() => setQuickViewItem(row)}>
+                      <Text style={{ color: colors.textPrimary }}>{row.bookData.title}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  <Text style={[styles.priceValue, { color: colors.accent }]}>{price} Khoai</Text>
+                </View>
+                <TouchableOpacity style={styles.deleteIconBtn} accessibilityRole="button"
+                  accessibilityLabel={'Xóa combo ' + name} onPress={() => handleRemoveItem(first)}>
+                  <Ionicons name="trash-outline" size={18} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
+            );
+          }}
           contentContainerStyle={styles.listContentContainer}
           showsVerticalScrollIndicator={false}
           onScroll={onScroll}
@@ -1157,7 +1236,7 @@ export default function GioHang() {
                   styles.checkbox,
                   {
                     borderColor: isAllSelected ? colors.accent : colors.textSecondary,
-                    backgroundColor: isAllSelected ? colors.accent : 'transparent',
+                    backgroundColor: isAllSelected ? theme.accentFill : 'transparent',
                   },
                 ]}
               >
@@ -1170,7 +1249,7 @@ export default function GioHang() {
               </Text>
             </View>
             <Text style={[styles.selectedCountCaption, { color: colors.textSecondary }]}>
-              Đã chọn: {selectedCount} cuốn
+              Đã chọn: {onlyCombo ? '1 combo' : selectedCount + ' cuốn'}
             </Text>
           </TouchableOpacity>
 
@@ -1219,7 +1298,7 @@ export default function GioHang() {
                 styles.primaryCheckoutBtn,
                 {
                   backgroundColor:
-                    selectedCount === 0 ? colors.disabledBg : colors.accent,
+                    selectedCount === 0 ? colors.disabledBg : theme.accentFill,
                 },
               ]}
               onPress={handleCheckout}
@@ -1238,7 +1317,7 @@ export default function GioHang() {
                   ]}
                   numberOfLines={1}
                 >
-                  {selectedCount >= 2
+                  {onlyCombo ? 'Thuê combo' : selectedCount >= 2
                     ? `Thuê ${selectedCount} sách`
                     : 'Thuê ngay'}
                 </Text>
@@ -1326,7 +1405,7 @@ export default function GioHang() {
                             <View
                               style={[
                                 styles.radioInner,
-                                { backgroundColor: colors.accent },
+                                { backgroundColor: theme.accentFill },
                               ]}
                             />
                           )}
@@ -1507,7 +1586,7 @@ export default function GioHang() {
               ]}
             >
               <TouchableOpacity
-                style={[styles.quickViewCloseBtn, { backgroundColor: colors.accent }]}
+                style={[styles.quickViewCloseBtn, { backgroundColor: theme.accentFill }]}
                 activeOpacity={0.85}
                 onPress={() => setQuickViewItem(null)}
               >
@@ -1559,12 +1638,10 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 18,
     fontWeight: '700',
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
   headerSubtitle: {
     fontSize: 11,
     marginTop: 2,
-    fontFamily: 'Inter_400Regular',
   },
   walletBadge: {
     paddingHorizontal: 10,
@@ -1575,7 +1652,6 @@ const styles = StyleSheet.create({
   walletBadgeText: {
     fontSize: 12,
     fontWeight: '700',
-    fontFamily: 'Roboto_700Bold',
   },
   headerRightSpacer: {
     width: 38,
@@ -1672,7 +1748,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     lineHeight: 20,
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
   authorAndDetailRow: {
     flexDirection: 'row',
@@ -1684,7 +1759,6 @@ const styles = StyleSheet.create({
   bookAuthor: {
     flex: 1,
     fontSize: 12,
-    fontFamily: 'Inter_400Regular',
   },
   quickDetailBtn: {
     flexDirection: 'row',
@@ -1698,7 +1772,6 @@ const styles = StyleSheet.create({
   quickDetailBtnText: {
     fontSize: 11,
     fontWeight: '600',
-    fontFamily: 'Inter_600SemiBold',
   },
 
   // Hàng dưới: Pill Dropdown chọn ngày + Giá Khoai
@@ -1720,7 +1793,6 @@ const styles = StyleSheet.create({
   durationPillText: {
     fontSize: 12,
     fontWeight: '600',
-    fontFamily: 'Inter_600SemiBold',
   },
   priceRow: {
     flexDirection: 'row',
@@ -1729,12 +1801,10 @@ const styles = StyleSheet.create({
   priceValue: {
     fontSize: 16,
     fontWeight: '800',
-    fontFamily: 'Roboto_700Bold',
   },
   priceUnit: {
     fontSize: 12,
     fontWeight: '700',
-    fontFamily: 'Roboto_700Bold',
   },
 
   // Empty State & Loading
@@ -1759,14 +1829,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textAlign: 'center',
     marginBottom: 8,
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
   emptySubtitle: {
     fontSize: 13,
     lineHeight: 19,
     textAlign: 'center',
     marginBottom: 22,
-    fontFamily: 'Inter_400Regular',
   },
   exploreBtn: {
     flexDirection: 'row',
@@ -1779,12 +1847,10 @@ const styles = StyleSheet.create({
   exploreBtnText: {
     fontSize: 14,
     fontWeight: '700',
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
   loadingText: {
     marginTop: 12,
     fontSize: 13,
-    fontFamily: 'Inter_400Regular',
   },
 
   // Bottom Sticky Checkout Bar (3 cột rõ ràng)
@@ -1816,12 +1882,10 @@ const styles = StyleSheet.create({
   selectAllLabel: {
     fontSize: 13,
     fontWeight: '600',
-    fontFamily: 'Inter_600SemiBold',
   },
   selectedCountCaption: {
     fontSize: 11,
     marginTop: 3,
-    fontFamily: 'Inter_400Regular',
   },
   checkoutMiddleCol: {
     flex: 1,
@@ -1830,13 +1894,11 @@ const styles = StyleSheet.create({
   },
   totalPaymentLabel: {
     fontSize: 11,
-    fontFamily: 'Inter_400Regular',
   },
   totalPaymentAmount: {
     fontSize: 16,
     fontWeight: '800',
     marginTop: 1,
-    fontFamily: 'Roboto_700Bold',
   },
   checkoutRightCol: {
     flexDirection: 'row',
@@ -1854,7 +1916,6 @@ const styles = StyleSheet.create({
   trialActionBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
   primaryCheckoutBtn: {
     paddingHorizontal: 14,
@@ -1867,7 +1928,6 @@ const styles = StyleSheet.create({
   primaryCheckoutBtnText: {
     fontSize: 13,
     fontWeight: '700',
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
 
   // Modal Backdrop
@@ -1904,12 +1964,10 @@ const styles = StyleSheet.create({
   sheetTitle: {
     fontSize: 16,
     fontWeight: '700',
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
   sheetSubtitle: {
     fontSize: 12,
     marginTop: 2,
-    fontFamily: 'Inter_400Regular',
   },
   durationOptionsList: {
     gap: 10,
@@ -1944,17 +2002,14 @@ const styles = StyleSheet.create({
   durationOptionLabel: {
     fontSize: 14,
     fontWeight: '700',
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
   durationOptionSub: {
     fontSize: 11,
     marginTop: 2,
-    fontFamily: 'Inter_400Regular',
   },
   durationOptionPrice: {
     fontSize: 14,
     fontWeight: '700',
-    fontFamily: 'Roboto_700Bold',
   },
 
   // Modal 2: Quick View Popup (~65% màn hình)
@@ -1977,7 +2032,6 @@ const styles = StyleSheet.create({
   quickViewHeaderTitle: {
     fontSize: 16,
     fontWeight: '700',
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
   quickViewScroll: {
     flexGrow: 0,
@@ -2005,12 +2059,10 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     lineHeight: 22,
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
   quickViewAuthor: {
     fontSize: 13,
     marginTop: 4,
-    fontFamily: 'Inter_400Regular',
   },
   quickViewPriceBadge: {
     flexDirection: 'row',
@@ -2024,17 +2076,14 @@ const styles = StyleSheet.create({
   },
   quickViewPriceLabel: {
     fontSize: 12,
-    fontFamily: 'Inter_500Medium',
   },
   quickViewPriceValue: {
     fontSize: 13,
     fontWeight: '700',
-    fontFamily: 'Roboto_700Bold',
   },
   quickViewBaseHint: {
     fontSize: 11,
     marginTop: 6,
-    fontFamily: 'Inter_400Regular',
   },
   quickViewSummaryBox: {
     padding: 12,
@@ -2045,12 +2094,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 6,
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
   quickViewSummaryText: {
     fontSize: 13,
     lineHeight: 20,
-    fontFamily: 'Inter_400Regular',
   },
   quickViewFooter: {
     paddingHorizontal: 16,
@@ -2068,6 +2115,5 @@ const styles = StyleSheet.create({
   quickViewCloseBtnText: {
     fontSize: 14,
     fontWeight: '700',
-    fontFamily: 'PlusJakartaSans_700Bold',
   },
 });
