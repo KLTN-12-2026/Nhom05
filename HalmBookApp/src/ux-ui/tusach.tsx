@@ -1,8 +1,10 @@
+import { CosmicBackground } from './CosmicBackground';
+import { getLibraryTheme, type LibraryTheme } from './libraryTheme';
 import { useMissionVisit } from './useMissionTracking';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -18,7 +20,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getBookCoverSource } from './bookCovers';
-import { BookData, useAppNavigation, useAppThemeStyles, useAutoHideFooter } from './navigation';
+import { BookData, useAppNavigation, useAutoHideFooter } from './navigation';
 import { READING_BOOKS_LIST_KEY, addToReadingList } from './readingHistory';
 import {
   getUserItem,
@@ -31,7 +33,7 @@ import {
   KEY_GIFTED_BOOKS,
 } from './userStorage';
 import { getUnreadNotificationCount } from './notificationService';
-import { fetchBookshelfFromApi, RentedBookItem } from './rentalService';
+import { fetchBookshelfFromApi, isPersonalOrLocalBook, RentedBookItem } from './rentalService';
 import { fetchFavoriteBooksFromApi } from './favoriteService';
 
 // ============================================================================
@@ -79,6 +81,7 @@ export interface BookshelfItem {
   coverUri?: string | null;
   isPersonal?: boolean;
   fileUri?: string;
+  fileName?: string;
   pdf_url?: string;
   beBookId?: string;
   isSyncedWithBE?: boolean;
@@ -156,7 +159,6 @@ const getPlaceholderColors = (title: string) => {
 };
 
 export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: BookshelfTab }) {
-  const themeStyles = useAppThemeStyles(styles);
   const {
     navigate,
     navigateTab,
@@ -167,9 +169,11 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
     isLoggedIn,
     showLoginAlert,
   } = useAppNavigation();
+  const colors = getLibraryTheme(isDarkMode);
+  const themeStyles = useMemo(() => createStyles(colors), [colors]);
   const { onScroll: handleFooterScroll, showFooter } = useAutoHideFooter();
 
-  const foreground = isDarkMode ? '#F5F1E8' : '#11131A';
+  const foreground = colors.text;
 
   useMissionVisit('BOOKSHELF', isLoggedIn);
   const [activeTab, setActiveTab] = useState<BookshelfTab>(initialTab);
@@ -575,13 +579,16 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
     }
 
     const effectiveFileUri = item.fileUri || item.pdf_url;
-    if (effectiveFileUri) {
+    const isPersonal = isPersonalOrLocalBook({ ...item, fileUri: effectiveFileUri });
+    if (effectiveFileUri || isPersonal) {
       const bookData: BookData = {
         id: item.id,
         title: item.title,
         author: item.author,
         fileUri: effectiveFileUri,
-        isPersonal: item.isPersonal === true || (/^(uploaded|upload|personal)[_-]/i.test(item.id) && /^(file:|content:|blob:|data:)/i.test(effectiveFileUri)),
+        fileName: item.fileName,
+        isTrialMode: activeTab === 'dangthue' || activeTab === 'duoctang' ? false : undefined,
+        isPersonal,
         coverImage: rawCover,
         coverUri: rawCover,
         chapters: item.chapters,
@@ -625,6 +632,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
   return (
     <SafeAreaView edges={['top']} style={themeStyles.safeArea}>
       <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
+      <CosmicBackground visible={isDarkMode} />
 
       {/* ==================================================================== */}
       {/* HEADER TRÊN CÙNG: Tối giản, thanh lịch chuẩn app đọc sách            */}
@@ -744,7 +752,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
               <Ionicons
                 name={isAllSelected ? 'checkmark-circle' : 'ellipse-outline'}
                 size={22}
-                color={isAllSelected ? '#2F6B5F' : '#6B7280'}
+                color={isAllSelected ? colors.accent : colors.secondary}
                 style={{ marginRight: 8 }}
               />
               <Text style={[themeStyles.selectAllText, { color: foreground }]}>
@@ -822,7 +830,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
                 <Ionicons
                   name={iconName}
                   size={14}
-                  color={isActive ? '#FFFFFF' : (isDarkMode ? '#9CA3AF' : '#6B7280')}
+                  color={isActive ? colors.onAccent : colors.secondary}
                   style={{ marginRight: 5 }}
                 />
                 <Text
@@ -852,7 +860,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
           <RefreshControl
             refreshing={refreshing}
             onRefresh={handleRefreshBookshelf}
-            tintColor={isDarkMode ? '#34D399' : '#2F6B5F'}
+            tintColor={colors.accent}
           />
         }
       >
@@ -861,7 +869,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
             <Ionicons
               name="alert-circle-outline"
               size={18}
-              color={isDarkMode ? '#FBBF24' : '#B45309'}
+              color={colors.warning}
             />
             <Text style={themeStyles.rentedRetryText} numberOfLines={2}>
               {rentedError}
@@ -880,7 +888,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
 
         {activeTab === 'dathue' && currentBooks.length > 0 && (
           <View style={themeStyles.dathueHeaderBanner}>
-            <Ionicons name="information-circle-outline" size={16} color={isDarkMode ? '#9CA3AF' : '#6B7280'} />
+            <Ionicons name="information-circle-outline" size={16} color={colors.secondary} />
             <Text style={themeStyles.dathueHeaderBannerText}>
               {lang === 'en'
                 ? 'Books whose rental has ended. Tap any book to view and renew.'
@@ -891,7 +899,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
 
         {(activeTab === 'dangthue' || activeTab === 'dathue') && isLoadingRented && currentBooks.length === 0 ? (
           <View style={themeStyles.emptyContainer}>
-            <ActivityIndicator size="large" color={isDarkMode ? '#34D399' : '#2F6B5F'} />
+            <ActivityIndicator size="large" color={colors.accent} />
             <Text style={[themeStyles.emptyDesc, { marginTop: 12 }]}>
               {lang === 'en'
                 ? (activeTab === 'dathue' ? 'Loading expired rentals...' : 'Loading rented books...')
@@ -916,7 +924,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
                             : 'gift-outline'
                 }
                 size={32}
-                color={isDarkMode ? '#34D399' : '#2F6B5F'}
+                color={colors.accent}
               />
             </View>
             <Text style={themeStyles.emptyTitle}>
@@ -932,7 +940,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
               <Ionicons
                 name={activeTab === 'tailen' ? 'cloud-upload-outline' : 'compass-outline'}
                 size={16}
-                color="#FFFFFF"
+                color={colors.onAccent}
                 style={{ marginRight: 7 }}
               />
               <Text style={themeStyles.emptyBtnText}>
@@ -1082,7 +1090,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
                         <Ionicons
                           name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
                           size={22}
-                          color={isSelected ? '#2F6B5F' : '#ffffff'}
+                          color={isSelected ? colors.accent : '#ffffff'}
                           style={themeStyles.checkIconShadow}
                         />
                       </View>
@@ -1124,8 +1132,8 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#FFFFFF' },
+const createStyles = (colors: LibraryTheme) => StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: colors.page },
 
   // ============================================================================
   // HEADER TRÊN CÙNG (Tối giản, thanh lịch chuẩn app đọc sách)
@@ -1136,14 +1144,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.page,
   },
   headerTitleBox: {
     flex: 1,
     justifyContent: 'center',
   },
   headerTitle: {
-    fontSize: 24,
+    fontSize: 19,
+    lineHeight: 26,
     fontWeight: '700',
     letterSpacing: -0.4,
   },
@@ -1156,9 +1165,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1176,8 +1185,8 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   notifBellBtnActive: {
-    backgroundColor: '#FFF9EB',
-    borderColor: '#F59E0B',
+    backgroundColor: colors.warningTint,
+    borderColor: colors.warning,
   },
   notifBellHalo: {
     width: 28,
@@ -1200,7 +1209,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     backgroundColor: '#EF4444',
     borderWidth: 2,
-    borderColor: '#FFFFFF',
+    borderColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1216,7 +1225,7 @@ const styles = StyleSheet.create({
     width: 5,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     opacity: 0.7,
   },
   avatar: {
@@ -1224,8 +1233,8 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 18,
     borderWidth: 1.5,
-    borderColor: '#E5E7EB',
-    backgroundColor: '#F4F5F7',
+    borderColor: colors.border,
+    backgroundColor: colors.inset,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -1239,12 +1248,12 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
-    color: '#FFFFFF',
+    color: colors.onAccent,
     fontSize: 15,
     fontWeight: '700',
   },
@@ -1320,14 +1329,14 @@ const styles = StyleSheet.create({
   rentalDurationSub: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#0F766E',
+    color: colors.accent,
     textAlign: 'left',
     marginTop: 2,
   },
   rentalDurationSubWarn: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#DC2626',
+    color: colors.danger,
     textAlign: 'left',
     marginTop: 2,
   },
@@ -1337,9 +1346,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1349,16 +1358,16 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12.5,
     fontWeight: '500',
-    color: '#374151',
+    color: colors.secondary,
   },
   rentedRetryBtn: {
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8,
   },
   rentedRetryBtnText: {
-    color: '#FFFFFF',
+    color: colors.onAccent,
     fontSize: 11.5,
     fontWeight: '600',
   },
@@ -1368,9 +1377,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: '#FEF2F2',
+    backgroundColor: colors.dangerTint,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: colors.dangerBorder,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -1379,7 +1388,7 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: '#FEE2E2',
+    backgroundColor: colors.dangerBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1387,7 +1396,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12,
     fontWeight: '600',
-    color: '#991B1B',
+    color: colors.danger,
   },
   expiredNoticeLink: {
     flexDirection: 'row',
@@ -1397,7 +1406,7 @@ const styles = StyleSheet.create({
   expiredNoticeLinkText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#2F6B5F',
+    color: colors.accent,
   },
   dathueHeaderBanner: {
     marginHorizontal: HORIZONTAL_PADDING,
@@ -1405,7 +1414,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 8,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: colors.inset,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -1413,21 +1422,21 @@ const styles = StyleSheet.create({
   dathueHeaderBannerText: {
     flex: 1,
     fontSize: 12,
-    color: '#4B5563',
+    color: colors.secondary,
     lineHeight: 16,
   },
   expiredSection: {
     marginTop: 14,
     paddingTop: 16,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: colors.border,
   },
   expiredSectionTitle: {
     paddingHorizontal: HORIZONTAL_PADDING,
     marginBottom: 12,
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#6B7280',
+    color: colors.secondary,
   },
   checkIconShadow: {
     textShadowColor: 'rgba(0, 0, 0, 0.55)',
@@ -1437,17 +1446,17 @@ const styles = StyleSheet.create({
   deleteBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF1F2',
+    backgroundColor: colors.dangerTint,
     borderWidth: 1,
-    borderColor: '#FECDD3',
+    borderColor: colors.dangerBorder,
     borderRadius: 10,
     paddingVertical: 6,
     paddingHorizontal: 10,
     marginRight: 4,
   },
   deleteBtnDisabled: {
-    backgroundColor: '#F4F5F7',
-    borderColor: '#E5E7EB',
+    backgroundColor: colors.inset,
+    borderColor: colors.border,
   },
   deleteBtnText: {
     fontSize: 13,
@@ -1455,14 +1464,14 @@ const styles = StyleSheet.create({
     color: '#E11D48',
   },
   deleteBtnTextDisabled: {
-    color: '#9CA3AF',
+    color: colors.secondary,
   },
 
   // ============================================================================
   // THANH TAB CUỘN NGANG (Tinh gọn chuẩn app đọc sách)
   // ============================================================================
   tabScrollWrapper: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.page,
     paddingTop: 6,
     paddingBottom: 8,
   },
@@ -1476,30 +1485,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 7,
     paddingHorizontal: 12,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     marginRight: 8,
   },
   tabPillActive: {
-    backgroundColor: '#2F6B5F',
-    borderColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
+    borderColor: colors.accent,
   },
   tabPillText: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: '#374151',
+    color: colors.secondary,
   },
   tabPillTextActive: {
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: colors.onAccent,
   },
 
   // ============================================================================
   // LƯỚI 1 HÀNG GỒM 3 SÁCH
   // ============================================================================
-  scrollContainer: { flex: 1 },
+  scrollContainer: { flex: 1, zIndex: 1 },
   scrollContent: {
     paddingTop: 16,
     paddingBottom: 24,
@@ -1519,9 +1528,9 @@ const styles = StyleSheet.create({
     width: ITEM_WIDTH,
     height: COVER_HEIGHT,
     borderRadius: 8,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 3 },
@@ -1546,24 +1555,24 @@ const styles = StyleSheet.create({
   fallbackCoverText: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: '#1F2937',
+    color: colors.text,
     textAlign: 'center',
     marginTop: 6,
     lineHeight: 14,
   },
   bookTitle: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#111827',
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.text,
     marginTop: 7,
     textAlign: 'left',
-    lineHeight: 17,
-    minHeight: 34,
+    lineHeight: 18,
+    minHeight: 36,
   },
   bookAuthor: {
     fontSize: 11,
     fontWeight: '400',
-    color: '#6B7280',
+    color: colors.secondary,
     marginTop: 2,
     textAlign: 'left',
   },
@@ -1581,9 +1590,9 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 16,
@@ -1591,13 +1600,13 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#111827',
+    color: colors.text,
     textAlign: 'center',
   },
   emptyDesc: {
     fontSize: 13.5,
     fontWeight: '400',
-    color: '#6B7280',
+    color: colors.secondary,
     textAlign: 'center',
     marginTop: 6,
     lineHeight: 20,
@@ -1606,7 +1615,7 @@ const styles = StyleSheet.create({
     marginTop: 22,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     paddingVertical: 11,
     paddingHorizontal: 22,
     borderRadius: 24,
@@ -1619,6 +1628,6 @@ const styles = StyleSheet.create({
   emptyBtnText: {
     fontSize: 13.5,
     fontWeight: '600',
-    color: '#FFFFFF',
+    color: colors.onAccent,
   },
 });

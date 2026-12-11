@@ -28,7 +28,7 @@ export function bannerDestination(link?: string): BannerDestination | null {
   return /^book:[A-Za-z0-9_-]{1,64}$/.test(link) ? { bookId: link.slice(5) } : null;
 }
 
-export function parseAppBanners(data: unknown): AppBanner[] {
+export function parseAppBanners(data: unknown, baseUrl?: string): AppBanner[] {
   if (!Array.isArray(data)) throw new Error('Dữ liệu banner không hợp lệ.');
   const text = (value: unknown) => typeof value === 'string' ? value : '';
   const ids = new Set<string>();
@@ -37,9 +37,15 @@ export function parseAppBanners(data: unknown): AppBanner[] {
     .flatMap(item => {
       if (ids.has(item.id)) return [];
       ids.add(item.id);
-      const image = text(item.imageUrl);
-      const safeImage = /^(https?:\/\/|data:image\/(png|jpeg|webp|gif);base64,|\/(?!\/))/i.test(image)
-        ? normalizeAssetUrl(image) : '';
+      const image = text(item.imageUrl).trim();
+      let safeImage = '';
+      if (/^(https?:\/\/|data:image\/(png|jpeg|webp|gif);base64,|\/(?!\/))/i.test(image)) {
+        try {
+          safeImage = normalizeAssetUrl(image, baseUrl);
+        } catch {
+          // One invalid image must not hide the other banners.
+        }
+      }
       if (!text(item.title).trim() && !safeImage) return [];
       return [{
         id: item.id, platform: 'APP' as const, layoutType: item.layoutType,
@@ -53,5 +59,5 @@ export function parseAppBanners(data: unknown): AppBanner[] {
 
 export async function fetchAppBanners(signal: AbortSignal): Promise<AppBanner[]> {
   const response = await fetchApiWithFallback<unknown>('/api/home/banners', { params: { platform: 'APP' }, signal });
-  return parseAppBanners(response.data);
+  return parseAppBanners(response.data, response.baseUrl);
 }

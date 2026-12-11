@@ -35,7 +35,9 @@
       ],
       "expo-router",
       "expo-web-browser",
-      "expo-asset"
+      "expo-asset",
+      "expo-image",
+      "expo-status-bar"
     ],
     "experiments": {
       "reactCompiler": false

@@ -1,3 +1,4 @@
+import { getLibraryTheme } from './libraryTheme';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, Text, TouchableOpacity, View } from 'react-native';
 import { claimMission, getMissions, MissionDashboard, ReaderMission } from './missionService';
@@ -9,7 +10,8 @@ export default function MissionPanel({ dark, checkedIn, onCheckin, onNavigate, o
   const [data, setData] = useState<MissionDashboard | null>(null);
   const [error, setError] = useState(''); const [busy, setBusy] = useState('');
   const pending = useRef(false); const alive = useRef(true); const sequence = useRef(0);
-  const text = dark ? '#F1F5F9' : '#1E293B'; const muted = dark ? '#CBD5E1' : '#64748B';
+  const colors = getLibraryTheme(dark);
+  const { text, secondary: muted } = colors;
   const refresh = useCallback(async () => {
     const request = ++sequence.current;
     try { const result = await getMissions(); if (alive.current && sequence.current === request) { setData(result); setError(''); } }
@@ -41,17 +43,17 @@ export default function MissionPanel({ dark, checkedIn, onCheckin, onNavigate, o
   };
   const dailyMissions = data?.missions.filter(m => m.period === 'DAILY') ?? [];
   return <View style={{ gap: 12, marginTop: 16 }}>
-    {!!error && <Text style={{ color: '#EF4444' }}>{error}</Text>}
+    {!!error && <Text style={{ color: colors.danger }}>{error}</Text>}
     {!data && !error && <ActivityIndicator />}
     {data && dailyMissions.length === 0 && <Text style={{ color: muted }}>Hiện chưa có nhiệm vụ đang mở.</Text>}
-    {dailyMissions.map(m => <View key={m.id} style={{ padding: 16, borderRadius: 16, backgroundColor: dark ? '#1E293B' : '#FFFFFF', gap: 8 }}>
+    {dailyMissions.map(m => <View key={m.id} style={{ padding: 16, borderRadius: 16, backgroundColor: colors.surface, gap: 8 }}>
       <Text style={{ color: text, fontWeight: '700', fontSize: 16 }}>{m.title}</Text>
       <Text style={{ color: muted }}>{m.description}</Text>
-      <Text style={{ color: '#D97706', fontWeight: '700' }}>+{m.rewardPotato} Khoai · +{m.rewardXp} XP</Text>
+      <Text style={{ color: colors.warning, fontWeight: '700' }}>+{m.rewardPotato} Khoai · +{m.rewardXp} XP</Text>
       <Text style={{ color: muted }}>{m.progress}/{m.targetValue}{m.condition === 'READING_SECONDS' ? ' giây' : ''}</Text>
-      <View style={{ height: 5, backgroundColor: dark ? '#334155' : '#E2E8F0', borderRadius: 5 }}><View style={{ height: 5, width: `${Math.min(100, m.progress / m.targetValue * 100)}%`, backgroundColor: '#D97706', borderRadius: 5 }} /></View>
-      <TouchableOpacity accessibilityRole="button" disabled={!!busy || m.claimed} onPress={() => { void act(m); }} style={{ padding: 12, borderRadius: 10, backgroundColor: m.claimed ? '#475569' : '#9A5B30', opacity: busy ? 0.5 : 1 }}>
-        {busy === m.id ? <ActivityIndicator color="#FFF" /> : <Text style={{ color: '#FFF', textAlign: 'center', fontWeight: '700' }}>{m.claimed ? 'Đã nhận thưởng' : m.completed ? 'Nhận thưởng' : m.condition === 'CHECKIN' ? 'Điểm danh' : 'Thực hiện'}</Text>}
+      <View style={{ height: 5, backgroundColor: colors.border, borderRadius: 5 }}><View style={{ height: 5, width: `${Math.min(100, m.progress / m.targetValue * 100)}%`, backgroundColor: colors.tierProgress, borderRadius: 5 }} /></View>
+      <TouchableOpacity accessibilityRole="button" disabled={!!busy || m.claimed} onPress={() => { void act(m); }} style={{ padding: 12, borderRadius: 10, backgroundColor: m.claimed ? colors.inset : colors.accentFill, opacity: busy ? 0.5 : 1 }}>
+        {busy === m.id ? <ActivityIndicator color={colors.onAccent} /> : <Text style={{ color: m.claimed ? colors.text : colors.onAccent, textAlign: 'center', fontWeight: '700' }}>{m.claimed ? 'Đã nhận thưởng' : m.completed ? 'Nhận thưởng' : m.condition === 'CHECKIN' ? 'Điểm danh' : 'Thực hiện'}</Text>}
       </TouchableOpacity>
     </View>)}
   </View>;

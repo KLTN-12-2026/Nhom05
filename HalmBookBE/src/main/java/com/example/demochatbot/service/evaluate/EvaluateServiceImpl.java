@@ -42,6 +42,9 @@ public class EvaluateServiceImpl implements EvaluateService {
     @Autowired
     private AccessRecordRepository accessRecordRepository;
 
+    @Autowired
+    private AppCoverageService appCoverage;
+
     public static double resolveReadingPercentage(Book book, Access_Record ar) {
         if (ar == null) {
             return 0.0;
@@ -151,6 +154,20 @@ public class EvaluateServiceImpl implements EvaluateService {
             );
         }
 
+        return saveEvaluate(request, customer, book);
+    }
+
+    @Override
+    @Transactional
+    public EvaluateDto createAppEvaluate(EvaluateCreateRequest request, Customer customer, Book book) {
+        if (request.getContent() == null || request.getContent().isBlank())
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nội dung đánh giá không được để trống.");
+        if (!appCoverage.eligibility(customer, book).canEvaluate())
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chưa đủ tiến độ đọc để đánh giá.");
+        return saveEvaluate(request, customer, book);
+    }
+
+    private EvaluateDto saveEvaluate(EvaluateCreateRequest request, Customer customer, Book book) {
         Evaluate evaluate = new Evaluate();
         evaluate.setBook(book);
         evaluate.setContent(request.getContent().trim());

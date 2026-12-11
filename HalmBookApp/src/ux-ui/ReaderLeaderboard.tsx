@@ -1,3 +1,5 @@
+import { getLibraryTheme } from './libraryTheme';
+import { CosmicBackground } from './CosmicBackground';
 import { Ionicons } from '@expo/vector-icons';
 import { Crown } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -27,9 +29,8 @@ export default function ReaderLeaderboard() {
   const fade = useRef(new Animated.Value(1)).current;
   const window = rankingWindow(period, now);
   const windowKey = window.startsAt;
-  const text = isDarkMode ? '#F5EFE4' : '#302820';
-  const muted = isDarkMode ? '#B5B2BC' : '#82796F';
-  const card = isDarkMode ? '#22242C' : '#FFFFFF';
+  const colors = getLibraryTheme(isDarkMode);
+  const { text, secondary: muted, surface: card } = colors;
 
   const load = useCallback(async () => {
     request.current?.abort();
@@ -76,7 +77,8 @@ export default function ReaderLeaderboard() {
   const progress = me?.rank === 1 ? 1 : me && above ? Math.min(1, me.points / (above.points + 1)) : 0;
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: isDarkMode ? '#17191F' : '#FAF7F1' }]} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: colors.page }]} edges={['top', 'left', 'right']}>
+      <CosmicBackground visible={isDarkMode} />
       <View style={styles.header}>
         <Pressable onPress={() => navigateTab('home')} accessibilityLabel={lang === 'en' ? 'Back to home' : 'Về trang chủ'} style={[styles.back, { backgroundColor: card }]}><Ionicons name="arrow-back" size={22} color={text} /></Pressable>
         <View><Text style={[styles.headerTitle, { color: text }]}>Xếp hạng độc giả</Text><Text style={{ color: muted, fontSize: 12 }}>Mỗi trang sách, một bước tiến</Text></View>
@@ -91,12 +93,12 @@ export default function ReaderLeaderboard() {
           <Text style={styles.timezone}>Lịch Việt Nam (UTC+7) · Tuần bắt đầu thứ Hai</Text>
         </View>
 
-        <View style={[styles.tabs, { backgroundColor: card }]}>{(['week', 'month'] as const).map(value => <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: period === value }} onPress={() => setPeriod(value)} style={[styles.tab, period === value && styles.activeTab]}><Ionicons name={value === 'week' ? 'flash' : 'calendar'} size={17} color={period === value ? '#FFF' : muted} /><Text style={{ fontWeight: '700', color: period === value ? '#FFF' : muted }}>{value === 'week' ? 'Top tuần' : 'Top tháng'}</Text></Pressable>)}</View>
+        <View style={[styles.tabs, { backgroundColor: card }]}>{(['week', 'month'] as const).map(value => <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: period === value }} onPress={() => setPeriod(value)} style={[styles.tab, period === value && { backgroundColor: colors.accentFill }]}><Ionicons name={value === 'week' ? 'flash' : 'calendar'} size={17} color={period === value ? colors.onAccent : muted} /><Text style={{ fontWeight: '700', color: period === value ? colors.onAccent : muted }}>{value === 'week' ? 'Top tuần' : 'Top tháng'}</Text></Pressable>)}</View>
 
         <Animated.View style={{ opacity: fade, gap: 22 }}>
           <View><Text style={[styles.sectionTitle, { color: text }]}>🏆 Bảng vàng độc giả</Text><Text style={[styles.caption, { color: muted }]}>Top 10 • Điểm đọc hợp lệ trong kỳ</Text></View>
           {loading && !validData && <ActivityIndicator color="#A27530" />}
-          {!hasLeaderboardSource ? <View style={[styles.notice, { backgroundColor: card }]}><Ionicons name="cloud-offline-outline" size={36} color="#BD984C" /><Text style={[styles.noticeTitle, { color: text }]}>Bảng vàng đang chờ kết nối</Text><Text style={[styles.noticeCopy, { color: muted }]}>Hệ thống hiện chưa cung cấp dữ liệu xếp hạng theo tuần và tháng. Độc giả và điểm số sẽ xuất hiện khi có nguồn dữ liệu chính thức.</Text></View> : error ? <View style={[styles.notice, { backgroundColor: card }]}><Text style={[styles.noticeTitle, { color: text }]}>Chưa thể cập nhật xếp hạng</Text><Text style={[styles.noticeCopy, { color: muted }]}>{error}</Text><Pressable onPress={load} style={styles.retry}><Text style={styles.retryText}>Thử lại</Text></Pressable></View> : null}
+          {!hasLeaderboardSource ? <View style={[styles.notice, { backgroundColor: card }]}><Ionicons name="cloud-offline-outline" size={36} color="#BD984C" /><Text style={[styles.noticeTitle, { color: text }]}>Bảng vàng đang chờ kết nối</Text><Text style={[styles.noticeCopy, { color: muted }]}>Hệ thống hiện chưa cung cấp dữ liệu xếp hạng theo tuần và tháng. Độc giả và điểm số sẽ xuất hiện khi có nguồn dữ liệu chính thức.</Text></View> : error ? <View style={[styles.notice, { backgroundColor: card }]}><Text style={[styles.noticeTitle, { color: text }]}>Chưa thể cập nhật xếp hạng</Text><Text style={[styles.noticeCopy, { color: muted }]}>{error}</Text><Pressable onPress={load} style={[styles.retry, { backgroundColor: colors.accentFill }]}><Text style={styles.retryText}>Thử lại</Text></Pressable></View> : null}
           {validData && !error && <>
             {validData.top.length === 0 ? <View style={[styles.notice, { backgroundColor: card }]}><Ionicons name="book-outline" size={36} color="#BD984C" /><Text style={[styles.noticeTitle, { color: text }]}>Kỳ mới, hành trình mới</Text><Text style={[styles.noticeCopy, { color: muted }]}>Chưa có hoạt động đọc được ghi nhận trong kỳ này. Hãy trở thành người đầu tiên!</Text></View> : <>
               <View style={styles.podium}>{[2, 1, 3].map(rank => {
@@ -111,13 +113,13 @@ export default function ReaderLeaderboard() {
           <View style={[styles.journey, { backgroundColor: card }]}>
             <Text style={[styles.sectionTitle, { color: text }]}>Hành trình leo Top của bạn</Text>
             <View style={styles.journeyUser}><Avatar reader={me ?? { name: 'Bạn', avatarUrl: userAvatarUrl ?? null }} /><View style={styles.readerText}><Text style={[styles.readerName, { color: text }]}>{me?.name ?? (isLoggedIn ? 'Độc giả HALM BOOK' : 'Chào bạn đọc!')}</Text><Text style={{ color: muted }}>{me ? `Hạng #${me.rank} · ${me.points.toLocaleString()} điểm` : !isLoggedIn ? 'Đăng nhập để theo dõi thành tích' : !validData || error ? 'Chưa có dữ liệu thứ hạng cá nhân' : 'Chưa xếp hạng trong kỳ này'}</Text></View></View>
-            <View style={styles.progress} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View>
+            <View style={[styles.progress, { backgroundColor: colors.border }]} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}><View style={[styles.progressFill, { backgroundColor: colors.tierProgress, width: `${progress * 100}%` }]} /></View>
             <Text style={[styles.noticeCopy, { color: muted, textAlign: 'left' }]}>{me?.rank === 1 ? 'Bạn đang dẫn đầu! Tiếp tục giữ nhịp đọc để bảo vệ ngôi vị quán quân.' : needed !== null && above ? `Cần thêm ${needed.toLocaleString()} điểm để vượt hạng #${above.rank}.` : !isLoggedIn ? 'Đăng nhập và bắt đầu đọc để tham gia hành trình leo Top.' : validData && !me && !error ? 'Mở một cuốn sách và bắt đầu đọc để ghi dấu hành trình của bạn!' : 'Tiến độ sẽ được tính từ điểm đọc và thứ hạng thực tế khi nguồn dữ liệu sẵn sàng.'}</Text>
             {above && <Text style={styles.nextReward}>{rewardForRank(above.rank) ? `Mốc tiếp theo: 🥔 ${rewardForRank(above.rank)} Khoai ở hạng #${above.rank}` : `Tiến gần Top 10 hơn khi đạt hạng #${above.rank}`}</Text>}
-            {!isLoggedIn && <Pressable style={styles.retry} onPress={() => navigateTab('auth')}><Text style={styles.retryText}>Đăng nhập</Text></Pressable>}
+            {!isLoggedIn && <Pressable style={[styles.retry, { backgroundColor: colors.accentFill }]} onPress={() => navigateTab('auth')}><Text style={styles.retryText}>Đăng nhập</Text></Pressable>}
           </View>
 
-          <View style={[styles.journey, { backgroundColor: card }]}><Text style={[styles.sectionTitle, { color: text }]}>🎁 Mốc thưởng Top 10</Text><Text style={[styles.caption, { color: muted }]}>Phần thưởng dự kiến theo thứ hạng khi chốt kỳ</Text><View style={styles.rewardGrid}>{RANK_REWARDS.map((reward, index) => <View key={reward} style={[styles.rewardChip, { backgroundColor: isDarkMode ? '#303039' : '#FAF5E9' }]}><Text style={{ color: index < 3 ? medals[index] : muted, fontWeight: '700' }}>#{index + 1}</Text><Text style={styles.reward}>🥔 {reward}</Text></View>)}</View><Text style={[styles.noticeCopy, { color: muted, textAlign: 'left' }]}>Khoai được hiển thị là mốc thưởng, không phải số dư đã nhận. Việc chốt kỳ, trao thưởng và lưu lịch sử chống trùng cần được hệ thống máy chủ hỗ trợ; hiện chưa khả dụng.</Text></View>
+          <View style={[styles.journey, { backgroundColor: card }]}><Text style={[styles.sectionTitle, { color: text }]}>🎁 Mốc thưởng Top 10</Text><Text style={[styles.caption, { color: muted }]}>Phần thưởng dự kiến theo thứ hạng khi chốt kỳ</Text><View style={styles.rewardGrid}>{RANK_REWARDS.map((reward, index) => <View key={reward} style={[styles.rewardChip, { backgroundColor: colors.inset }]}><Text style={{ color: index < 3 ? medals[index] : muted, fontWeight: '700' }}>#{index + 1}</Text><Text style={styles.reward}>🥔 {reward}</Text></View>)}</View><Text style={[styles.noticeCopy, { color: muted, textAlign: 'left' }]}>Khoai được hiển thị là mốc thưởng, không phải số dư đã nhận. Việc chốt kỳ, trao thưởng và lưu lịch sử chống trùng cần được hệ thống máy chủ hỗ trợ; hiện chưa khả dụng.</Text></View>
         </Animated.View>
       </ScrollView>
     </SafeAreaView>
@@ -132,7 +134,7 @@ const styles = StyleSheet.create({
   eyebrow: { color: '#E8C775', letterSpacing: 1.7, fontSize: 10, fontWeight: '800', flexShrink: 1 }, heroTitle: { fontSize: 30, fontWeight: '800', color: '#FFFAEB', lineHeight: 38 },
   heroCopy: { color: '#D2E1D8', fontSize: 13, lineHeight: 21, maxWidth: 560 }, timer: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: 12, backgroundColor: '#365A4F', borderRadius: 13, alignSelf: 'flex-start' },
   timerText: { color: '#FFF5D3', fontWeight: '700', fontVariant: ['tabular-nums'], fontSize: 12 }, timezone: { color: '#ACCDC0', fontSize: 10 },
-  tabs: { flexDirection: 'row', padding: 5, borderRadius: 17, gap: 5 }, tab: { flex: 1, padding: 13, borderRadius: 13, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 }, activeTab: { backgroundColor: '#7B3037' },
+  tabs: { flexDirection: 'row', padding: 5, borderRadius: 17, gap: 5 }, tab: { flex: 1, padding: 13, borderRadius: 13, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
   sectionTitle: { fontSize: 18, fontWeight: '800' }, caption: { fontSize: 12, marginTop: 6, lineHeight: 18 },
   notice: { borderRadius: 22, padding: 26, alignItems: 'center', gap: 12 }, noticeTitle: { fontSize: 17, fontWeight: '700', textAlign: 'center' }, noticeCopy: { fontSize: 13, lineHeight: 22, textAlign: 'center' },
   podium: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 }, winner: { flex: 1, paddingVertical: 16, paddingHorizontal: 6, alignItems: 'center', borderRadius: 20, borderWidth: 1.5, gap: 9 }, winnerName: { fontSize: 13, fontWeight: '700', textAlign: 'center', minHeight: 32 },

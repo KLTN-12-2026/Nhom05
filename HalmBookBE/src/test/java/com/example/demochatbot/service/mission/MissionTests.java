@@ -172,7 +172,7 @@ class MissionTests {
     @Test void claimRequestCannotChooseRewardsOrPeriodAndAnonymousCannotReadProgress() {
         CustomerService customers = mock(CustomerService.class); CustomerRepository repo = mock(CustomerRepository.class);
         when(customers.getCurrentAccountId()).thenReturn(1); Customer customer = new Customer(); customer.setCustomer_id("alice"); when(repo.findCustomerById(1)).thenReturn(customer);
-        var controller = new UserFeaturesController(customers, null, null, repo, null, null, null, null, null, null, null);
+        var controller = new UserFeaturesController(customers, null, null, repo, null, null, null, null, null, null, null, null, null, null, null);
         MissionService service = mock(MissionService.class); ReflectionTestUtils.setField(controller, "missions", service);
         MissionClaimRequest request = new MissionClaimRequest(); request.setMissionId("m1"); request.setRewardPotato(999999); request.setRewardXp(999999); request.setIsMilestone(true);
         when(service.claim("alice", "m1")).thenReturn(Map.of("newBalance", 7));

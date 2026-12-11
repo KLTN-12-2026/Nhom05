@@ -1,3 +1,5 @@
+import { getLibraryTheme } from './libraryTheme';
+import { CosmicBackground } from './CosmicBackground';
 import { recordMissionVisit } from './missionService';
 import { CANDIDATE_API_URLS } from './apiService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -187,23 +189,23 @@ export default function SearchScreen() {
   // ĐỒNG BỘ 100% MÀU SẮC & TỶ LỆ HEADER THEO TRANG CHỦ (HOMESCREEN)
   // ==============================================================
   const isDark = isDarkMode;
+  const theme = getLibraryTheme(isDark);
   const colors = {
-    headerBg: isDark ? '#1F2228' : '#EAE6DF',
+    headerBg: theme.page,
     headerIcon: isDark ? '#FFFFFF' : '#242321',
     headerActionBg: isDark ? '#242321' : '#EAE6DF',
-    headerThemeIcon: isDark ? '#E5A93C' : '#4B8176',
+    headerThemeIcon: theme.accent,
     headerBorder: isDark ? '#383633' : '#D2C8BA',
     searchBoxBg: isDark ? '#242321' : '#EAE6DF',
     searchBoxText: isDark ? '#F7F5F0' : '#242321',
     searchBoxPlaceholder: isDark ? '#A39F99' : '#85817A',
-    screenBg: isDark ? '#181716' : '#F7F5F0',
     cardBg: isDark ? '#242321' : '#FFFFFF',
     border: isDark ? '#383633' : '#E6E1D8',
     textPrimary: isDark ? '#F7F5F0' : '#242321',
     textSecondary: isDark ? '#A39F99' : '#85817A',
-    brandPrimary: isDark ? '#D8B36A' : '#4B8176',
-    brandButtonText: isDark ? '#181716' : '#FFFFFF',
-    priceColor: isDark ? '#E5A93C' : '#8B4A3C',
+    brandPrimary: theme.accent,
+    brandButtonText: theme.onAccent,
+    priceColor: theme.warning,
     chipBg: isDark ? '#2D2B28' : '#EAE6DF',
   };
 
@@ -473,7 +475,7 @@ export default function SearchScreen() {
             <TouchableOpacity
               style={[
                 styles.detailButton,
-                { backgroundColor: colors.brandPrimary },
+                { backgroundColor: theme.accentFill },
               ]}
               activeOpacity={0.85}
               onPress={() => openBook(item)}
@@ -498,7 +500,8 @@ export default function SearchScreen() {
       edges={['top']}
       style={[styles.safe, { backgroundColor: colors.headerBg }]}
     >
-      <ExpoStatusBar style="light" />
+      <ExpoStatusBar style={isDark ? 'light' : 'dark'} />
+      <CosmicBackground visible={isDark} />
 
       {/* ============================================================== */}
       {/* A. HEADER ĐỒNG BỘ 100% TỌA ĐỘ & KÍCH THƯỚC VỚI TRANG CHỦ       */}
@@ -606,7 +609,7 @@ export default function SearchScreen() {
       {/* ============================================================== */}
       {/* B. KHU VỰC NỘI DUNG BÊN DƯỚI (LỊCH SỬ THẬT & SÁCH THẬT MYSQL)   */}
       {/* ============================================================== */}
-      <View style={[styles.bodyContainer, { backgroundColor: colors.screenBg }]}>
+      <View style={styles.bodyContainer}>
         <FlatList
           data={displayedBooks}
           keyExtractor={(item) => item.id}
@@ -734,7 +737,7 @@ export default function SearchScreen() {
                 <TouchableOpacity
                   style={[
                     styles.retryBtn,
-                    { backgroundColor: colors.brandPrimary },
+                    { backgroundColor: theme.accentFill },
                   ]}
                   onPress={() => searchBooksFromApi(keyword)}
                   activeOpacity={0.85}

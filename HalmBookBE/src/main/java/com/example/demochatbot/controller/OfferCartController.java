@@ -13,6 +13,13 @@ public class OfferCartController {
     @GetMapping("/api/home/book-offers") public ResponseEntity<?> list(@RequestParam(required = false) String kind) { return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(offers.list(false, kind)); }
     public record QuoteRequest(List<Integer> cartItemIds) {}
     @PostMapping("/api/home/checkout/quote") public ResponseEntity<?> quote(@RequestBody QuoteRequest request) { return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(cart.quote(current.getCurrentAccountId(), request.cartItemIds())); }
+    public record AppQuoteRequest(List<com.example.demochatbot.dto.CheckoutItemRequest> items, String couponCode, Long policyRevision) {}
+
+    @PostMapping("/api/app/checkout/quote")
+    public ResponseEntity<?> appQuote(@RequestBody AppQuoteRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
+            cart.quoteSelection(current.getCurrentAccountId(), request.items(), request.couponCode(), request.policyRevision()));
+    }
     @PostMapping("/api/home/cart/offers/{id}") public Object addOffer(@PathVariable String id) { return cart.addOffer(current.getCurrentAccountId(), id); }
     public record CouponRequest(String couponCode, String bookId, String planKey) {}
     @PostMapping("/api/home/cart/coupon") public Object apply(@RequestBody CouponRequest request) { return cart.applyCoupon(current.getCurrentAccountId(), request.couponCode(), request.bookId(), request.planKey()); }

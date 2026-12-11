@@ -5,16 +5,18 @@ import Svg, { Path } from 'react-native-svg';
 interface ScallopDiscountBadgeProps {
   percent: number;
   size?: number;
+  fillColor?: string;
   style?: ViewStyle;
 }
 
 /**
- * Badge giảm giá hình hoa thị lượn sóng (scalloped circle) màu vàng
+ * Badge giảm giá hình hoa thị lượn sóng (scalloped circle) màu xanh bạc hà
  * Thiết kế chuẩn theo mẫu tem giảm giá -{pct}%
  */
 export const ScallopDiscountBadge: React.FC<ScallopDiscountBadgeProps> = ({
   percent,
   size = 44,
+  fillColor,
   style,
 }) => {
   // SVG path hình hoa thị 12 cánh lượn sóng mềm mại (viewBox 0 0 48 48)
@@ -27,11 +29,11 @@ export const ScallopDiscountBadge: React.FC<ScallopDiscountBadgeProps> = ({
   return (
     <View style={[styles.container, { width: size, height: size }, style]} pointerEvents="none">
       <Svg width={size} height={size} viewBox="0 0 48 48" style={StyleSheet.absoluteFill}>
-        {/* Lớp nền vàng hoa thị nổi bật */}
+        {/* Lớp nền xanh hoa thị nổi bật */}
         <Path
           d={pathD}
-          fill="#FFB800"
-          stroke="#E69500"
+          fill={fillColor ?? "#BDEAE3"}
+          stroke={fillColor ?? "#43847C"}
           strokeWidth="1.2"
         />
       </Svg>
@@ -56,12 +58,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   textValue: {
-    color: '#000000',
+    color: '#173F42',
     fontWeight: '900',
     letterSpacing: -0.5,
   },
   textPercent: {
-    color: '#000000',
+    color: '#173F42',
     fontWeight: '900',
     marginLeft: 0.5,
   },

@@ -1,66 +1,133 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { ArrowLeft } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { getBookPreviewChapters } from './bookContentService';
+import { loadCatalogContent, loadPersonalContent, UnsupportedReaderFormat } from './catalogContentService';
+import type { BookData } from './navigation';
+import { createReaderDocument, resolveReaderPosition, type ReaderDocument, type ReaderPhase, type ReaderPosition, type ReaderSource } from './readerDocument';
+import { readLegacyPersonalPosition, readReaderPosition } from './readerPositionStore';
 import { useReadingMission } from './useMissionTracking';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { CatalogContent, loadCatalogContent } from './catalogContentService';
-import { PdfEmbedViewer } from './PdfEmbedViewer';
-import { checkBookAccessDetailApi, syncReadingProgressApi } from './rentalService';
+import { getCurrentUsername } from './userStorage';
+import { preloadReaderAppearance } from './readerAppearance';
 
-/** Mounted only after server entitlement is checked; each book has a separate lifetime. */
-export default function CatalogReader({ bookId, title, author, initialPage = 1, preserveInitialProgress = false, onBack, onAccessDenied }: { bookId: string; title: string; author: string; initialPage?: number; preserveInitialProgress?: boolean; onBack: () => void; onAccessDenied: () => void }) {
-  const [content, setContent] = useState<CatalogContent | null>(null);
-  const [error, setError] = useState('');
-  const [page, setPage] = useState(() => Math.max(0, initialPage - 1));
-  const [attempt, setAttempt] = useState(0);
-  const openRequest = useRef<AbortController | null>(null);
-  const canSyncProgress = useRef(!preserveInitialProgress);
-  useEffect(() => {
-    const controller = new AbortController();
-    let loaded: CatalogContent | undefined;
-    loadCatalogContent(bookId, title, author, controller.signal).then(result => {
-      loaded = result;
-      if (controller.signal.aborted) { result.dispose(); return; }
-      setPage(current => Math.min(current, Math.max(0, result.chapters.length - 1)));
-      setError(''); setContent(result);
-    }).catch(reason => {
-      if (!controller.signal.aborted && [401, 403, 423].includes(reason?.response?.status ?? reason?.status)) onAccessDenied();
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Không tải được sách.');
-    });
-    return () => { controller.abort(); openRequest.current?.abort(); loaded?.dispose(); };
-  }, [bookId, title, author, attempt, onAccessDenied]);
-  useEffect(() => {
-    if (content && content.chapters.length && canSyncProgress.current) void syncReadingProgressApi(bookId, page + 1, content.chapters.length);
-  }, [bookId, page, content]);
-  useReadingMission(bookId, !!content && !error);
-  const chapter = content?.chapters[page];
-  const openOriginal = async () => {
-    openRequest.current?.abort();
-    const controller = new AbortController();
-    openRequest.current = controller;
-    const detail = await checkBookAccessDetailApi(bookId, controller.signal);
-    if (controller.signal.aborted || openRequest.current !== controller) return;
-    if (!detail.hasAccess || !detail.checkedFromServer) { onAccessDenied(); return; }
-    await content?.open();
-  };
-  return <View style={{ flex: 1, backgroundColor: '#F7F3E8', paddingTop: 44 }}>
-    <View style={{ flexDirection: 'row', gap: 16, padding: 16, alignItems: 'center' }}>
-      <TouchableOpacity onPress={onBack}><Text>← Quay lại</Text></TouchableOpacity>
-      <Text style={{ flex: 1, fontWeight: '700' }} numberOfLines={1}>{title}</Text>
-      {content && <TouchableOpacity onPress={() => { void openOriginal().catch(reason => Alert.alert('Mở tài liệu', reason.message)); }}><Text>Mở tệp gốc</Text></TouchableOpacity>}
+interface ReaderStatusProps {
+  phase: Exclude<ReaderPhase, 'ready'>;
+  onBack: () => void;
+  dark: boolean;
+  message?: string;
+  onRetry?: () => void;
+}
+
+const phaseLabels = {
+  denied: 'Chưa có quyền đọc toàn văn',
+  empty: 'Không có nội dung đọc',
+  error: 'Không tải được sách',
+  unsupported: 'Định dạng chưa được hỗ trợ',
+};
+
+export function ReaderStatus({ phase, dark, message, onBack, onRetry }: ReaderStatusProps) {
+  const insets = useSafeAreaInsets();
+  const text = dark ? '#EDE9DF' : '#30241F';
+  const busy = phase === 'checking' || phase === 'loading' || phase === 'processing';
+  return (
+    <View style={{ flex: 1, backgroundColor: dark ? '#181716' : '#F7F3E8' }}>
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Quay lại" onPress={onBack}
+        style={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12, zIndex: 1,
+          minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' }}>
+        <ArrowLeft size={22} color={text} />
+      </TouchableOpacity>
+      <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 28, alignItems: busy ? 'center' : 'stretch' }}>
+        {busy ? (
+          <>
+            <ActivityIndicator color={dark ? '#91BFB5' : '#4B8176'} />
+            <Text accessibilityLiveRegion="polite" style={{ marginTop: 12, fontSize: 14, fontWeight: '400', color: text }}>
+              Đang tải nội dung sách...
+            </Text>
+          </>
+        ) : (
+          <>
+            <Text accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700', color: text, marginVertical: 16 }}>{phaseLabels[phase]}</Text>
+            {message && <Text style={{ color: text, lineHeight: 23 }}>{message}</Text>}
+            {onRetry && <TouchableOpacity accessibilityRole="button" onPress={onRetry} style={{ paddingVertical: 14 }}><Text style={{ color: text }}>Thử lại</Text></TouchableOpacity>}
+          </>
+        )}
+      </View>
     </View>
-    {error ? <View style={{ padding: 24 }}><Text>{error}</Text><TouchableOpacity onPress={() => { setError(''); setContent(null); setAttempt(value => value + 1); }}><Text>Thử lại</Text></TouchableOpacity></View>
-      : !content ? <ActivityIndicator size="large" />
-      : Platform.OS === 'web' && content.format === 'PDF' ? <PdfEmbedViewer uri={content.uri} title={title} />
-      : <>
-        <ScrollView key={page} contentContainerStyle={{ padding: 24 }}>
-          <Text style={{ fontSize: 22, fontWeight: '700', marginBottom: 16 }}>{chapter?.title || title}</Text>
-          {chapter?.content.map((paragraph, index) => <Text key={index} selectable style={{ fontSize: 19, lineHeight: 30, marginBottom: 16 }}>{paragraph}</Text>)}
-          {!chapter && <Text>Chọn “Mở tệp gốc” để đọc tài liệu này.</Text>}
-        </ScrollView>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 20, paddingBottom: 36 }}>
-          <TouchableOpacity disabled={page <= 0} onPress={() => { canSyncProgress.current = true; setPage(value => value - 1); }}><Text>← Trang trước</Text></TouchableOpacity>
-          <Text>{page + 1} / {content.chapters.length || 1}</Text>
-          <TouchableOpacity disabled={page >= content.chapters.length - 1} onPress={() => { canSyncProgress.current = true; setPage(value => value + 1); }}><Text>Trang sau →</Text></TouchableOpacity>
-        </View>
-      </>}
-  </View>;
+  );
+}
+
+type ReaderSession = {
+  document: ReaderDocument;
+  account: string;
+  position: ReaderPosition;
+};
+
+type LoadState =
+  | { phase: 'processing' }
+  | ({ phase: 'ready' | 'empty' } & ReaderSession)
+  | { phase: 'denied' | 'error' | 'unsupported'; message: string };
+
+export default function ReaderDocumentLoader({ book, source, isLoggedIn, dark, onBack, onAccessDenied, children }: {
+  book: BookData;
+  source: ReaderSource;
+  isLoggedIn: boolean;
+  dark: boolean;
+  onBack: () => void;
+  onAccessDenied: () => void;
+  children: (session: ReaderSession) => ReactNode;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [snapshot, setSnapshot] = useState<{ attempt: number; state: LoadState }>();
+  const state = snapshot?.attempt === attempt ? snapshot.state : undefined;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const publish = (state: LoadState) => { if (!signal.aborted) setSnapshot({ attempt, state }); };
+    const onProcessing = () => publish({ phase: 'processing' });
+    const load = async () => {
+      const appearanceReady = preloadReaderAppearance();
+      const account = isLoggedIn ? await getCurrentUsername() : 'guest';
+      if (signal.aborted) return;
+      if (account === 'guest' && source !== 'preview') {
+        publish({ phase: 'denied', message: 'Vui lòng đăng nhập để mở tài liệu bằng đúng tài khoản.' });
+        return;
+      }
+      const document = source === 'rental'
+        ? await loadCatalogContent(book.id, book.title, book.author ?? '', signal, onProcessing)
+        : source === 'personal'
+          ? await loadPersonalContent(book, signal, onProcessing)
+          : createReaderDocument(book.id, source, 'TEXT', getBookPreviewChapters(book.id), content => content);
+      if (signal.aborted) return;
+      const saved = await readReaderPosition(account, source, book.id)
+        ?? (source === 'personal' && document.format !== 'EPUB' && document.units.length === book.chapters?.length
+          ? await readLegacyPersonalPosition(account, book, document.version) : null);
+      const position = resolveReaderPosition(document, saved, book);
+      await appearanceReady;
+      publish({ phase: document.capabilities.textTools ? 'ready' : 'empty', document, account, position });
+    };
+    void load().catch((reason: unknown) => {
+      const error = reason as { status?: number; response?: { status?: number }; message?: string };
+      const status = error?.response?.status ?? error?.status;
+      const phase = status === 401 || status === 403 || status === 423 ? 'denied'
+        : reason instanceof UnsupportedReaderFormat ? 'unsupported' : 'error';
+      publish({ phase, message: error?.message ?? 'Vui lòng thử lại.' });
+    });
+    return () => controller.abort();
+  }, [book, source, isLoggedIn, attempt]);
+
+  useReadingMission(book.id, source === 'rental' && state?.phase === 'ready');
+
+  if (state?.phase === 'ready') {
+    return children({ document: state.document, account: state.account, position: state.position });
+  }
+  const phase = state?.phase ?? 'loading';
+  const message = phase === 'empty'
+    ? source === 'preview' ? 'Cuốn sách này chưa có trích đoạn đọc thử.'
+      : 'Tệp không có văn bản đọc được trong ứng dụng.'
+    : state && 'message' in state ? state.message : undefined;
+  const retry = phase === 'denied' && source === 'rental' ? onAccessDenied
+    : phase === 'error' || (phase === 'empty' && source !== 'preview') ? () => setAttempt(value => value + 1) : undefined;
+  return <ReaderStatus phase={phase} message={message} dark={dark} onBack={onBack} onRetry={retry} />;
 }

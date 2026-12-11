@@ -1,3 +1,5 @@
+import { getLibraryTheme } from './libraryTheme';
+import { CosmicBackground } from './CosmicBackground';
 import { CANDIDATE_API_URLS } from './apiService';
 import React, { useEffect, useState } from 'react';
 import {
@@ -35,6 +37,7 @@ export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuP
   const [isLoading, setIsLoading] = useState<boolean>(true);
   
   const styles = getStyles(isDarkMode);
+  const colors = getLibraryTheme(isDarkMode);
 
   useEffect(() => {
     let isMounted = true;
@@ -135,17 +138,18 @@ export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuP
   return (
     <SafeAreaView edges={['top']} style={styles.container}>
       <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
+      <CosmicBackground visible={isDarkMode} />
       
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false} bounces={false}>
         <View style={styles.topBackground}>
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.searchContainer}>
-              <Ionicons name="search" size={18} color={isDarkMode ? '#ecf0f1' : '#fff'} style={{ marginRight: 8 }} />
+              <Ionicons name="search" size={18} color={colors.accent} style={{ marginRight: 8 }} />
               <TextInput 
                 style={styles.searchInput} 
                 placeholder="Tìm kiếm tác phẩm..." 
-                placeholderTextColor={isDarkMode ? "#aaa" : "#ccc"}
+                placeholderTextColor={colors.secondary}
                 onFocus={() => navigate('search')}
               />
             </View>
@@ -154,7 +158,7 @@ export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuP
               style={styles.darkModeToggle} 
               onPress={onToggleDarkMode}
             >
-              <Ionicons name={isDarkMode ? "moon" : "sunny"} size={22} color={isDarkMode ? "#f1c40f" : "#1a1a1a"} />
+              <Ionicons name={isDarkMode ? "moon" : "sunny"} size={22} color={colors.accent} />
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.avatarBtn} onPress={() => navigate('profile')}>
@@ -199,9 +203,9 @@ export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuP
 
         {/* Khuyến Khích Đọc */}
         <View style={styles.section}>
-          <View style={[styles.sectionTitleBox, { backgroundColor: isDarkMode ? '#30336b' : '#ff9ff3' }]}>
-            <Ionicons name="sparkles" size={18} color={isDarkMode ? '#dff9fb' : '#1a1a1a'} style={{marginRight: 6}} />
-            <Text style={[styles.sectionTitleText, { color: isDarkMode ? '#dff9fb' : '#1a1a1a' }]}>Khuyến Khích Đọc</Text>
+          <View style={[styles.sectionTitleBox, { backgroundColor: colors.inset }]}>
+            <Ionicons name="sparkles" size={18} color={colors.text} style={{marginRight: 6}} />
+            <Text style={[styles.sectionTitleText, { color: colors.text }]}>Khuyến Khích Đọc</Text>
           </View>
           {isLoading ? (
             <ActivityIndicator size="small" color="#5a8b82" style={{ padding: 20 }} />
@@ -216,9 +220,9 @@ export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuP
 
         {/* Mới Cập Nhật */}
         <View style={styles.section}>
-          <View style={[styles.sectionTitleBox, { backgroundColor: isDarkMode ? '#130f40' : '#1dd1a1' }]}>
-            <Ionicons name="flash" size={18} color={isDarkMode ? '#dff9fb' : '#1a1a1a'} style={{marginRight: 6}} />
-            <Text style={[styles.sectionTitleText, { color: isDarkMode ? '#dff9fb' : '#1a1a1a' }]}>Mới Cập Nhật</Text>
+          <View style={[styles.sectionTitleBox, { backgroundColor: colors.accentTint }]}>
+            <Ionicons name="flash" size={18} color={colors.text} style={{marginRight: 6}} />
+            <Text style={[styles.sectionTitleText, { color: colors.text }]}>Mới Cập Nhật</Text>
           </View>
           {books.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollList}>
@@ -230,9 +234,9 @@ export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuP
         {/* Bảng Xếp Hạng */}
         {books.length > 0 && (
           <View style={styles.section}>
-            <View style={[styles.sectionTitleBox, { backgroundColor: isDarkMode ? '#535c68' : '#ffde59' }]}>
-              <Ionicons name="podium" size={18} color={isDarkMode ? '#dff9fb' : '#1a1a1a'} style={{marginRight: 6}} />
-              <Text style={[styles.sectionTitleText, { color: isDarkMode ? '#dff9fb' : '#1a1a1a' }]}>Bảng Xếp Hạng</Text>
+            <View style={[styles.sectionTitleBox, { backgroundColor: colors.warningTint }]}>
+              <Ionicons name="podium" size={18} color={colors.text} style={{marginRight: 6}} />
+              <Text style={[styles.sectionTitleText, { color: colors.text }]}>Bảng Xếp Hạng</Text>
             </View>
             
             <ScrollView 
@@ -273,18 +277,16 @@ export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuP
 }
 
 const getStyles = (isDark: boolean) => {
-  const bgMain = isDark ? '#1e272e' : '#fff';
-  const textMain = isDark ? '#ecf0f1' : '#1a1a1a';
-  const textSub = isDark ? '#b2bec3' : '#666';
-  const cardBg = isDark ? '#2d3436' : '#fff';
+  const colors = getLibraryTheme(isDark);
+  const { page: bgMain, text: textMain, secondary: textSub, surface: cardBg } = colors;
 
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: bgMain },
-    scrollView: { flex: 1, backgroundColor: bgMain },
+    scrollView: { flex: 1, zIndex: 1 },
     emptyText: { textAlign: 'center', padding: 20, color: textSub },
     
     topBackground: {
-      backgroundColor: isDark ? '#2c3e50' : '#5a8b82',
+      backgroundColor: colors.accentFill,
       borderBottomLeftRadius: 30,
       borderBottomRightRadius: 30,
       paddingTop: 15,
@@ -301,17 +303,17 @@ const getStyles = (isDark: boolean) => {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: isDark ? '#34495e' : 'rgba(255, 255, 255, 0.25)',
+      backgroundColor: colors.accentTint,
       borderRadius: 12,
       paddingHorizontal: 12,
       height: 42,
       marginRight: 10,
     },
-    searchInput: { flex: 1, fontSize: 14, color: isDark ? '#ecf0f1' : '#fff' },
+    searchInput: { flex: 1, fontSize: 14, color: colors.text },
     darkModeToggle: {
       width: 42,
       height: 42,
-      backgroundColor: isDark ? '#34495e' : '#fff',
+      backgroundColor: colors.surface,
       borderRadius: 12,
       justifyContent: 'center',
       alignItems: 'center',
@@ -331,7 +333,7 @@ const getStyles = (isDark: boolean) => {
     bannerCard: {
       width: 300,
       height: 150,
-      backgroundColor: isDark ? '#2d3436' : '#ccc',
+      backgroundColor: colors.inset,
       borderRadius: 15,
       overflow: 'hidden',
       marginRight: 15,
@@ -364,7 +366,7 @@ const getStyles = (isDark: boolean) => {
 
     novelCard: { marginRight: 15 },
     novelCover: {
-      backgroundColor: isDark ? '#353b48' : '#eee',
+      backgroundColor: colors.inset,
       borderRadius: 10,
       marginBottom: 8,
       justifyContent: 'center',
@@ -393,7 +395,7 @@ const getStyles = (isDark: boolean) => {
     rankCover: {
       width: 40,
       height: 50,
-      backgroundColor: isDark ? '#353b48' : '#ddd',
+      backgroundColor: colors.border,
       borderRadius: 6,
       justifyContent: 'center',
       alignItems: 'center',

@@ -2,9 +2,8 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import axios from "axios";
 import * as Clipboard from "expo-clipboard";
-import * as Font from "expo-font";
 import { StatusBar as ExpoStatusBar } from "expo-status-bar";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -13,6 +12,7 @@ import {
   BackHandler,
   Image,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   Share,
@@ -21,10 +21,16 @@ import {
   TouchableOpacity,
   useWindowDimensions,
   View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { API_BASE_URL, CANDIDATE_API_URLS as CANDIDATE_URLS } from './apiService';
 import { getBookCoverSource } from "./bookCovers";
+import { BookPreviewPopup, DarkModeBackgroundEffects } from "./trangchu";
+import { mapHomeBook, type HomeBookItem } from "./home/homeData";
 import ComboOfferRow from './ComboOfferRow';
 import type { CommercePolicy } from './commercePolicy';
 import { useAppNavigation, useAutoHideFooter } from "./navigation";
@@ -35,15 +41,6 @@ import {
 } from "./rentalService";
 import ScallopDiscountBadge from "./ScallopDiscountBadge";
 import { useMissionVisit } from './useMissionTracking';
-
-// ==============================================================
-// TYPOGRAPHY SYSTEM
-// ==============================================================
-const FONTS = {
-  jakarta: "Plus Jakarta Sans",
-  inter: "Inter",
-  roboto: "Roboto",
-} as const;
 
 // ==============================================================
 // API CONFIG — Fallback đa IP mạng LAN & localhost
@@ -189,7 +186,6 @@ const sectionHeaderStyles = StyleSheet.create({
     justifyContent: "center",
   },
   label: {
-    fontFamily: FONTS.jakarta,
     fontSize: 16,
     fontWeight: "800",
     letterSpacing: -0.2,
@@ -199,12 +195,46 @@ const sectionHeaderStyles = StyleSheet.create({
 // ==============================================================
 // MAIN OFFERS SCREEN
 // ==============================================================
+function getComboBooks(combo: BookOffer | null, realBooks: RealBook[]) {
+  if (!combo) return [];
+  const details: any[] = Array.isArray(combo.bookDetails) ? combo.bookDetails : [];
+  const bookIds: string[] = Array.isArray(combo.bookIds) ? combo.bookIds : [];
+  const books: string[] = Array.isArray(combo.books) ? combo.books : [];
+
+  const maxLen = Math.max(details.length, bookIds.length, books.length);
+  const result: any[] = [];
+
+  for (let i = 0; i < maxLen; i++) {
+    const detail = details[i] || {};
+    const bId = bookIds[i] || detail.book_id;
+    const bName = books[i] || detail.bookName || detail.title;
+
+    const matched = realBooks.find((b: any) => {
+      const matchId = bId && String(b.book_id).trim().toUpperCase() === String(bId).trim().toUpperCase();
+      const matchName = bName && String(b.bookName || (b as any).title || "").trim().toLowerCase() === String(bName).trim().toLowerCase();
+      return matchId || matchName;
+    });
+
+    result.push({
+      book_id: bId || matched?.book_id || `combo-b-${i}`,
+      bookName: bName || matched?.bookName || (matched as any)?.title || detail.bookName || `Sách #${i + 1}`,
+      author: detail.author || matched?.author || "HALM BOOK",
+      img_url: detail.img_url || matched?.img_url || null,
+      rent_price: detail.rent_price || matched?.rent_price || null,
+      category_name: detail.category_name || matched?.category_name || null,
+      description: detail.description || matched?.description || null,
+      ...matched,
+    });
+  }
+  return result;
+}
+
 export default function OffersScreen() {
   const { navigate, isDarkMode, isLoggedIn, showLoginAlert, lang } =
     useAppNavigation();
   const { onScroll: handleFooterScroll, showFooter } = useAutoHideFooter();
   const insets = useSafeAreaInsets();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const bookCardWidth = 175;
   const voucherCardWidth = Math.min(Math.round(windowWidth * 0.76), 280);
 
@@ -213,11 +243,13 @@ export default function OffersScreen() {
   const posterHeight = Math.round(posterWidth * 1.48);
   const posterSpacing = 14;
   const posterItemSize = posterWidth + posterSpacing;
-  const posterSideSpacer = Math.max(0, (windowWidth - posterWidth) / 2);
+  const [panelWidth, setPanelWidth] = useState(windowWidth - insets.left - insets.right);
+  const posterSideSpacer = Math.max(0, (panelWidth - posterWidth) / 2);
 
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const scrollX = useRef(new Animated.Value(0)).current;
   const [activeDot, setActiveDot] = useState(0);
+  const [previewBook, setPreviewBook] = useState<HomeBookItem | null>(null);
   const hasInitializedOffset = useRef(false);
 
   // State: Số dư khoai
@@ -261,25 +293,6 @@ export default function OffersScreen() {
   useEffect(() => {
     showFooter();
   }, [showFooter]);
-
-  // Load Typography Fonts
-  useEffect(() => {
-    const loadTypographyFonts = async () => {
-      try {
-        await Font.loadAsync({
-          "Plus Jakarta Sans":
-            "https://fonts.gstatic.com/s/plusjakartasans/v8/L0xTDF4xlVMF-BfR8bXMIjhGq3-cXbKDO1w.ttf",
-          Inter:
-            "https://fonts.gstatic.com/s/inter/v18/UcCO3FwrK3iLTeHuS_nVMrMxCp50SjIw2boKoduKmMEVuLyfAZ9hjp-Ek-_EeA.ttf",
-          Roboto:
-            "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Mu4mxP.ttf",
-        });
-      } catch {
-        // Fallback an toàn
-      }
-    };
-    loadTypographyFonts();
-  }, []);
 
   // Load Khoai balance từ ví live
   useEffect(() => {
@@ -477,28 +490,29 @@ export default function OffersScreen() {
 
   // System Colors
   const isDark = isDarkMode;
-  const potatoColor = isDark ? "#FB923C" : "#EA580C";
-  const potatoGold = isDark ? "#FBBF24" : "#D97706";
-  const promoBookColor = isDark ? "#FB7185" : "#E11D48";
-  const bannerPink = isDark ? "#F472B6" : "#EC4899";
+  const darkAccent = "#E5A93C";
+  const potatoColor = isDark ? darkAccent : "#80583D";
+  const voucherAccent = isDark ? darkAccent : "#974B46";
+  const promoBookColor = isDark ? darkAccent : "#35695F";
+  const bannerAccent = isDark ? darkAccent : "#306D80";
 
   const colors = {
-    screenBg: isDark ? "#101319" : "#FFFFFF",
+    screenBg: isDark ? "#171E25" : "#F1F6F7",
     cardBg: isDark ? "#1A1E26" : "#FFFFFF",
-    cardBorder: isDark ? "#282E3B" : "#E2E8F0",
-    textPrimary: isDark ? "#F8FAFC" : "#0F172A",
-    textSecondary: isDark ? "#94A3B8" : "#64748B",
+    cardBorder: isDark ? "#282E3B" : "#D4E1E4",
+    textPrimary: isDark ? "#F7F5F0" : "#242321",
+    textSecondary: isDark ? "#A39F99" : "#85817A",
     accent: promoBookColor,
-    accentLight: isDark ? "rgba(251, 113, 133, 0.15)" : "rgba(225, 29, 72, 0.1)",
-    accentText: "#FFFFFF",
-    gold: potatoGold,
-    goldLight: isDark ? "rgba(251, 191, 36, 0.15)" : "rgba(217, 119, 6, 0.1)",
-    chipBg: isDark ? "#232A38" : "#F8FAFC",
-    discountBadgeBg: isDark ? "#BE123C" : "#E11D48",
+    accentLight: isDark ? "rgba(229, 169, 60, 0.15)" : "rgba(75, 129, 118, 0.1)",
+    accentText: isDark ? "#181716" : "#FFFFFF",
+
+    voucherTint: isDark ? "rgba(229, 169, 60, 0.15)" : "rgba(151, 75, 70, 0.1)",
+    chipBg: isDark ? "#232A38" : "#E3EEF0",
+    discountBadgeBg: isDark ? darkAccent : "#35695F",
     potatoColor,
-    potatoGold,
+    voucherAccent,
     promoBookColor,
-    bannerPink,
+    bannerAccent,
   };
 
   const showToast = (title: string, message: string) => {
@@ -924,7 +938,7 @@ export default function OffersScreen() {
   useEffect(() => {
     if (isMultiBanner) {
       const initialX = startIndex * posterItemSize;
-      (scrollRef.current as any)?.scrollTo({ x: initialX, animated: false });
+      scrollRef.current?.scrollTo({ x: initialX, animated: false });
       scrollX.setValue(initialX);
     }
   }, [isMultiBanner, startIndex, posterItemSize]);
@@ -946,10 +960,11 @@ export default function OffersScreen() {
     };
   }, [posterItemSize, promoCount, isMultiBanner]);
 
-  const handleFanLayout = () => {
+  const handleFanLayout = (event: LayoutChangeEvent) => {
+    setPanelWidth(event.nativeEvent.layout.width);
     if (!hasInitializedOffset.current && isMultiBanner) {
       hasInitializedOffset.current = true;
-      (scrollRef.current as any)?.scrollTo({
+      scrollRef.current?.scrollTo({
         x: startIndex * posterItemSize,
         animated: false,
       });
@@ -957,9 +972,9 @@ export default function OffersScreen() {
     }
   };
 
-  const handleMomentumScrollEnd = (e: any) => {
+  const handleMomentumScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (!isMultiBanner) return;
-    const currentX = e.nativeEvent?.contentOffset?.x ?? 0;
+    const currentX = e.nativeEvent.contentOffset.x;
     const rawIdx = Math.round(currentX / posterItemSize);
     const realIdx = ((rawIdx % promoCount) + promoCount) % promoCount;
 
@@ -969,23 +984,11 @@ export default function OffersScreen() {
     if (rawIdx < lowerBound || rawIdx >= upperBound) {
       const targetIdx = startIndex + realIdx;
       const targetX = targetIdx * posterItemSize;
-      (scrollRef.current as any)?.scrollTo({ x: targetX, animated: false });
+      scrollRef.current?.scrollTo({ x: targetX, animated: false });
       scrollX.setValue(targetX);
     }
   };
 
-  const goToPoster = (targetRealIdx: number) => {
-    if (promoCount === 0) return;
-    const currentVal = (scrollX as any)._value ?? startIndex * posterItemSize;
-    const currentRaw = Math.round(currentVal / posterItemSize);
-    const currentReal = ((currentRaw % promoCount) + promoCount) % promoCount;
-    let diff = targetRealIdx - currentReal;
-    const half = Math.floor(promoCount / 2);
-    if (diff > half) diff -= promoCount;
-    if (diff < -half) diff += promoCount;
-    const targetX = (currentRaw + diff) * posterItemSize;
-    (scrollRef.current as any)?.scrollTo({ x: targetX, animated: true });
-  };
 
   const handleOpenBookModal = (book: any) => {
     // Nếu là combo sách: Mở màn hình/modal chi tiết combo
@@ -1046,40 +1049,7 @@ export default function OffersScreen() {
     }
   };
 
-  // Danh sách các cuốn sách nằm trong Combo được chọn
-  const selectedComboBooks = useMemo(() => {
-    if (!selectedCombo) return [];
-    const details: any[] = Array.isArray(selectedCombo.bookDetails) ? selectedCombo.bookDetails : [];
-    const bookIds: string[] = Array.isArray(selectedCombo.bookIds) ? selectedCombo.bookIds : [];
-    const books: string[] = Array.isArray(selectedCombo.books) ? selectedCombo.books : [];
-
-    const maxLen = Math.max(details.length, bookIds.length, books.length);
-    const result: any[] = [];
-
-    for (let i = 0; i < maxLen; i++) {
-      const detail = details[i] || {};
-      const bId = bookIds[i] || detail.book_id;
-      const bName = books[i] || detail.bookName || detail.title;
-
-      const matched = realBooks.find((b: any) => {
-        const matchId = bId && String(b.book_id).trim().toUpperCase() === String(bId).trim().toUpperCase();
-        const matchName = bName && String(b.bookName || (b as any).title || "").trim().toLowerCase() === String(bName).trim().toLowerCase();
-        return matchId || matchName;
-      });
-
-      result.push({
-        book_id: bId || matched?.book_id || `combo-b-${i}`,
-        bookName: bName || matched?.bookName || (matched as any)?.title || detail.bookName || `Sách #${i + 1}`,
-        author: detail.author || matched?.author || "HALM BOOK",
-        img_url: detail.img_url || matched?.img_url || null,
-        rent_price: detail.rent_price || matched?.rent_price || null,
-        category_name: detail.category_name || matched?.category_name || null,
-        description: detail.description || matched?.description || null,
-        ...matched,
-      });
-    }
-    return result;
-  }, [selectedCombo, realBooks]);
+  const selectedComboBooks = useMemo(() => getComboBooks(selectedCombo, realBooks), [selectedCombo, realBooks]);
 
   // Cuốn sách đang được chọn / nằm ở trung tâm của Carousel cánh quạt
   const activeBook = heroBannerBooks[activeDot] || heroBannerBooks[0] || null;
@@ -1114,7 +1084,6 @@ export default function OffersScreen() {
   // 1. RENDER GÓI NẠP KHOAI ƯU ĐÃI (HÀNG DỌC TINH GỌN)
   // ==============================================================
   const renderPotatoVerticalCard = (item: PotatoPackageItem, index: number) => {
-    const totalPotatoes = item.potatoAmount + (item.bonusPotato || 0);
     const priceFormatted = (item.priceVnd || 0).toLocaleString("vi-VN") + " đ";
 
     return (
@@ -1135,8 +1104,8 @@ export default function OffersScreen() {
               {item.packageName}
             </Text>
             {item.badgeTag ? (
-              <View style={[styles.potatoBadge, { backgroundColor: colors.goldLight }]}>
-                <Text style={[styles.potatoBadgeText, { color: colors.gold }]}>
+              <View style={[styles.potatoBadge, { backgroundColor: colors.voucherTint }]}>
+                <Text style={[styles.potatoBadgeText, { color: colors.voucherAccent }]}>
                   {item.badgeTag}
                 </Text>
               </View>
@@ -1146,20 +1115,10 @@ export default function OffersScreen() {
           <View style={styles.potatoAmountRow}>
             <Text style={styles.potatoEmoji}>🥔</Text>
             <Text style={[styles.potatoAmountNum, { color: colors.textPrimary }]}>
-              {totalPotatoes.toLocaleString("vi-VN")}
+              {item.potatoAmount.toLocaleString("vi-VN")}{" "}
+              <Text style={[styles.potatoUnit, { color: colors.voucherAccent }]}>Khoai{item.bonusPotato > 0 ? ` + ${item.bonusPotato.toLocaleString("vi-VN")}` : ""}</Text>
             </Text>
-            <Text style={[styles.potatoUnit, { color: colors.potatoGold }]}>Khoai</Text>
           </View>
-
-          {item.bonusPotato > 0 ? (
-            <Text style={[styles.potatoBonusTag, { color: colors.potatoColor }]}>
-              +{item.bonusPotato} Khoai thưởng (Gốc {item.potatoAmount.toLocaleString("vi-VN")})
-            </Text>
-          ) : (
-            <Text style={[styles.potatoBonusTag, { color: colors.textSecondary }]}>
-              Mệnh giá nạp cơ bản
-            </Text>
-          )}
         </View>
 
         {/* Cột phải: Giá tiền & Nút Nạp ngay */}
@@ -1172,7 +1131,7 @@ export default function OffersScreen() {
             onPress={() => navigate("payment")}
             activeOpacity={0.8}
           >
-            <Text style={[styles.potatoBtnText, { color: "#FFFFFF" }]}>
+            <Text style={[styles.potatoBtnText, { color: colors.accentText }]}>
               Nạp ngay
             </Text>
           </TouchableOpacity>
@@ -1219,8 +1178,8 @@ export default function OffersScreen() {
               styles.voucherBannerBox,
               {
                 backgroundColor: isDark
-                  ? "rgba(251, 191, 36, 0.12)"
-                  : "rgba(217, 119, 6, 0.08)",
+                  ? "rgba(229, 169, 60, 0.12)"
+                  : "rgba(151, 75, 70, 0.08)",
               },
             ]}
           >
@@ -1229,22 +1188,22 @@ export default function OffersScreen() {
                 styles.voucherIconCircle,
                 {
                   backgroundColor: isDark
-                    ? "rgba(251, 191, 36, 0.22)"
-                    : "rgba(217, 119, 6, 0.15)",
+                    ? "rgba(229, 169, 60, 0.22)"
+                    : "rgba(151, 75, 70, 0.15)",
                 },
               ]}
             >
               <MaterialCommunityIcons
                 name="ticket-percent"
                 size={28}
-                color={colors.gold}
+                color={colors.voucherAccent}
               />
             </View>
             {item.tag ? (
               <View
                 style={[
                   styles.voucherTagBadge,
-                  { backgroundColor: colors.gold },
+                  { backgroundColor: colors.voucherAccent },
                 ]}
               >
                 <Text style={styles.voucherTagBadgeText}>{item.tag}</Text>
@@ -1319,10 +1278,10 @@ export default function OffersScreen() {
               <MaterialCommunityIcons
                 name="tag"
                 size={12}
-                color={colors.gold}
+                color={colors.voucherAccent}
                 style={{ marginRight: 4 }}
               />
-              <Text style={[styles.voucherCodeText, { color: colors.gold }]}>
+              <Text style={[styles.voucherCodeText, { color: colors.voucherAccent }]}>
                 {item.code}
               </Text>
             </View>
@@ -1335,7 +1294,7 @@ export default function OffersScreen() {
                 {item.costPotato}
               </Text>
               <Text
-                style={[styles.voucherCostLabel, { color: colors.gold }]}
+                style={[styles.voucherCostLabel, { color: colors.voucherAccent }]}
               >
                 Khoai
               </Text>
@@ -1353,7 +1312,7 @@ export default function OffersScreen() {
             <MaterialCommunityIcons
               name="content-copy"
               size={14}
-              color="#FFFFFF"
+              color={colors.accentText}
               style={{ marginRight: 5 }}
             />
             <Text style={styles.voucherActionBtnText}>
@@ -1373,7 +1332,10 @@ export default function OffersScreen() {
     const originalPrice = book.original_price ?? Math.round(rentPrice * 1.3);
     const discountPct = book.discount_percent ?? 20;
     const coverSource = getBookCoverSource(book.book_id, book.img_url || undefined);
-    const isCombo = book.kind === "COMBO" || !!book.rawOffer;
+    const isCombo = book.kind === "COMBO";
+    const members = isCombo ? getComboBooks(book.rawOffer, realBooks) : [];
+    const columns = Math.min(3, members.length);
+    const rows = columns ? Math.ceil(members.length / columns) : 0;
 
     return (
       <TouchableOpacity
@@ -1382,7 +1344,7 @@ export default function OffersScreen() {
           styles.bookCard,
           isCombo && styles.comboCardFullFrame,
           {
-            width: bookCardWidth,
+            width: isCombo ? Math.min(windowWidth - 32, 330) : bookCardWidth,
             backgroundColor: colors.cardBg,
             borderColor: colors.cardBorder,
           },
@@ -1390,19 +1352,40 @@ export default function OffersScreen() {
         onPress={() => handleOpenBookModal(book)}
         activeOpacity={0.85}
       >
-        <View style={[styles.bookCoverFrame, isCombo && styles.comboCoverFrameFull]}>
-          <View style={[styles.bookCoverImgWrap, isCombo && styles.comboCoverImgWrapFull]}>
-            {coverSource ? (
-              <Image source={coverSource} style={styles.bookCoverImg} resizeMode="cover" />
-            ) : (
-              <View style={[styles.bookCoverPlaceholder, { backgroundColor: colors.chipBg }]}>
-                <MaterialCommunityIcons name={isCombo ? "bookshelf" : "book-open-variant"} size={26} color={colors.textSecondary} />
-              </View>
-            )}
-          </View>
+        <View style={[styles.bookCoverFrame, isCombo && styles.comboCoverFrameFull, rows > 0 && { height: rows * 176 }]}>
+          {rows > 0 ? (
+            <View style={styles.comboCoverImgWrapFull}>
+              {Array.from({ length: rows }, (_, row) => (
+                <View key={row} style={styles.comboCoverRow}>
+                  {members.slice(row * columns, (row + 1) * columns).map((member, i) => {
+                    const source = getBookCoverSource(member.book_id, member.img_url);
+                    return (
+                      <View key={i} style={[styles.comboCoverCell, { backgroundColor: colors.chipBg }]}>
+                        {source ? <Image source={source} style={styles.comboMemberImage} resizeMode="contain" /> : (
+                          <MaterialCommunityIcons name="book-outline" size={24} color={colors.textSecondary} />
+                        )}
+                        <Text numberOfLines={2} style={[styles.comboMemberTitle, { color: colors.textPrimary }]}>{member.bookName}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
+          ) : (
+            <View style={[styles.bookCoverImgWrap, isCombo && styles.comboCoverImgWrapFull]}>
+              {coverSource ? (
+                <Image source={coverSource} style={styles.bookCoverImg} resizeMode="cover" />
+              ) : (
+                <View style={[styles.bookCoverPlaceholder, { backgroundColor: colors.chipBg }]}>
+                  <MaterialCommunityIcons name={isCombo ? "bookshelf" : "book-open-variant"} size={26} color={colors.textSecondary} />
+                </View>
+              )}
+            </View>
+          )}
 
           {/* Badge giảm giá hoa thị ngay đầu góc cuốn sách */}
           <ScallopDiscountBadge
+            fillColor={isDark ? darkAccent : undefined}
             percent={discountPct}
             size={40}
             style={styles.bookDiscountBadge}
@@ -1421,14 +1404,14 @@ export default function OffersScreen() {
           <View style={styles.bookFooterRow}>
             <View style={styles.bookPriceWrap}>
               <Text style={[styles.bookOldPrice, { color: colors.textSecondary }]}>
-                {book.couponOnly ? "" : originalPrice + " 🥔"}
+                {book.couponOnly ? "" : originalPrice}
               </Text>
               <Text style={[styles.bookPrice, { color: colors.promoBookColor }]}>
                 {book.priceLabel || rentPrice + " 🥔"}
               </Text>
             </View>
             <View style={[styles.bookRentBtn, { backgroundColor: colors.promoBookColor }]}>
-              <Text style={[styles.bookRentBtnText, { color: "#FFFFFF" }]}>
+              <Text style={[styles.bookRentBtnText, { color: colors.accentText }]}>
                 {isCombo ? "Mua ngay" : "Thuê"}
               </Text>
             </View>
@@ -1441,6 +1424,10 @@ export default function OffersScreen() {
   // ==============================================================
   // NẾU ĐANG CHỌN XEM COMBO SÁCH -> HIỂN THỊ MÀN HÌNH RIÊNG CÓ NÚT THOÁT RA
   // ==============================================================
+  const nightSky = isDark && (
+    <DarkModeBackgroundEffects visible={isDark} screenWidth={windowWidth} screenHeight={windowHeight} />
+  );
+
   if (selectedCombo) {
     const comboImg = selectedCombo.img || selectedCombo.img_url || selectedCombo.bookDetails?.[0]?.img_url;
     const comboCoverSource = getBookCoverSource(undefined, comboImg);
@@ -1449,21 +1436,20 @@ export default function OffersScreen() {
     const comboDesc = selectedCombo.desc || selectedCombo.description;
     const bookCount = selectedComboBooks.length;
     const posterCardSize = Math.min(Math.round(windowWidth * 0.72), 276);
-    const displayComboPrice =
-      rentPrice > 0 && rentPrice !== 99 ? `${rentPrice} 🥔` : "14 🥔";
 
     return (
       <View
         style={[
           styles.container,
           {
-            backgroundColor: "#FFFFFF",
+            backgroundColor: colors.screenBg,
             paddingLeft: insets.left,
             paddingRight: insets.right,
           },
         ]}
       >
-        <ExpoStatusBar style="dark" />
+        <ExpoStatusBar style={isDark ? "light" : "dark"} />
+        {nightSky}
 
         <ScrollView
           showsVerticalScrollIndicator={false}
@@ -1475,7 +1461,7 @@ export default function OffersScreen() {
           <View
             style={[
               styles.comboShotHeroWrap,
-              { paddingTop: insets.top + 10 },
+              { paddingTop: insets.top + 10, backgroundColor: "transparent" },
             ]}
           >
             {/* ẢNH NỀN COMBO MỜ PHÍA SAU KHUNG VUÔNG + FADE MƯỢT VỀ TRẮNG TRƯỚC PHẦN CHỮ */}
@@ -1493,9 +1479,9 @@ export default function OffersScreen() {
                   resizeMode="cover"
                 />
               )}
-              <View style={styles.comboShotFadeStep1} />
-              <View style={styles.comboShotFadeStep2} />
-              <View style={styles.comboShotFadeStep3} />
+              <View style={[styles.comboShotFadeStep1, { backgroundColor: colors.screenBg + "6B" }]} />
+              <View style={[styles.comboShotFadeStep2, { backgroundColor: colors.screenBg + "C7" }]} />
+              <View style={[styles.comboShotFadeStep3, { backgroundColor: colors.screenBg + "FF" }]} />
             </View>
 
             {/* HÀNG NÚT TRÊN CÙNG: CHỈ CÒN NÚT MŨI TÊN QUAY LẠI (ĐÃ BỎ ICON CHIA SẺ) */}
@@ -1526,7 +1512,7 @@ export default function OffersScreen() {
                   />
                 ) : (
                   <View style={styles.comboShotPosterFallback}>
-                    <MaterialCommunityIcons name="bookshelf" size={64} color="#E11D48" />
+                    <MaterialCommunityIcons name="bookshelf" size={64} color="#35695F" />
                   </View>
                 )}
               </View>
@@ -1534,25 +1520,28 @@ export default function OffersScreen() {
           </View>
 
           {/* KHU VỰC TIÊU ĐỀ, GIÁ KHOAI & NÚT MUA TRÊN NỀN TRẮNG SẠCH SẼ */}
-          <View style={styles.comboShotInfoSection}>
+          <View style={[styles.comboShotInfoSection, { backgroundColor: 'transparent' }]}>
             {/* 2. TÊN COMBO CĂN GIỮA */}
-            <Text style={styles.comboShotTitle} numberOfLines={2}>
+            <Text style={[styles.comboShotTitle, { color: colors.textPrimary }]} numberOfLines={2}>
               {comboTitle}
             </Text>
 
             {comboDesc ? (
-              <Text style={styles.comboShotDesc} numberOfLines={2}>
+              <Text style={[styles.comboShotDesc, { color: colors.textSecondary }]} numberOfLines={2}>
                 {comboDesc}
               </Text>
             ) : null}
 
             {/* 3. DÒNG THÔNG TIN: SỐ LƯỢNG SÁCH BÊN TRÁI - GIÁ KHOAI BÊN PHẢI */}
             <View style={styles.comboShotMetaRow}>
-              <Text style={styles.comboShotCountText}>
+              <Text style={[styles.comboShotCountText, { color: colors.textSecondary }]}>
                 Số lượng sách: {bookCount}
               </Text>
-              <Text style={styles.comboShotPriceText}>
-                {displayComboPrice}
+              <Text style={[styles.comboShotPriceText, { color: colors.accent }]}>
+                {selectedCombo.originalPotato > rentPrice && (
+                  <Text style={[styles.bookOldPrice, { color: colors.textSecondary }]}>{selectedCombo.originalPotato}</Text>
+                )}
+                {selectedCombo.originalPotato > rentPrice ? "  " : ""}{rentPrice} 🥔
               </Text>
             </View>
 
@@ -1560,6 +1549,7 @@ export default function OffersScreen() {
             <TouchableOpacity
               style={[
                 styles.comboShotBuyBtn,
+                { backgroundColor: colors.bannerAccent },
                 { opacity: isSubmittingCombo ? 0.75 : 1 },
               ]}
               onPress={() => handleBuyCombo(selectedCombo)}
@@ -1567,9 +1557,9 @@ export default function OffersScreen() {
               activeOpacity={0.85}
             >
               {isSubmittingCombo ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={colors.accentText} />
               ) : (
-                <Text style={styles.comboShotBuyBtnText}>
+                <Text style={[styles.comboShotBuyBtnText, { color: colors.accentText }]}>
                   MUA NGAY COMBO
                 </Text>
               )}
@@ -1577,10 +1567,10 @@ export default function OffersScreen() {
           </View>
 
           {/* KHU VỰC PHÍA DƯỚI: DANH SÁCH SÁCH TRONG COMBO TRÊN NỀN TRẮNG */}
-          <View style={styles.comboShotListSection}>
+          <View style={[styles.comboShotListSection, { backgroundColor: 'transparent' }]}>
             <View style={styles.comboShotListHeader}>
               <Ionicons name="checkmark-circle" size={19} color="#16C784" />
-              <Text style={styles.comboShotListHeaderTitle}>
+              <Text style={[styles.comboShotListHeaderTitle, { color: colors.textPrimary }]}>
                 Combo bao gồm ({bookCount} cuốn):
               </Text>
             </View>
@@ -1591,7 +1581,7 @@ export default function OffersScreen() {
                 return (
                   <TouchableOpacity
                     key={bookItem.book_id || idx}
-                    style={styles.comboShotBookCard}
+                    style={[styles.comboShotBookCard, { backgroundColor: colors.cardBg, borderColor: colors.cardBorder }]}
                     activeOpacity={0.82}
                     onPress={() => {
                       setSelectedCombo(null);
@@ -1613,15 +1603,15 @@ export default function OffersScreen() {
                     </View>
 
                     <View style={styles.comboShotBookInfo}>
-                      <Text style={styles.comboShotBookTitle} numberOfLines={2}>
+                      <Text style={[styles.comboShotBookTitle, { color: colors.textPrimary }]} numberOfLines={2}>
                         {bookItem.bookName}
                       </Text>
-                      <Text style={styles.comboShotBookAuthor} numberOfLines={1}>
+                      <Text style={[styles.comboShotBookAuthor, { color: colors.textSecondary }]} numberOfLines={1}>
                         {bookItem.author || "HALM BOOK"}
                       </Text>
                       {bookItem.category_name ? (
-                        <View style={styles.comboShotBookCatBadge}>
-                          <Text style={styles.comboShotBookCatText}>
+                        <View style={[styles.comboShotBookCatBadge, !isDark && { backgroundColor: colors.chipBg }]}>
+                          <Text style={[styles.comboShotBookCatText, !isDark && { color: colors.textPrimary }]}>
                             {bookItem.category_name}
                           </Text>
                         </View>
@@ -1659,23 +1649,9 @@ export default function OffersScreen() {
       ]}
     >
       <ExpoStatusBar style={isDarkMode ? "light" : "dark"} />
+      {nightSky}
 
-      {/* ============================================================
-          HEADER BAR: Tiêu đề màn hình & dòng phụ Khuyến mãi sách hay
-          ============================================================ */}
-      <View
-        style={[
-          styles.headerBar,
-          {
-            backgroundColor: colors.screenBg,
-            paddingTop: insets.top + 8,
-          },
-        ]}
-      >
-        <Text style={[styles.headerTitle, { color: colors.textPrimary }]} numberOfLines={1}>
-          {lang === "en" ? "Deals & Offers" : "Ưu đãi & khuyến mãi"}
-        </Text>
-      </View>
+      {previewBook && <BookPreviewPopup book={previewBook} onClose={() => setPreviewBook(null)} />}
 
       {/* Toast */}
       {toast.visible && (
@@ -1701,20 +1677,25 @@ export default function OffersScreen() {
       <ScrollView
         showsVerticalScrollIndicator={false}
         onScroll={handleFooterScroll}
+        style={{ marginTop: insets.top }}
         scrollEventThrottle={16}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={handleRefresh}
-            colors={[colors.gold, colors.potatoColor]}
-            tintColor={colors.gold}
+            colors={[colors.voucherAccent, colors.potatoColor]}
+            tintColor={colors.voucherAccent}
           />
         }
         contentContainerStyle={{
-          paddingTop: 8,
           paddingBottom: 110 + Math.max(insets.bottom, 16),
         }}
       >
+        <View style={styles.headerBar}>
+          <Text accessibilityRole="header" style={[styles.headerTitle, { color: colors.textPrimary }]}>
+            {lang === "en" ? "Offers & Promotions" : "Ưu đãi & Khuyến mãi"}
+          </Text>
+        </View>
         {/* ============================================================
             BANNER / CAROUSEL SÁCH ƯU ĐÃI DATABASE
             - Khi có đúng 1 sách: Hiển thị 1 thẻ sách duy nhất, không nhân bản lặp
@@ -1722,15 +1703,6 @@ export default function OffersScreen() {
             ============================================================ */}
         {heroBannerBooks.length > 0 && (
           <View style={styles.postersSectionWrap}>
-            {/* TIÊU ĐỀ NẰM TRÊN MẤY CUỐN SÁCH BANNER */}
-            <View style={styles.bannerSectionHeaderWrap}>
-              <Ionicons name="sparkles" size={18} color={isDark ? "#F472B6" : "#EC4899"} style={{ marginRight: 6 }} />
-              <Text style={[styles.bannerSectionTitle, { color: isDark ? "#F472B6" : "#EC4899" }]}>
-                Khuyến mãi sách hay
-              </Text>
-              <Ionicons name="sparkles" size={18} color={isDark ? "#F472B6" : "#EC4899"} style={{ marginLeft: 6 }} />
-            </View>
-
             {heroBannerBooks.length === 1 ? (
               // HIỂN THỊ ĐƠN LẺ KHI CHỈ CÓ 1 SÁCH
               (() => {
@@ -1744,7 +1716,9 @@ export default function OffersScreen() {
                   <View style={styles.singleBannerCardWrap}>
                     <TouchableOpacity
                       activeOpacity={0.9}
-                      onPress={() => handleOpenBookModal(singleBook)}
+                      onPress={() => setPreviewBook(mapHomeBook(singleBook, API_BASE_URL))}
+                      accessibilityRole="button"
+                      accessibilityLabel={singleBook.bookName}
                       style={[
                         styles.singlePosterCard,
                         {
@@ -1772,6 +1746,7 @@ export default function OffersScreen() {
 
                         {/* GÓC TRÊN BÊN PHẢI: ICON HOA THỊ GIẢM GIÁ */}
                         <ScallopDiscountBadge
+                          fillColor={isDark ? darkAccent : undefined}
                           percent={discountPct}
                           size={52}
                           style={styles.fanDiscountCornerBadge}
@@ -1781,14 +1756,6 @@ export default function OffersScreen() {
 
                     {/* THÔNG TIN CUỐN SÁCH DUY NHẤT */}
                     <View style={styles.activeBookInfoWrap}>
-                      {singleBook.promo_name ? (
-                        <View style={[styles.activePromoTag, { backgroundColor: colors.goldLight }]}>
-                          <MaterialCommunityIcons name="sale" size={11} color={colors.gold} />
-                          <Text style={[styles.activePromoTagText, { color: colors.gold }]}>
-                            {singleBook.promo_name}
-                          </Text>
-                        </View>
-                      ) : null}
 
                       {/* TÊN SÁCH NỔI BẬT */}
                       <Text
@@ -1811,30 +1778,25 @@ export default function OffersScreen() {
                       {/* GIÁ KHOAI VỚI GẠCH */}
                       <View style={styles.activePriceRow}>
                         <Text style={[styles.activeOldPrice, { color: colors.textSecondary }]}>
-                          {originalPrice} 🥔
+                          {originalPrice}
                         </Text>
-                        <Text style={[styles.activeNewPrice, { color: colors.bannerPink }]}>
+                        <Text style={[styles.activeNewPrice, { color: colors.bannerAccent }]}>
                           {rentPrice} 🥔
                         </Text>
-                        <View style={styles.activeDiscountPill}>
-                          <Text style={styles.activeDiscountPillText}>
-                            -{discountPct}%
-                          </Text>
-                        </View>
                       </View>
 
                       {/* NÚT THUÊ */}
                       <TouchableOpacity
-                        style={[styles.activeRentBtn, { backgroundColor: colors.bannerPink }]}
+                        style={[styles.activeRentBtn, { backgroundColor: colors.bannerAccent }]}
                         onPress={() => handleOpenBookModal(singleBook)}
                         activeOpacity={0.85}
                       >
                         <MaterialCommunityIcons
                           name="bookmark-check"
                           size={16}
-                          color="#FFFFFF"
+                          color={colors.accentText}
                         />
-                        <Text style={[styles.activeRentBtnText, { color: "#FFFFFF" }]}>
+                        <Text style={[styles.activeRentBtnText, { color: colors.accentText }]}>
                           Thuê ngay
                         </Text>
                       </TouchableOpacity>
@@ -1846,19 +1808,22 @@ export default function OffersScreen() {
               // HIỂN THỊ CAROUSEL CÁNH QUẠT KHI CÓ TỪ 2 SÁCH TRỞ LÊN
               <>
                 <Animated.ScrollView
-                  ref={scrollRef as any}
+                  ref={scrollRef}
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   snapToInterval={posterItemSize}
+                  disableIntervalMomentum
                   decelerationRate="fast"
                   snapToAlignment="start"
                   bounces={false}
                   scrollEventThrottle={16}
                   contentOffset={{ x: startIndex * posterItemSize, y: 0 }}
-                  style={{ overflow: "visible" }}
+                  style={Platform.OS === "web"
+                    ? ({ scrollSnapType: "x mandatory" } as ViewStyle)
+                    : { overflow: "visible" }}
                   contentContainerStyle={{
                     paddingHorizontal: posterSideSpacer,
-                    paddingTop: 32,
+                    paddingTop: 18,
                     paddingBottom: 22,
                   }}
                   onScroll={Animated.event(
@@ -1913,14 +1878,14 @@ export default function OffersScreen() {
                     return (
                       <View
                         key={book.loopKey}
-                        style={{
+                        style={[Platform.OS === "web" && ({ scrollSnapAlign: "center", scrollSnapStop: "always" } as ViewStyle), {
                           width: posterWidth,
-                          marginRight: posterSpacing,
+                          marginRight: index === loopBooks.length - 1 ? 0 : posterSpacing,
                           alignItems: "center",
                           justifyContent: "center",
                           paddingTop: 16,
                           overflow: "visible",
-                        }}
+                        }]}
                       >
                         <Animated.View
                           style={[
@@ -1938,7 +1903,18 @@ export default function OffersScreen() {
                             },
                           ]}
                         >
-                          <View style={styles.posterTouchable}>
+                          <TouchableOpacity
+                            style={styles.posterTouchable}
+                            accessibilityRole="button"
+                            accessibilityLabel={book.bookName}
+                            onPress={() => {
+                              if (book.originalIndex === activeDot) {
+                                setPreviewBook(mapHomeBook(book, API_BASE_URL));
+                              } else {
+                                scrollRef.current?.scrollTo({ x: index * posterItemSize, animated: true });
+                              }
+                            }}
+                          >
                             {/* Ảnh bìa cuốn sách bo tròn */}
                             <View style={styles.posterImageWrap}>
                               {coverSource ? (
@@ -1956,11 +1932,12 @@ export default function OffersScreen() {
 
                             {/* GÓC TRÊN BÊN PHẢI: ICON HOA THỊ GIẢM GIÁ NGAY ĐẦU GÓC */}
                             <ScallopDiscountBadge
+                              fillColor={isDark ? darkAccent : undefined}
                               percent={discountPct}
                               size={52}
                               style={styles.fanDiscountCornerBadge}
                             />
-                          </View>
+                          </TouchableOpacity>
                         </Animated.View>
                       </View>
                     );
@@ -1970,14 +1947,6 @@ export default function OffersScreen() {
                 {/* THÔNG TIN CUỐN SÁCH ĐANG ĐƯỢC CHỌN (HIỂN THỊ PHÍA DƯỚI THAY THẾ CHẤM TRÒN) */}
                 {activeBook && (
                   <View style={styles.activeBookInfoWrap}>
-                    {activeBook.promo_name ? (
-                      <View style={[styles.activePromoTag, { backgroundColor: colors.goldLight }]}>
-                        <MaterialCommunityIcons name="sale" size={11} color={colors.gold} />
-                        <Text style={[styles.activePromoTagText, { color: colors.gold }]}>
-                          {activeBook.promo_name}
-                        </Text>
-                      </View>
-                    ) : null}
 
                     {/* TÊN SÁCH NỔI BẬT */}
                     <Text
@@ -2000,30 +1969,25 @@ export default function OffersScreen() {
                     {/* GIÁ KHOAI VỚI GẠCH HIỂN THỊ TẠI CHỖ ƯU ĐÃI NÀY */}
                     <View style={styles.activePriceRow}>
                       <Text style={[styles.activeOldPrice, { color: colors.textSecondary }]}>
-                        {activeBook.original_price ?? 15} 🥔
+                        {activeBook.original_price ?? 15}
                       </Text>
-                      <Text style={[styles.activeNewPrice, { color: colors.bannerPink }]}>
+                      <Text style={[styles.activeNewPrice, { color: colors.bannerAccent }]}>
                         {activeBook.rent_price ?? 11} 🥔
                       </Text>
-                      <View style={styles.activeDiscountPill}>
-                        <Text style={styles.activeDiscountPillText}>
-                          -{activeBook.discount_percent ?? 20}%
-                        </Text>
-                      </View>
                     </View>
 
                     {/* NÚT THUÊ */}
                     <TouchableOpacity
-                      style={[styles.activeRentBtn, { backgroundColor: colors.bannerPink }]}
+                      style={[styles.activeRentBtn, { backgroundColor: colors.bannerAccent }]}
                       onPress={() => handleOpenBookModal(activeBook)}
                       activeOpacity={0.85}
                     >
                       <MaterialCommunityIcons
                         name="bookmark-check"
                         size={16}
-                        color="#FFFFFF"
+                        color={colors.accentText}
                       />
-                      <Text style={[styles.activeRentBtnText, { color: "#FFFFFF" }]}>
+                      <Text style={[styles.activeRentBtnText, { color: colors.accentText }]}>
                         Thuê ngay
                       </Text>
                     </TouchableOpacity>
@@ -2049,7 +2013,7 @@ export default function OffersScreen() {
             icon="wallet-giftcard"
             iconColor={colors.potatoColor}
             label="Gói nạp khoai ưu đãi"
-            textColor={colors.potatoColor}
+            textColor={colors.textPrimary}
           />
           <View style={styles.potatoVerticalList}>
             {potatoPackages.map((item, index) => renderPotatoVerticalCard(item, index))}
@@ -2060,9 +2024,9 @@ export default function OffersScreen() {
         <View style={styles.sectionWrap}>
           <CleanSectionHeader
             icon="ticket-percent"
-            iconColor={colors.gold}
+            iconColor={colors.voucherAccent}
             label="Mã giảm giá & tiện ích độc quyền"
-            textColor={colors.gold}
+            textColor={colors.textPrimary}
           />
 
           {voucherOffers.length === 0 ? (
@@ -2104,7 +2068,7 @@ export default function OffersScreen() {
             icon="sale"
             iconColor={colors.promoBookColor}
             label="Sách ưu đãi"
-            textColor={colors.promoBookColor}
+            textColor={colors.textPrimary}
           />
 
           {booksLoading ? (
@@ -2246,34 +2210,17 @@ const styles = StyleSheet.create({
   // ---- Header Bar: Chuẩn chữ to 24px như Tủ sách cá nhân, không gạch chân ----
   headerBar: {
     paddingHorizontal: 16,
-    paddingBottom: 10,
+    minHeight: 58,
     justifyContent: "center",
   },
   headerTitle: {
-    fontFamily: FONTS.jakarta,
-    fontSize: 24,
-    fontWeight: "700",
-    letterSpacing: -0.4,
-  },
-  bannerSectionHeaderWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "center",
-    marginTop: 8,
-    marginBottom: 16,
-  },
-  bannerSectionTitle: {
-    fontFamily: FONTS.jakarta,
-    fontSize: 18,
-    fontWeight: "800",
-    letterSpacing: -0.2,
     textAlign: "center",
+    fontSize: 19,
+    fontWeight: "700",
   },
-
   // ---- Carousel Sách Ưu Đãi Cánh Quạt Hero ----
   postersSectionWrap: {
-    marginTop: 14,
+    marginTop: 8,
     marginBottom: 10,
     overflow: "visible",
   },
@@ -2345,7 +2292,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   fanDiscountCornerText: {
-    fontFamily: FONTS.inter,
     fontSize: 11,
     fontWeight: "900",
     color: "#FFFFFF",
@@ -2358,27 +2304,13 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   activeOldPrice: {
-    fontFamily: FONTS.roboto,
     fontSize: 13,
     color: "#94A3B8",
     textDecorationLine: "line-through",
   },
   activeNewPrice: {
-    fontFamily: FONTS.inter,
     fontSize: 16,
     fontWeight: "900",
-  },
-  activeDiscountPill: {
-    backgroundColor: "rgba(225, 29, 72, 0.12)",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-  },
-  activeDiscountPillText: {
-    fontFamily: FONTS.inter,
-    fontSize: 10,
-    fontWeight: "900",
-    color: "#E11D48",
   },
   activeBookInfoWrap: {
     alignItems: "center",
@@ -2386,22 +2318,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     marginBottom: 14,
   },
-  activePromoTag: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    marginBottom: 6,
-  },
-  activePromoTagText: {
-    fontFamily: FONTS.inter,
-    fontSize: 10,
-    fontWeight: "700",
-  },
   activeBookTitle: {
-    fontFamily: FONTS.jakarta,
     fontSize: 16.5,
     fontWeight: "800",
     textAlign: "center",
@@ -2409,7 +2326,6 @@ const styles = StyleSheet.create({
     marginBottom: 3,
   },
   activeBookAuthor: {
-    fontFamily: FONTS.roboto,
     fontSize: 11.5,
     textAlign: "center",
     marginBottom: 8,
@@ -2428,7 +2344,6 @@ const styles = StyleSheet.create({
     shadowRadius: 3,
   },
   activeRentBtnText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 13.5,
     fontWeight: "800",
     letterSpacing: 0.2,
@@ -2454,8 +2369,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  toastTitle: { fontFamily: FONTS.jakarta, fontSize: 11.5, fontWeight: "800" },
-  toastMsg: { fontFamily: FONTS.roboto, fontSize: 10.5, marginTop: 1 },
+  toastTitle: { fontSize: 11.5, fontWeight: "800" },
+  toastMsg: { fontSize: 10.5, marginTop: 1 },
 
   // ---- Section ----
   sectionWrap: { marginBottom: 20 },
@@ -2490,7 +2405,6 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   potatoPackageName: {
-    fontFamily: FONTS.jakarta,
     fontSize: 14,
     fontWeight: "800",
   },
@@ -2500,7 +2414,6 @@ const styles = StyleSheet.create({
     borderRadius: 5,
   },
   potatoBadgeText: {
-    fontFamily: FONTS.inter,
     fontSize: 9.5,
     fontWeight: "800",
   },
@@ -2511,27 +2424,19 @@ const styles = StyleSheet.create({
   },
   potatoEmoji: { fontSize: 16 },
   potatoAmountNum: {
-    fontFamily: FONTS.jakarta,
+    flexShrink: 1,
     fontSize: 18,
     fontWeight: "bold",
   },
   potatoUnit: {
-    fontFamily: FONTS.jakarta,
     fontSize: 12,
     fontWeight: "700",
-  },
-  potatoBonusTag: {
-    fontFamily: FONTS.roboto,
-    fontSize: 11,
-    fontWeight: "500",
-    marginTop: 2,
   },
   potatoRightCol: {
     alignItems: "flex-end",
     gap: 6,
   },
   potatoPrice: {
-    fontFamily: FONTS.inter,
     fontSize: 13.5,
     fontWeight: "800",
   },
@@ -2543,7 +2448,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   potatoBtnText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 11.5,
     fontWeight: "700",
   },
@@ -2588,7 +2492,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   voucherTagBadgeText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 9.5,
     fontWeight: "800",
     color: "#FFFFFF",
@@ -2598,14 +2501,12 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   voucherCategoryText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 10,
     fontWeight: "700",
     textTransform: "uppercase",
     letterSpacing: 0.5,
   },
   voucherTitleText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 14.5,
     fontWeight: "800",
     lineHeight: 19,
@@ -2620,7 +2521,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   voucherFeatureText: {
-    fontFamily: FONTS.roboto,
     fontSize: 11.5,
     flex: 1,
   },
@@ -2644,7 +2544,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   voucherCodeText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 11.5,
     fontWeight: "800",
     letterSpacing: 0.5,
@@ -2658,12 +2557,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   voucherCostNum: {
-    fontFamily: FONTS.jakarta,
     fontSize: 14,
     fontWeight: "800",
   },
   voucherCostLabel: {
-    fontFamily: FONTS.jakarta,
     fontSize: 11,
     fontWeight: "700",
   },
@@ -2680,7 +2577,6 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   voucherActionBtnText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 12,
     fontWeight: "800",
     color: "#FFFFFF",
@@ -2727,13 +2623,11 @@ const styles = StyleSheet.create({
     zIndex: 20,
   },
   bookDiscountBadgeText: {
-    fontFamily: FONTS.inter,
     fontSize: 10,
     fontWeight: "900",
     color: "#FFFFFF",
   },
   bookTitle: {
-    fontFamily: FONTS.jakarta,
     fontSize: 13,
     fontWeight: "700",
     lineHeight: 18,
@@ -2752,12 +2646,10 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   bookOldPrice: {
-    fontFamily: FONTS.roboto,
     fontSize: 11,
     textDecorationLine: "line-through",
   },
   bookPrice: {
-    fontFamily: FONTS.inter,
     fontSize: 14,
     fontWeight: "800",
   },
@@ -2767,7 +2659,6 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   bookRentBtnText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 11,
     fontWeight: "800",
   },
@@ -2778,14 +2669,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
   },
-  booksLoadingText: { fontFamily: FONTS.roboto, fontSize: 11, fontWeight: "600" },
+  booksLoadingText: { fontSize: 11, fontWeight: "600" },
   booksErrorBox: {
     paddingVertical: 18,
     paddingHorizontal: 20,
     alignItems: "center",
     gap: 4,
   },
-  booksErrorText: { fontFamily: FONTS.roboto, fontSize: 11, textAlign: "center" },
+  booksErrorText: { fontSize: 11, textAlign: "center" },
   booksEmptyBox: {
     paddingVertical: 24,
     paddingHorizontal: 24,
@@ -2794,13 +2685,11 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   booksEmptyTitle: {
-    fontFamily: FONTS.jakarta,
     fontSize: 13.5,
     fontWeight: "700",
     textAlign: "center",
   },
   booksEmptySub: {
-    fontFamily: FONTS.roboto,
     fontSize: 11,
     textAlign: "center",
     lineHeight: 16,
@@ -2831,12 +2720,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     marginBottom: 8,
   },
-  modalHeading: { fontFamily: FONTS.jakarta, fontSize: 14.5, fontWeight: "900" },
-  modalDescLabel: { fontFamily: FONTS.inter, fontSize: 10, fontWeight: "600" },
+  modalHeading: { fontSize: 14.5, fontWeight: "900" },
+  modalDescLabel: { fontSize: 10, fontWeight: "600" },
   modalMetaRow: { flexDirection: "row", gap: 8, marginBottom: 12 },
   modalMetaCol: { flex: 1, padding: 7, borderRadius: 8, borderWidth: 1 },
-  modalMetaLabel: { fontFamily: FONTS.roboto, fontSize: 9.5 },
-  modalMetaVal: { fontFamily: FONTS.inter, fontSize: 11.5, fontWeight: "800", marginTop: 1 },
+  modalMetaLabel: { fontSize: 9.5 },
+  modalMetaVal: { fontSize: 11.5, fontWeight: "800", marginTop: 1 },
   modalBtnRow: { flexDirection: "row", gap: 8 },
   modalCancelBtn: {
     flex: 1,
@@ -2846,7 +2735,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  modalCancelText: { fontFamily: FONTS.inter, fontSize: 11, fontWeight: "700" },
+  modalCancelText: { fontSize: 11, fontWeight: "700" },
   modalConfirmBtn: {
     flex: 1.5,
     height: 34,
@@ -2854,7 +2743,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  modalConfirmText: { fontFamily: FONTS.jakarta, color: "#FFF", fontSize: 11, fontWeight: "800" },
+  modalConfirmText: { color: "#FFF", fontSize: 11, fontWeight: "800" },
   durationPickerWrap: { marginBottom: 10 },
   durationChipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   durationChip: {
@@ -2867,8 +2756,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  durationChipTitle: { fontFamily: FONTS.inter, fontSize: 10.5, fontWeight: "700" },
-  durationChipPrice: { fontFamily: FONTS.inter, fontSize: 10.5, fontWeight: "800" },
+  durationChipTitle: { fontSize: 10.5, fontWeight: "700" },
+  durationChipPrice: { fontSize: 10.5, fontWeight: "800" },
 
   // ---- Màn Hình Chi Tiết Combo Theo Mẫu Ảnh (Nền Trắng) ----
   comboShotHeroWrap: {
@@ -2957,7 +2846,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#F8FAFC",
   },
   comboShotTitle: {
-    fontFamily: FONTS.jakarta,
     fontSize: 21,
     fontWeight: "800",
     color: "#0F172A",
@@ -2967,7 +2855,6 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   comboShotDesc: {
-    fontFamily: FONTS.inter,
     fontSize: 13,
     color: "#64748B",
     textAlign: "center",
@@ -2984,16 +2871,14 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   comboShotCountText: {
-    fontFamily: FONTS.inter,
     fontSize: 15,
     fontWeight: "500",
     color: "#334155",
   },
   comboShotPriceText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 17.5,
     fontWeight: "800",
-    color: "#E11D48",
+    color: "#35695F",
   },
   comboShotBuyBtn: {
     height: 50,
@@ -3004,7 +2889,6 @@ const styles = StyleSheet.create({
     marginHorizontal: 28,
   },
   comboShotBuyBtnText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 15.5,
     fontWeight: "800",
     color: "#FFFFFF",
@@ -3024,7 +2908,6 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   comboShotListHeaderTitle: {
-    fontFamily: FONTS.jakarta,
     fontSize: 16,
     fontWeight: "800",
     color: "#0F172A",
@@ -3069,14 +2952,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   comboShotBookTitle: {
-    fontFamily: FONTS.jakarta,
     fontSize: 14.5,
     fontWeight: "700",
     color: "#0F172A",
     marginBottom: 4,
   },
   comboShotBookAuthor: {
-    fontFamily: FONTS.inter,
     fontSize: 12.5,
     color: "#64748B",
     marginBottom: 6,
@@ -3089,7 +2970,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#F1F5F9",
   },
   comboShotBookCatText: {
-    fontFamily: FONTS.inter,
     fontSize: 11,
     color: "#475569",
   },
@@ -3103,7 +2983,6 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(22, 199, 132, 0.12)",
   },
   comboShotBookTagText: {
-    fontFamily: FONTS.jakarta,
     fontSize: 11.5,
     fontWeight: "700",
     color: "#16C784",
@@ -3123,6 +3002,10 @@ const styles = StyleSheet.create({
     marginBottom: 0,
     backgroundColor: "transparent",
   },
+  comboCoverRow: { flex: 1, flexDirection: "row", gap: 2 },
+  comboCoverCell: { flex: 1, minWidth: 0, padding: 5, alignItems: "center", justifyContent: "center" },
+  comboMemberImage: { flex: 1, width: "100%" },
+  comboMemberTitle: { fontSize: 12, fontWeight: "600", textAlign: "center", marginTop: 4 },
   comboCoverImgWrapFull: {
     width: "100%",
     height: "100%",

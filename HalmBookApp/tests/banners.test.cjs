@@ -7,7 +7,10 @@ const ts = require('typescript');
 function harness(handler = async () => ({ data: [] })) {
   const source = fs.readFileSync(__dirname + '/../src/ux-ui/bannerService.ts', 'utf8');
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  const context = { exports: {}, require: () => ({ fetchApiWithFallback: handler, normalizeAssetUrl: value => value.startsWith('/') ? 'https://api.invalid' + value : value }) };
+  const context = { exports: {}, require: () => ({
+    fetchApiWithFallback: handler,
+    normalizeAssetUrl: (value, baseUrl = 'https://api.invalid') => new URL(value, baseUrl).href,
+  }) };
   vm.runInNewContext(code, context);
   return context.exports;
 }
@@ -39,4 +42,17 @@ test('banner assets are normalized and executable image URLs are excluded', () =
   const result = harness().parseAppBanners([banner('valid', { imageUrl: '/uploads/banner.png' }), banner('unsafe', { imageUrl: 'javascript:alert(1)' })]);
   assert.equal(result.find(b => b.id === 'valid').imageUrl, 'https://api.invalid/uploads/banner.png');
   assert.equal(result.find(b => b.id === 'unsafe').imageUrl, '');
+});
+
+test('uses the origin that returned the APP banners for relative image URLs', async () => {
+  const service = harness(async () => ({
+    baseUrl: 'https://other-api.invalid',
+    data: [
+      banner('real', { layoutType: 'custom_image', imageMode: 'pure', title: '', imageUrl: '/uploads/admin.png' }),
+      banner('bad', { imageUrl: 'https://' }),
+    ],
+  }));
+  const result = await service.fetchAppBanners(new AbortController().signal);
+  assert.equal(result.find(b => b.id === 'real').imageUrl, 'https://other-api.invalid/uploads/admin.png');
+  assert.equal(result.find(b => b.id === 'bad').imageUrl, '');
 });

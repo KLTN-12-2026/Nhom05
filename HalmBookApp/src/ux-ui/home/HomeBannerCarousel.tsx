@@ -89,25 +89,39 @@ export default function HomeBannerCarousel({ width, refreshKey }: { width: numbe
         onMomentumScrollEnd={event => setIndex(Math.max(0, Math.min(banners.length - 1, Math.round(event.nativeEvent.contentOffset.x / step))))}>
         {banners.map(banner => {
           const pure = banner.layoutType === 'custom_image' && banner.imageMode === 'pure';
-          const image = banner.imageUrl && !failedImages.has(banner.id);
-          const overlay = banner.layoutType === 'custom_image' && !!image;
+          const hasImage = !!banner.imageUrl && !failedImages.has(banner.id);
+          const fullImage = banner.layoutType === 'custom_image' && hasImage;
           const enabled = !!bannerDestination(banner.actionLink);
-          return <TouchableOpacity key={banner.id} activeOpacity={0.9} disabled={!enabled || opening}
-            accessibilityRole={enabled ? 'button' : undefined} accessibilityLabel={banner.title || banner.actionText || 'Banner HALM BOOK'}
-            onPress={() => void open(banner)} style={[styles.card, { width: cardWidth, minHeight: pure ? cardWidth / 2 : 180 }]}>
-            {image && <Image source={{ uri: banner.imageUrl }} resizeMode="cover"
+          const hasAction = enabled && !!banner.actionText?.trim();
+          const hasCopy = hasAction || [banner.eyebrow, banner.title, banner.titleHighlight, banner.description]
+            .some(value => !!value?.trim());
+          const missingImage = pure && !hasImage;
+          return <View key={banner.id}
+            style={[styles.card, { width: cardWidth, minHeight: pure && !hasCopy ? cardWidth / 2 : 180 }]}>
+            {hasImage && <Image source={{ uri: banner.imageUrl }} resizeMode="cover"
               onError={() => setFailedImages(previous => new Set([...previous, banner.id]))}
-              style={pure || overlay ? StyleSheet.absoluteFill : styles.sideImage} />}
-            {overlay && !pure && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.6)' }]} />}
-            {(!pure || !image) && <View style={[styles.copy, !overlay && image ? { paddingRight: 120 } : null]}>
-              {!!banner.eyebrow && <Text style={styles.eyebrow} numberOfLines={1}>{banner.eyebrow}</Text>}
-              <Text style={styles.title} numberOfLines={2}>{banner.title || 'HALM BOOK'}</Text>
-              {!!banner.titleHighlight && <Text style={styles.highlight} numberOfLines={1}>{banner.titleHighlight}</Text>}
-              {!!banner.description && <Text style={styles.description} numberOfLines={3}>{banner.description}</Text>}
-              {enabled && <Text style={styles.action}>{banner.actionText || 'Khám phá ngay'} →</Text>}
-              {pure && !image && <Ionicons name="image-outline" size={28} color="#D5AC56" />}
+              style={fullImage ? StyleSheet.absoluteFill : styles.sideImage} />}
+            {fullImage && hasCopy && <View style={[StyleSheet.absoluteFill, styles.imageShade]} />}
+            {(hasCopy || missingImage) && <View style={[styles.copy, hasImage && !fullImage ? styles.copyBesideImage : null]}>
+              {!!banner.eyebrow?.trim() && <Text style={styles.eyebrow}>{banner.eyebrow}</Text>}
+              {!!banner.title.trim() && <Text style={styles.title}>{banner.title}</Text>}
+              {!!banner.titleHighlight?.trim() && <Text style={styles.highlight}>{banner.titleHighlight}</Text>}
+              {!!banner.description?.trim() && <Text style={styles.description}>{banner.description}</Text>}
+              {hasAction && <TouchableOpacity style={styles.action} accessibilityRole="button"
+                accessibilityLabel={banner.actionText} disabled={opening} onPress={() => void open(banner)}>
+                <Text style={styles.actionText}>{banner.actionText}</Text>
+                <Ionicons name="arrow-forward" size={15} color="#242321" />
+              </TouchableOpacity>}
+              {missingImage && (
+                <View>
+                  <Ionicons name="image-outline" size={28} color="#D5AC56" />
+                  <Text style={styles.description}>Không tải được ảnh banner.</Text>
+                </View>
+              )}
             </View>}
-          </TouchableOpacity>;
+            {enabled && !hasAction && <TouchableOpacity style={StyleSheet.absoluteFill} accessibilityRole="button"
+              accessibilityLabel={banner.title || 'Banner HALM BOOK'} disabled={opening} onPress={() => void open(banner)} />}
+          </View>;
         })}
       </ScrollView>
       {banners.length > 1 && <View style={styles.dots}>{banners.map((banner, i) =>
@@ -124,12 +138,19 @@ export default function HomeBannerCarousel({ width, refreshKey }: { width: numbe
 
 const styles = StyleSheet.create({
   card: { marginRight: 12, borderRadius: 16, overflow: 'hidden', backgroundColor: '#242321', justifyContent: 'center' },
-  copy: { padding: 20 }, sideImage: { position: 'absolute', right: 16, width: 88, height: 124, borderRadius: 8 },
+  copy: { padding: 20 }, copyBesideImage: { paddingRight: 120 },
+  sideImage: { position: 'absolute', right: 16, width: 88, height: 124, borderRadius: 8 },
+  imageShade: { backgroundColor: 'rgba(0,0,0,0.6)' },
   eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: '#D5AC56', marginBottom: 6 },
   title: { fontSize: 21, lineHeight: 27, fontWeight: '700', color: '#FFFFFF' },
   highlight: { color: '#E5A93C', fontSize: 14, fontWeight: '600', marginTop: 4 },
   description: { fontSize: 12, lineHeight: 18, color: '#DED9CF', marginTop: 8 },
-  action: { color: '#E5A93C', fontWeight: '700', fontSize: 12, marginTop: 12 },
+  action: {
+    alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
+    minHeight: 44, paddingHorizontal: 12, paddingVertical: 6, marginTop: 12,
+    borderRadius: 8, backgroundColor: '#E5A93C',
+  },
+  actionText: { flexShrink: 1, color: '#242321', fontWeight: '700', fontSize: 12 },
   dots: { flexDirection: 'row', justifyContent: 'center', paddingVertical: 4 }, dotTarget: { padding: 9 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#B9B1A4' }, selectedDot: { width: 20, backgroundColor: '#D5AC56' },
 });

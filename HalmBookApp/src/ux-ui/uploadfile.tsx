@@ -1,3 +1,5 @@
+import { CosmicBackground } from './CosmicBackground';
+import { getLibraryTheme, type LibraryTheme } from './libraryTheme';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
@@ -5,7 +7,7 @@ import Constants from 'expo-constants';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator, Alert, Image, Modal,
   ScrollView, StyleSheet, Text,
@@ -14,8 +16,7 @@ import {
   View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useAppNavigation, useAppThemeStyles, useAutoHideFooter } from './navigation';
-import { Chapter, extractPdfChapters } from './pdfExtractor';
+import { useAppNavigation, useAutoHideFooter } from './navigation';
 import { addToReadingList } from './readingHistory';
 import {
   getUserItem,
@@ -106,8 +107,9 @@ const getPlaceholderColors = (title: string) => {
 };
 
 export default function UploadFile() {
-  const themeStyles = useAppThemeStyles(styles);
   const { navigate, isDarkMode, lang } = useAppNavigation();
+  const colors = getLibraryTheme(isDarkMode);
+  const themeStyles = useMemo(() => createStyles(colors), [colors]);
   const { onScroll: handleFooterScroll } = useAutoHideFooter();
 
   // Danh sách sách đã tải lên (ban đầu rỗng vì người dùng chưa tải sách nào)
@@ -401,40 +403,6 @@ export default function UploadFile() {
       const finalAuthor = hasAuthor ? trimmedAuthor : (lang === 'en' ? 'Independent Author' : 'Tác giả tự do');
       const finalFileSize = formatFileSize(selectedFile.size);
 
-      // [GIẢI THÍCH CODE]: 1. Đọc và trích xuất nội dung các trang từ tệp tài liệu để hỗ trợ đọc offline siêu mượt
-      let extractedChapters: Chapter[] = [];
-      try {
-        const chapters = await extractPdfChapters(
-          selectedFile.uri,
-          selectedFile.name,
-          finalTitle,
-          finalAuthor,
-          finalFileSize
-        );
-        if (Array.isArray(chapters) && chapters.length > 0) {
-          extractedChapters = chapters;
-        }
-      } catch (extractErr) {
-        console.warn('Trích xuất tài liệu ngoại tuyến:', extractErr);
-      }
-
-      if (extractedChapters.length === 0) {
-        extractedChapters = [
-          {
-            id: 1,
-            title: `Trang 1 - ${finalTitle}`,
-            subtitle: `${finalAuthor} • ${selectedFile.name}`,
-            content: [
-              `Tài liệu: ${finalTitle}`,
-              `Tác giả: ${finalAuthor}`,
-              `Tệp gốc: ${selectedFile.name} (${finalFileSize})`,
-              '──────────────────────────────',
-              bookDescription.trim() || 'Nội dung tài liệu cá nhân sẵn sàng để thưởng thức trên HALM BOOK.',
-            ],
-          },
-        ];
-      }
-
       // [GIẢI THÍCH CODE]: 2. Lưu sách vào Tủ sách cá nhân (mục Sách tải lên), không đẩy lên kho cửa hàng Trang Chủ
       const selectedCategory = categories.find((c) => c.category_id === selectedCategoryId);
       const finalCoverUri = coverImageUri || undefined;
@@ -456,7 +424,6 @@ export default function UploadFile() {
         date: lang === 'en' ? 'Just now' : 'Vừa xong',
         status: lang === 'en' ? 'Completed' : 'Hoàn thành',
         progress: 0,
-        chapters: extractedChapters,
         isPersonal: true,
       };
 
@@ -533,95 +500,10 @@ export default function UploadFile() {
 
   // [GIẢI THÍCH CODE]: 4. Chuyển sang màn hình đọc sách ngay lập tức với nội dung tệp PDF
   const handleReadBook = (book: UploadedBook) => {
-    try {
-      const chapters =
-        book.chapters && book.chapters.length > 0
-          ? book.chapters
-          : [
-            {
-              id: 1,
-              title: `Trang 1 - ${book.title}`,
-              subtitle: `${book.author} • ${book.fileName}`,
-              content: [
-                `Tài liệu: ${book.title}`,
-                `Tác giả: ${book.author}`,
-                `Tệp gốc: ${book.fileName} (${book.fileSize})`,
-                '──────────────────────────────',
-                'Đang chuẩn bị nội dung tài liệu...',
-              ],
-            },
-          ];
-
-      const bookToRead = { ...book, chapters };
-      setUserItem(KEY_CURRENT_READING, JSON.stringify(bookToRead)).catch(() => { });
-
-      // [GIẢI THÍCH CODE]: Đưa sách tải lên vào "Sách đang đọc" với ảnh bìa đồng bộ
-      addToReadingList({
-        id: bookToRead.id,
-        title: bookToRead.title,
-        author: bookToRead.author,
-        chapter: chapters[0].title,
-        coverUri: bookToRead.coverUri,
-        coverImage: bookToRead.coverUri,
-        fileUri: bookToRead.fileUri,
-      });
-
-      // Chuyển màn hình NGAY LẬP TỨC
-      navigate('reader', {
-        isPersonal: true,
-        id: bookToRead.id,
-        title: bookToRead.title,
-        author: bookToRead.author,
-        chapter: chapters[0].title,
-        pages: chapters.length,
-        chapters,
-        fileUri: bookToRead.fileUri,
-        fileName: bookToRead.fileName,
-        coverImage: bookToRead.coverUri,
-        coverUri: bookToRead.coverUri,
-      });
-
-      // Nếu sách chưa có chapters chi tiết và có fileUri, trích xuất trong nền và cập nhật
-      const isFallbackOnly =
-        !book.chapters ||
-        book.chapters.length === 0 ||
-        (book.chapters.length === 1 &&
-          book.chapters[0].content.some(
-            (c) => c.includes('Đang chuẩn bị nội dung') || c.includes('Lưu ý:')
-          ));
-
-      if (isFallbackOnly && book.fileUri) {
-        extractPdfChapters(
-          book.fileUri,
-          book.fileName,
-          book.title,
-          book.author,
-          book.fileSize
-        ).then(async (freshChapters) => {
-          if (freshChapters && freshChapters.length > 0) {
-            const updated = uploadedBooks.map((b) =>
-              b.id === book.id ? { ...b, chapters: freshChapters } : b
-            );
-            setUploadedBooks(updated);
-            await setUserItem(STORAGE_KEY, JSON.stringify(updated));
-            await setUserItem(
-              KEY_CURRENT_READING,
-              JSON.stringify({ ...bookToRead, chapters: freshChapters })
-            );
-          }
-        }).catch((err) => {
-          console.warn('[PDF] Trích xuất nền không thành công:', err);
-        });
-      }
-    } catch (err) {
-      console.error('Lỗi mở sách:', err);
-      navigate('reader', {
-        id: book.id,
-        title: book.title,
-        author: book.author,
-        pages: 1,
-      });
-    }
+    const bookToRead = { ...book, isPersonal: true };
+    void setUserItem(KEY_CURRENT_READING, JSON.stringify(bookToRead)).catch(() => {});
+    void addToReadingList(bookToRead);
+    navigate('reader', bookToRead);
   };
 
   // [GIẢI THÍCH CODE]: Xóa một cuốn sách khỏi danh sách đã tải lên
@@ -649,13 +531,7 @@ export default function UploadFile() {
   return (
     <SafeAreaView edges={['top']} style={themeStyles.safeArea}>
       <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
-
-      {/* Header tinh gọn chuẩn mobile app */}
-      <View style={themeStyles.header}>
-        <Text style={themeStyles.headerTitle}>
-          {lang === 'en' ? 'Upload Book' : 'Tải lên tệp'}
-        </Text>
-      </View>
+      <CosmicBackground visible={isDarkMode} />
 
       <ScrollView
         style={themeStyles.scrollContainer}
@@ -664,6 +540,10 @@ export default function UploadFile() {
         onScroll={handleFooterScroll}
         scrollEventThrottle={16}
       >
+        <Text accessibilityRole="header" style={themeStyles.headerTitle}>
+          {lang === 'en' ? 'Upload Book' : 'Tải lên tệp'}
+        </Text>
+
         {/* Thẻ Hạng thành viên, Lượt miễn phí & Ví Khoai */}
         <View style={themeStyles.quotaBox}>
           <View style={themeStyles.quotaTopRow}>
@@ -680,7 +560,7 @@ export default function UploadFile() {
               <Ionicons
                 name="wallet-outline"
                 size={15}
-                color={isDarkMode ? '#34D399' : '#2F6B5F'}
+                color={colors.accent}
               />
               <Text style={themeStyles.walletPillText}>
                 {potatoBalance.toLocaleString('vi-VN')} Khoai
@@ -688,7 +568,7 @@ export default function UploadFile() {
               <Ionicons
                 name="add-circle"
                 size={16}
-                color={isDarkMode ? '#34D399' : '#2F6B5F'}
+                color={colors.accent}
               />
             </TouchableOpacity>
           </View>
@@ -697,9 +577,9 @@ export default function UploadFile() {
             <Ionicons
               name={isFree ? 'checkmark-circle-outline' : 'information-circle-outline'}
               size={16}
-              color={isFree ? (isDarkMode ? '#34D399' : '#2F6B5F') : '#DC2626'}
+              color={isFree ? colors.accent : colors.danger}
             />
-            <Text style={[themeStyles.quotaStatusText, !isFree && { color: '#DC2626' }]}>
+            <Text style={[themeStyles.quotaStatusText, !isFree && { color: colors.danger }]}>
               {isUnlimited
                 ? (lang === 'en' ? 'Unlimited free uploads 👑' : 'Đặc quyền không giới hạn lượt tải 👑')
                 : isFree
@@ -719,10 +599,10 @@ export default function UploadFile() {
             <Ionicons
               name="cloud-upload-outline"
               size={30}
-              color={isDarkMode ? '#34D399' : '#2F6B5F'}
+              color={colors.accent}
             />
             <View style={themeStyles.uploadDocMiniBadge}>
-              <Ionicons name="document-text-outline" size={13} color="#FFFFFF" />
+              <Ionicons name="document-text-outline" size={13} color={colors.onAccent} />
             </View>
           </View>
 
@@ -741,7 +621,7 @@ export default function UploadFile() {
               <Ionicons
                 name="pricetag-outline"
                 size={15}
-                color={isDarkMode ? '#9CA3AF' : '#6B7280'}
+                color={colors.secondary}
               />
               <Text style={themeStyles.priceLabelText}>
                 {lang === 'en' ? 'Upload fee' : 'Phí mỗi lượt'}
@@ -756,15 +636,15 @@ export default function UploadFile() {
                     style={[
                       themeStyles.priceBadge,
                       {
-                        backgroundColor: isDarkMode ? 'rgba(52, 211, 153, 0.16)' : '#E6F2EF',
-                        borderColor: isDarkMode ? 'rgba(52, 211, 153, 0.35)' : '#B8DCD3',
+                        backgroundColor: colors.accentTint,
+                        borderColor: colors.accentBorder,
                       },
                     ]}
                   >
                     <Text
                       style={[
                         themeStyles.priceBadgeText,
-                        { color: isDarkMode ? '#34D399' : '#1E5247' },
+                        { color: colors.accent },
                       ]}
                     >
                       {lang === 'en' ? 'Free 👑' : 'Miễn phí 👑'}
@@ -778,15 +658,15 @@ export default function UploadFile() {
                     style={[
                       themeStyles.priceBadge,
                       {
-                        backgroundColor: isDarkMode ? 'rgba(52, 211, 153, 0.16)' : '#E6F2EF',
-                        borderColor: isDarkMode ? 'rgba(52, 211, 153, 0.35)' : '#B8DCD3',
+                        backgroundColor: colors.accentTint,
+                        borderColor: colors.accentBorder,
                       },
                     ]}
                   >
                     <Text
                       style={[
                         themeStyles.priceBadgeText,
-                        { color: isDarkMode ? '#34D399' : '#1E5247' },
+                        { color: colors.accent },
                       ]}
                     >
                       {lang === 'en' ? '0 Khoai • Free' : '0 Khoai • Miễn phí'}
@@ -798,15 +678,15 @@ export default function UploadFile() {
                   style={[
                     themeStyles.priceBadge,
                     {
-                      backgroundColor: isDarkMode ? 'rgba(245, 158, 11, 0.18)' : '#FEF3C7',
-                      borderColor: isDarkMode ? 'rgba(245, 158, 11, 0.38)' : '#FDE68A',
+                      backgroundColor: colors.warningTint,
+                      borderColor: colors.border,
                     },
                   ]}
                 >
                   <Text
                     style={[
                       themeStyles.priceBadgeText,
-                      { color: isDarkMode ? '#FBBF24' : '#B45309' },
+                      { color: colors.warning },
                     ]}
                   >
                     {lang === 'en' ? '50 Khoai / upload' : '50 Khoai / 1 lượt'}
@@ -823,12 +703,12 @@ export default function UploadFile() {
             disabled={isPicking}
           >
             {isPicking ? (
-              <ActivityIndicator color="#FFFFFF" style={{ marginRight: 10 }} />
+              <ActivityIndicator color={colors.onAccent} style={{ marginRight: 10 }} />
             ) : (
               <Ionicons
                 name="folder-open-outline"
                 size={20}
-                color="#FFFFFF"
+                color={colors.onAccent}
                 style={{ marginRight: 10 }}
               />
             )}
@@ -854,7 +734,7 @@ export default function UploadFile() {
           if (!isUploading) setIsModalVisible(false);
         }}
       >
-        <View style={styles.modalOverlay}>
+        <View style={themeStyles.modalOverlay}>
           <View style={themeStyles.modalCard}>
             {/* Modal Header */}
             <View style={themeStyles.modalHeader}>
@@ -862,7 +742,7 @@ export default function UploadFile() {
                 <Ionicons
                   name="document-text-outline"
                   size={20}
-                  color={isDarkMode ? '#34D399' : '#2F6B5F'}
+                  color={colors.accent}
                 />
                 <Text style={themeStyles.modalTitle}>
                   {lang === 'en' ? 'Book Upload Details' : 'Thông tin sách tải lên'}
@@ -873,7 +753,7 @@ export default function UploadFile() {
                 disabled={isUploading}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
-                <Ionicons name="close" size={22} color={isDarkMode ? '#9CA3AF' : '#6B7280'} />
+                <Ionicons name="close" size={22} color={colors.secondary} />
               </TouchableOpacity>
             </View>
 
@@ -889,7 +769,7 @@ export default function UploadFile() {
                     <Ionicons
                       name="document-attach-outline"
                       size={20}
-                      color={isDarkMode ? '#34D399' : '#2F6B5F'}
+                      color={colors.accent}
                     />
                   </View>
                   <View style={{ flex: 1 }}>
@@ -926,7 +806,7 @@ export default function UploadFile() {
                       ? 'e.g. Clean Code, Atomic Habits (Optional)'
                       : 'Ví dụ: Đắc Nhân Tâm, Hạt Giống Tâm Hồn (Tùy chọn)'
                   }
-                  placeholderTextColor="#9CA3AF"
+                  placeholderTextColor={colors.secondary}
                   editable={!isUploading}
                 />
               </View>
@@ -945,7 +825,7 @@ export default function UploadFile() {
                       ? 'e.g. Robert C. Martin, Dale Carnegie...'
                       : 'Ví dụ: Dale Carnegie, Nguyễn Nhật Ánh...'
                   }
-                  placeholderTextColor="#9CA3AF"
+                  placeholderTextColor={colors.secondary}
                   editable={!isUploading}
                 />
               </View>
@@ -966,7 +846,7 @@ export default function UploadFile() {
                     <Ionicons
                       name="images-outline"
                       size={17}
-                      color={isDarkMode ? '#34D399' : '#2F6B5F'}
+                      color={colors.accent}
                     />
                     <Text style={themeStyles.pickImageBtnText}>
                       {lang === 'en' ? 'Select Photo' : 'Chọn ảnh từ máy'}
@@ -983,7 +863,7 @@ export default function UploadFile() {
                       }}
                       disabled={isUploading}
                     >
-                      <Ionicons name="close-circle-outline" size={16} color="#E11D48" />
+                      <Ionicons name="close-circle-outline" size={16} color={colors.danger} />
                       <Text style={themeStyles.removeImageBtnText}>
                         {lang === 'en' ? 'Remove' : 'Bỏ ảnh'}
                       </Text>
@@ -1018,9 +898,9 @@ export default function UploadFile() {
                 <Ionicons
                   name={isUnlimited ? 'shield-checkmark-outline' : isFree ? 'pricetag-outline' : 'wallet-outline'}
                   size={16}
-                  color={!isFree ? '#DC2626' : (isDarkMode ? '#34D399' : '#2F6B5F')}
+                  color={!isFree ? colors.danger : colors.accent}
                 />
-                <Text style={[themeStyles.modalCostText, !isFree && { color: '#DC2626' }]}>
+                <Text style={[themeStyles.modalCostText, !isFree && { color: colors.danger }]}>
                   {isUnlimited
                     ? (lang === 'en' ? 'VIP Unlimited Upload (Free)' : 'Đặc quyền Đại Điền Chủ: Miễn phí')
                     : isFree
@@ -1048,19 +928,16 @@ export default function UploadFile() {
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[
-                  themeStyles.modalSubmitBtn,
-                  !isFree && { backgroundColor: '#B45309' },
-                ]}
+                style={themeStyles.modalSubmitBtn}
                 activeOpacity={0.85}
                 onPress={handleConfirmUpload}
                 disabled={isUploading}
               >
                 {isUploading ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
+                  <ActivityIndicator color={colors.onAccent} size="small" />
                 ) : (
                   <>
-                    <Ionicons name="cloud-upload-outline" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                    <Ionicons name="cloud-upload-outline" size={18} color={colors.onAccent} style={{ marginRight: 6 }} />
                     <Text style={themeStyles.modalSubmitBtnText}>
                       {isFree
                         ? (lang === 'en' ? 'Save & Read (Free)' : 'Tải lên (Miễn phí)')
@@ -1077,26 +954,20 @@ export default function UploadFile() {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#FFFFFF' },
+const createStyles = (colors: LibraryTheme) => StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: colors.page },
 
-  // Header tinh gọn chuẩn mobile app (đồng bộ với Tủ sách)
-  header: {
-    height: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    backgroundColor: '#FFFFFF',
-  },
   headerTitle: {
-    fontSize: 24,
+    fontSize: 19,
+    lineHeight: 26,
     fontWeight: '700',
     letterSpacing: -0.4,
-    color: '#111827',
+    color: colors.text,
+    marginTop: 12,
+    marginBottom: 14,
   },
 
-  scrollContainer: { flex: 1, backgroundColor: '#FFFFFF' },
+  scrollContainer: { flex: 1, zIndex: 1 },
   scrollContent: {
     paddingHorizontal: 18,
     paddingTop: 6,
@@ -1106,10 +977,10 @@ const styles = StyleSheet.create({
   // Quota & Tier Card (Thanh lịch, chuẩn Dark/Light)
   quotaBox: {
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     padding: 14,
     marginBottom: 18,
     shadowColor: '#000',
@@ -1124,40 +995,40 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
     gap: 8,
   },
   tierPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     gap: 6,
   },
   tierPillText: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: '#111827',
+    color: colors.text,
   },
   walletPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     gap: 6,
   },
   walletPillText: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: '#111827',
+    color: colors.text,
   },
   quotaBottomRow: {
     flexDirection: 'row',
@@ -1168,18 +1039,18 @@ const styles = StyleSheet.create({
   quotaStatusText: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: '#374151',
+    color: colors.secondary,
     flex: 1,
   },
 
   // Vùng chọn file phong cách mobile app đọc sách hiện đại
   uploadDropzone: {
     alignItems: 'center',
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderRadius: 20,
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: '#D1D5DB',
+    borderColor: colors.border,
     paddingVertical: 30,
     paddingHorizontal: 20,
     marginBottom: 16,
@@ -1188,9 +1059,9 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
@@ -1207,22 +1078,22 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     borderWidth: 2,
-    borderColor: '#FFFFFF',
+    borderColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   title: {
     fontSize: 19,
     fontWeight: '700',
-    color: '#111827',
+    color: colors.text,
     marginBottom: 8,
     textAlign: 'center',
   },
   subtitle: {
     fontSize: 13.5,
-    color: '#6B7280',
+    color: colors.secondary,
     textAlign: 'center',
     marginBottom: 22,
     lineHeight: 20,
@@ -1235,9 +1106,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 11,
@@ -1251,7 +1122,7 @@ const styles = StyleSheet.create({
   priceLabelText: {
     fontSize: 13.5,
     fontWeight: '600',
-    color: '#6B7280',
+    color: colors.secondary,
   },
   priceValueGroup: {
     flexDirection: 'row',
@@ -1261,7 +1132,7 @@ const styles = StyleSheet.create({
   priceStrikethrough: {
     fontSize: 12.5,
     fontWeight: '500',
-    color: '#9CA3AF',
+    color: colors.secondary,
     textDecorationLine: 'line-through',
   },
   priceBadge: {
@@ -1281,7 +1152,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     paddingVertical: 15,
     paddingHorizontal: 20,
     borderRadius: 14,
@@ -1292,8 +1163,9 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   uploadBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15.5,
+    color: colors.onAccent,
+    fontSize: 14,
+    lineHeight: 20,
     fontWeight: '700',
   },
 
@@ -1308,10 +1180,10 @@ const styles = StyleSheet.create({
   modalCard: {
     width: '100%',
     maxWidth: 460,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     padding: 18,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 6 },
@@ -1325,32 +1197,33 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   modalTitle: {
-    fontSize: 16.5,
+    fontSize: 19,
+    lineHeight: 26,
     fontWeight: '700',
-    color: '#111827',
+    color: colors.text,
   },
 
   // Selected File Box
   selectedFileBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderRadius: 12,
     padding: 10,
     marginTop: 10,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   selectedFileIconWrap: {
     width: 38,
     height: 38,
     borderRadius: 10,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
@@ -1358,25 +1231,25 @@ const styles = StyleSheet.create({
   selectedFileName: {
     fontSize: 13.5,
     fontWeight: '600',
-    color: '#111827',
+    color: colors.text,
   },
   selectedFileSize: {
     fontSize: 11.5,
-    color: '#6B7280',
+    color: colors.secondary,
     marginTop: 2,
   },
   reselectBtn: {
     paddingVertical: 6,
     paddingHorizontal: 10,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   reselectBtnText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#2F6B5F',
+    color: colors.accent,
   },
 
   // Form Inputs
@@ -1386,18 +1259,18 @@ const styles = StyleSheet.create({
   inputLabel: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#374151',
+    color: colors.secondary,
     marginBottom: 6,
   },
   textInput: {
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13.5,
-    color: '#111827',
+    color: colors.text,
   },
 
   // Cover Picker
@@ -1410,9 +1283,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 12,
     paddingVertical: 9,
     paddingHorizontal: 14,
@@ -1420,7 +1293,7 @@ const styles = StyleSheet.create({
   pickImageBtnText: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: '#111827',
+    color: colors.text,
   },
   removeImageBtn: {
     flexDirection: 'row',
@@ -1432,16 +1305,16 @@ const styles = StyleSheet.create({
   removeImageBtnText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#E11D48',
+    color: colors.danger,
   },
 
   coverPreviewCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     padding: 8,
     marginTop: 8,
   },
@@ -1453,11 +1326,11 @@ const styles = StyleSheet.create({
   coverPreviewTitle: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: '#111827',
+    color: colors.text,
   },
   coverPreviewSub: {
     fontSize: 11.5,
-    color: '#2F6B5F',
+    color: colors.accent,
     marginTop: 2,
     fontWeight: '600',
   },
@@ -1467,21 +1340,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 16,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   categoryPillActive: {
-    backgroundColor: '#2F6B5F',
-    borderColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
+    borderColor: colors.accent,
   },
   categoryPillText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#374151',
+    color: colors.secondary,
   },
   categoryPillTextActive: {
-    color: '#FFFFFF',
+    color: colors.onAccent,
     fontWeight: '700',
   },
 
@@ -1490,34 +1363,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     padding: 10,
     borderRadius: 12,
     marginTop: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   syncNoticeText: {
     fontSize: 12,
-    color: '#374151',
+    color: colors.secondary,
     fontWeight: '500',
     flex: 1,
   },
 
   modalCostRow: {
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     paddingVertical: 9,
     paddingHorizontal: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     marginTop: 10,
     marginBottom: 4,
   },
   modalCostText: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: '#111827',
+    color: colors.text,
     flex: 1,
   },
 
@@ -1528,7 +1401,7 @@ const styles = StyleSheet.create({
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: colors.border,
   },
   modalCancelBtn: {
     flex: 1,
@@ -1536,14 +1409,14 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   modalCancelBtnText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#374151',
+    color: colors.secondary,
   },
   modalSubmitBtn: {
     flex: 1.5,
@@ -1552,11 +1425,11 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
   },
   modalSubmitBtnText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: colors.onAccent,
   },
 });

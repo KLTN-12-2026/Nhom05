@@ -1,3 +1,5 @@
+import { getLibraryTheme, type LibraryTheme } from './libraryTheme';
+import { CosmicBackground } from './CosmicBackground';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
@@ -20,7 +22,7 @@ import {
   View,
 } from 'react-native';
 import { fetchApiWithFallback } from './apiService';
-import { useAppNavigation, useAppThemeStyles } from './navigation';
+import { useAppNavigation } from './navigation';
 import { getUserItem, setUserItem } from './userStorage';
 
 export interface SupportChatEntry {
@@ -307,8 +309,9 @@ export default function SupportTicketModal({
   customerAvatar = '',
   lang = 'vi',
 }: SupportTicketModalProps) {
-  const themeStyles = useAppThemeStyles(styles);
   const { isDarkMode } = useAppNavigation();
+  const colors = getLibraryTheme(isDarkMode);
+  const themeStyles = useMemo(() => createStyles(colors), [colors]);
   const t = COPY[lang] || COPY.vi;
 
   const [activeTab, setActiveTab] = useState<'list' | 'create'>('list');
@@ -679,12 +682,13 @@ export default function SupportTicketModal({
     );
   };
 
-  const accentColor = isDarkMode ? '#34D399' : '#2F6B5F';
+  const accentColor = colors.accent;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={handleBackAction}>
       <View style={themeStyles.container}>
         <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
+        <CosmicBackground visible={visible && isDarkMode} />
 
         {/* Header */}
         <View style={themeStyles.header}>
@@ -816,7 +820,7 @@ export default function SupportTicketModal({
                 style={[
                   themeStyles.tabBtn,
                   activeTab === 'list' && {
-                    backgroundColor: isDarkMode ? '#1F2F2B' : '#EFF4F2',
+                    backgroundColor: colors.accentTint,
                     borderColor: accentColor,
                   },
                 ]}
@@ -842,7 +846,7 @@ export default function SupportTicketModal({
                 style={[
                   themeStyles.tabBtn,
                   activeTab === 'create' && {
-                    backgroundColor: isDarkMode ? '#1F2F2B' : '#EFF4F2',
+                    backgroundColor: colors.accentTint,
                     borderColor: accentColor,
                   },
                 ]}
@@ -942,7 +946,7 @@ export default function SupportTicketModal({
                             style={[
                               themeStyles.adminReplyPreviewBox,
                               {
-                                backgroundColor: isDarkMode ? '#1B2823' : '#F3FAF7',
+                                backgroundColor: colors.accentTint,
                                 borderColor: isDarkMode ? '#294B3E' : '#CDE7DC',
                               },
                             ]}
@@ -1036,7 +1040,7 @@ export default function SupportTicketModal({
                           style={[
                             themeStyles.categoryChip,
                             active && {
-                              backgroundColor: isDarkMode ? '#1F2F2B' : '#EFF4F2',
+                              backgroundColor: colors.accentTint,
                               borderColor: accentColor,
                             },
                           ]}
@@ -1153,8 +1157,8 @@ export default function SupportTicketModal({
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F4F5F7' },
+const createStyles = (colors: LibraryTheme) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.page },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1162,13 +1166,13 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 0) + 12 : 52,
     paddingBottom: 14,
     paddingHorizontal: 14,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: '#E5E7EB',
   },
   headerBtn: { padding: 6, minWidth: 34, alignItems: 'center' },
   headerTitleWrap: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
-  headerTitle: { fontSize: 17, fontWeight: '700', color: '#111827' },
+  headerTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
   syncBadgeInline: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
   syncDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#10B981' },
   syncBadgeText: { fontSize: 11, fontWeight: '600' },
@@ -1178,7 +1182,7 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: '#E5E7EB',
   },
@@ -1190,45 +1194,45 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
-  tabText: { fontSize: 13.5, fontWeight: '600', color: '#4B5563' },
+  tabText: { fontSize: 13.5, fontWeight: '600', color: colors.secondary },
 
   bodyScroll: { flex: 1, paddingHorizontal: 16, paddingTop: 14 },
 
   centerStateBox: { paddingVertical: 54, alignItems: 'center', gap: 12 },
-  centerStateDesc: { fontSize: 13.5, color: '#6B7280' },
+  centerStateDesc: { fontSize: 13.5, color: colors.secondary },
 
   emptyCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     padding: 24,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     marginTop: 8,
   },
   emptyIconCircle: {
     width: 60,
     height: 60,
     borderRadius: 30,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
   },
-  emptyTitle: { fontSize: 16, fontWeight: '700', color: '#111827', marginBottom: 6, textAlign: 'center' },
-  emptyDesc: { fontSize: 13.5, color: '#6B7280', textAlign: 'center', lineHeight: 20, marginBottom: 18 },
+  emptyTitle: { fontSize: 16, fontWeight: '700', color: colors.text, marginBottom: 6, textAlign: 'center' },
+  emptyDesc: { fontSize: 13.5, color: colors.secondary, textAlign: 'center', lineHeight: 20, marginBottom: 18 },
 
   ticketCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 14,
     padding: 14,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   ticketCardTop: {
     flexDirection: 'row',
@@ -1244,8 +1248,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   statusPillText: { fontSize: 11, fontWeight: '700' },
-  ticketSubject: { fontSize: 15, fontWeight: '700', color: '#111827', marginBottom: 4 },
-  ticketPreview: { fontSize: 13, color: '#4B5563', lineHeight: 19, marginBottom: 10 },
+  ticketSubject: { fontSize: 15, fontWeight: '700', color: colors.text, marginBottom: 4 },
+  ticketPreview: { fontSize: 13, color: colors.secondary, lineHeight: 19, marginBottom: 10 },
   adminReplyPreviewBox: {
     padding: 10,
     borderRadius: 10,
@@ -1253,8 +1257,8 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   adminReplyPreviewLabel: { fontSize: 11.5, fontWeight: '700', marginBottom: 2 },
-  adminReplyPreviewText: { fontSize: 12.5, color: '#374151', lineHeight: 18 },
-  waitingText: { fontSize: 12, fontStyle: 'italic', color: '#6B7280', marginBottom: 10 },
+  adminReplyPreviewText: { fontSize: 12.5, color: colors.secondary, lineHeight: 18 },
+  waitingText: { fontSize: 12, fontStyle: 'italic', color: colors.secondary, marginBottom: 10 },
   ticketCardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1263,20 +1267,20 @@ const styles = StyleSheet.create({
     borderTopColor: '#F1F3F5',
     paddingTop: 9,
   },
-  ticketTimeText: { fontSize: 11.5, color: '#6B7280', flex: 1, marginRight: 8 },
+  ticketTimeText: { fontSize: 11.5, color: colors.secondary, flex: 1, marginRight: 8 },
   threadCountPill: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   threadCountText: { fontSize: 12, fontWeight: '700' },
 
   // Form
   formSectionCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 14,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     marginBottom: 16,
   },
-  formSectionTitle: { fontSize: 13.5, fontWeight: '700', color: '#111827', marginBottom: 8 },
+  formSectionTitle: { fontSize: 13.5, fontWeight: '700', color: colors.text, marginBottom: 8 },
   compactFieldRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1284,10 +1288,10 @@ const styles = StyleSheet.create({
     borderBottomColor: '#F1F3F5',
     paddingVertical: 9,
   },
-  compactFieldLabel: { width: 102, fontSize: 12.5, fontWeight: '600', color: '#6B7280' },
-  compactFieldInput: { flex: 1, fontSize: 13.5, fontWeight: '600', color: '#111827', padding: 0 },
+  compactFieldLabel: { width: 102, fontSize: 12.5, fontWeight: '600', color: colors.secondary },
+  compactFieldInput: { flex: 1, fontSize: 13.5, fontWeight: '600', color: colors.text, padding: 0 },
 
-  inputGroupLabel: { fontSize: 13.5, fontWeight: '700', color: '#111827', marginBottom: 8 },
+  inputGroupLabel: { fontSize: 13.5, fontWeight: '700', color: colors.text, marginBottom: 8 },
   chipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
   categoryChip: {
     width: '48.5%',
@@ -1297,11 +1301,11 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     paddingHorizontal: 10,
     borderRadius: 11,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
-  categoryChipText: { fontSize: 12.5, fontWeight: '600', color: '#374151', flex: 1 },
+  categoryChipText: { fontSize: 12.5, fontWeight: '600', color: colors.secondary, flex: 1 },
 
   priorityRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
   priorityChip: {
@@ -1309,45 +1313,45 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 9,
     borderRadius: 10,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
-  priorityChipText: { fontSize: 12.5, fontWeight: '600', color: '#4B5563' },
+  priorityChipText: { fontSize: 12.5, fontWeight: '600', color: colors.secondary },
 
   formInput: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 14,
     fontWeight: '500',
-    color: '#111827',
+    color: colors.text,
     marginBottom: 14,
   },
   formTextarea: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     minHeight: 116,
     fontSize: 14,
     fontWeight: '500',
-    color: '#111827',
+    color: colors.text,
     marginBottom: 14,
   },
-  errorText: { color: '#DC2626', fontSize: 13, fontWeight: '500', marginBottom: 12 },
+  errorText: { color: colors.danger, fontSize: 13, fontWeight: '500', marginBottom: 12 },
 
   primaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     paddingVertical: 14,
     paddingHorizontal: 18,
     borderRadius: 12,
@@ -1361,12 +1365,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: '#E5E7EB',
   },
-  threadSubject: { fontSize: 14, fontWeight: '700', color: '#111827' },
-  threadCategory: { fontSize: 11.5, color: '#6B7280', marginTop: 2 },
+  threadSubject: { fontSize: 14, fontWeight: '700', color: colors.text },
+  threadCategory: { fontSize: 11.5, color: colors.secondary, marginTop: 2 },
   queueNoticeBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1385,7 +1389,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#2563EB',
+    backgroundColor: colors.accentFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1393,7 +1397,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1402,27 +1406,27 @@ const styles = StyleSheet.create({
     height: 32,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
   },
   userAvatarLetter: { fontSize: 13, fontWeight: '700' },
   msgContentColLeft: { maxWidth: '78%', alignItems: 'flex-start' },
   msgContentColRight: { maxWidth: '78%', alignItems: 'flex-end' },
   msgMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
   adminMetaName: { fontSize: 11.5, fontWeight: '700' },
-  userMetaName: { fontSize: 11.5, fontWeight: '600', color: '#4B5563' },
-  msgTimeText: { fontSize: 10.5, color: '#6B7280' },
+  userMetaName: { fontSize: 11.5, fontWeight: '600', color: colors.secondary },
+  msgTimeText: { fontSize: 10.5, color: colors.secondary },
   adminBubble: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 14,
     borderTopLeftRadius: 4,
     paddingHorizontal: 13,
     paddingVertical: 10,
   },
-  adminBubbleText: { fontSize: 14, color: '#111827', lineHeight: 20 },
+  adminBubbleText: { fontSize: 14, color: colors.text, lineHeight: 20 },
   userBubble: {
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     borderRadius: 14,
     borderTopRightRadius: 4,
     paddingHorizontal: 13,
@@ -1437,27 +1441,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     paddingBottom: Platform.OS === 'ios' ? 24 : 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderTopColor: '#E5E7EB',
   },
   composerInput: {
     flex: 1,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: colors.inset,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 10,
     maxHeight: 100,
     fontSize: 14,
-    color: '#111827',
+    color: colors.text,
   },
   sendBtn: {
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: '#2F6B5F',
+    backgroundColor: colors.accentFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
