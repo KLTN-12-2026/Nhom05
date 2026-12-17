@@ -34,7 +34,9 @@ import { mapHomeBook, type HomeBookItem } from "./home/homeData";
 import ComboOfferRow from './ComboOfferRow';
 import type { CommercePolicy } from './commercePolicy';
 import { useAppNavigation, useAutoHideFooter } from "./navigation";
-import { addOfferToCart, applyPromotionToCart, BookOffer, fetchOffers, offerRow } from './offersService';
+import { addOfferToCart, applyPromotionToCart, BookOffer, fetchOffers, offerRow, getSavedVouchers, saveVoucher, SavedVoucher, promotionRows } from './offersService';
+import { useReaderAccount } from './useReaderAccount';
+import { getAuthenticatedReaderAccount } from './readerAccount';
 import {
   addToCartApi,
   fetchWalletBalanceApi,
@@ -229,9 +231,23 @@ function getComboBooks(combo: BookOffer | null, realBooks: RealBook[]) {
   return result;
 }
 
-export default function OffersScreen() {
-  const { navigate, isDarkMode, isLoggedIn, showLoginAlert, lang } =
-    useAppNavigation();
+export default function OffersScreen({ walletOnly = false }: { walletOnly?: boolean }) {
+  const { navigate, goBack, isDarkMode, isLoggedIn, showLoginAlert, lang } = useAppNavigation();
+  const account = useReaderAccount(isLoggedIn);
+  const [wallet, setWallet] = useState<{ owner: string; rows: SavedVoucher[]; error?: boolean }>();
+  const [walletRevision, setWalletRevision] = useState(0);
+  const savingCode = useRef(false);
+  useEffect(() => {
+    if (!account) return;
+    let active = true;
+    void getSavedVouchers().then(async rows => {
+      if (!Array.isArray(rows)) throw new Error('Dữ liệu voucher không hợp lệ.');
+      if (await getAuthenticatedReaderAccount() === account && active) setWallet({ owner: account, rows });
+    }).catch(() => { if (active) setWallet({ owner: account, rows: [], error: true }); });
+    return () => { active = false; };
+  }, [account, walletRevision]);
+  const savedCodes = useMemo(() => new Map((wallet?.owner === account ? wallet.rows : [])
+    .map(row => [row.code.toUpperCase(), row])), [account, wallet]);
   const { onScroll: handleFooterScroll, showFooter } = useAutoHideFooter();
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -296,6 +312,7 @@ export default function OffersScreen() {
 
   // Load Khoai balance từ ví live
   useEffect(() => {
+    if (walletOnly) return;
     let isMounted = true;
     const loadBalance = async () => {
       try {
@@ -319,7 +336,7 @@ export default function OffersScreen() {
     return () => {
       isMounted = false;
     };
-  }, [isLoggedIn]);
+  }, [isLoggedIn, walletOnly]);
   useMissionVisit('OFFERS', isLoggedIn);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -344,6 +361,7 @@ export default function OffersScreen() {
 
   // Refresh only public offer APIs, including empty lists after admin disables the last offer.
   useEffect(() => {
+    if (walletOnly) return;
     const controller = new AbortController(); let pending = false, shown = false; let toastTimer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       if (pending || AppState.currentState !== 'active') return; pending = true;
@@ -360,7 +378,7 @@ export default function OffersScreen() {
     void refresh(); const timer = setInterval(() => { void refresh(); }, 30000);
     const listener = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); });
     return () => { controller.abort(); clearInterval(timer); if (toastTimer) clearTimeout(toastTimer); listener.remove(); };
-  }, []);
+  }, [walletOnly]);
 
   // 3. Fetch Real Books từ GET /api/home/books
   const fetchBooks = async (signal?: AbortSignal) => {
@@ -447,6 +465,7 @@ export default function OffersScreen() {
 
   // Nạp dữ liệu lần đầu khi vào màn hình
   useEffect(() => {
+    if (walletOnly) return;
     const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Hydrate promotions, packages, and books on mount.
     fetchPackages(controller.signal);
@@ -454,7 +473,7 @@ export default function OffersScreen() {
     fetchBooks(controller.signal);
     fetchSingleDeals(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [walletOnly]);
 
   // Xử lý nút Back phần cứng trên Android khi đang ở Màn hình riêng Combo sách
   useEffect(() => {
@@ -468,6 +487,7 @@ export default function OffersScreen() {
 
   // Kéo xuống để làm mới (Pull-to-refresh) dữ liệu từ Database
   const handleRefresh = async () => {
+    setWalletRevision(value => value + 1);
     setIsRefreshing(true);
     try {
       await Promise.all([
@@ -515,20 +535,8 @@ export default function OffersScreen() {
     bannerAccent,
   };
 
-  const showToast = (title: string, message: string) => {
-    setToast({ visible: true, title, message });
-    setTimeout(() => setToast((p) => ({ ...p, visible: false })), 3000);
-  };
 
-  // Bản đồ quy ước book_id cho các mã promotion (được cấu hình trong DB)
-  const PROMO_BOOK_ID_MAP: Record<string, string> = {
-    P001: "B001",
-    P002: "B002",
-    P003: "B003",
-    P004: "B004",
-    P005: "B005",
-    P006: "B009",
-  };
+
 
   // ==============================================================
   // 1. SÁCH LẺ GIẢM SÂU TỪ ADMIN (DÀNH CHO HERO BANNER CÁNH QUẠT)
@@ -544,7 +552,8 @@ export default function OffersScreen() {
     const singleOffers = bookOffers.filter((o) => o && o.kind === "SINGLE");
     singleOffers.forEach((offer) => {
       const row = offerRow(offer);
-      const bId = String(offer.bookIds?.[0] || offer.id || "").trim();
+      const bId = String(offer.bookIds?.[0] || "").trim();
+      if (!bId) return;
       const pct = offer.originalPotato > 0
         ? Math.max(0, Math.round((1 - offer.potato / offer.originalPotato) * 100))
         : (parseInt(String(offer.discount || "50").replace(/[^0-9]/g, ""), 10) || 50);
@@ -603,7 +612,7 @@ export default function OffersScreen() {
           }
         } catch { }
 
-        const bId = meta.book_id || (pid.startsWith("DEAL_") ? pid.replace(/^DEAL_/, "") : "");
+          const bId = p.book_id || meta.book_id || (pid.startsWith("DEAL_") ? pid.replace(/^DEAL_/, "") : "");
         const pct = p.discount_percent > 0 ? p.discount_percent : (parseInt(String(meta.discount || "50").replace(/[^0-9]/g, ""), 10) || 50);
 
         const dealObj = {
@@ -636,18 +645,11 @@ export default function OffersScreen() {
       }
     });
 
-    // C. Xử lý từng deal: Khớp với realBooks hoặc tạo item hiển thị
-    allDeals.forEach((deal, idx) => {
-      const dealBookId = String(deal.book_id || deal.id || "").trim().toUpperCase();
-      const dealNameNorm = (deal.name || "").trim().toLowerCase();
-
-      // Khớp trong realBooks theo book_id hoặc theo tên tác phẩm
-      const matched = realBooks.find((b) => {
-        const bid = String(b.book_id || "").trim().toUpperCase();
-        if (dealBookId && bid === dealBookId) return true;
-        const bTitle = (b.bookName || "").trim().toLowerCase();
-        return dealNameNorm && bTitle === dealNameNorm;
-      });
+    // Do not infer a checkout target from a marketing title or an offer identifier.
+    allDeals.forEach((deal) => {
+      const dealBookId = String(deal.book_id || "").trim();
+      if (!dealBookId) return;
+      const matched = realBooks.find(b => String(b.book_id || "").trim() === dealBookId);
 
       const pct = parseInt(String(deal.discount || "50").replace(/[^0-9]/g, ""), 10) || 50;
 
@@ -663,142 +665,17 @@ export default function OffersScreen() {
           discount_percent: pct,
           promo_name: deal.discount ? `Giảm ${pct}% - ${deal.name}` : (deal.name || `Giảm ${pct}%`),
         });
-      } else if (deal.name) {
-        const id = deal.book_id || deal.id || `deal-${idx}`;
-        addedBookIds.add(String(id).toUpperCase());
-        let imgUrl = deal.img || null;
-        if (imgUrl && typeof imgUrl === "string" && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(imgUrl)) {
-          const imagePath = imgUrl.startsWith("/") ? imgUrl : `/${imgUrl}`;
-          imgUrl = API_BASE_URL + imagePath;
-        }
-        result.push({
-          book_id: id,
-          bookName: deal.name,
-          author: deal.author || "HALM BOOK",
-          img_url: imgUrl,
-          rent_price: Number(deal.potato) || 8,
-          original_price: Number(deal.originalPotato) || 16,
-          discount_percent: pct,
-          promo_name: deal.discount ? `Giảm ${pct}% - ${deal.name}` : deal.name,
-          category_name: deal.category || "Sách Chọn Lọc",
-          description: null,
-          category_id: null,
-          readCount: 0,
-        });
+
       }
     });
 
     return result;
   }, [bookOffers, realBooks, promotions, singleDeals]);
 
-  // Sách ưu đãi từ mã khuyến mãi database thông thường (P003, P005...)
-  const dbPromotionalBooks = useMemo(() => {
-    const result: any[] = [];
-    const activeNormalPromos = promotions.filter(
-      (p) =>
-        (!p.status || p.status.toUpperCase() === "ACTIVE") &&
-        !String(p.promotion_id || "").startsWith("DEAL_") &&
-        !(p.description && String(p.description).includes('"isSingleDeal"'))
-    );
-
-    if (activeNormalPromos.length === 0 || realBooks.length === 0) return [];
-
-    const promoByBookId = new Map<string, PromotionItem>();
-    activeNormalPromos.forEach((p) => {
-      if (p.book_id) {
-        promoByBookId.set(String(p.book_id).trim().toUpperCase(), p);
-      }
-      if (p.promotion_id) {
-        const pid = String(p.promotion_id).trim().toUpperCase();
-        const mappedBookId =
-          PROMO_BOOK_ID_MAP[pid] || (pid.startsWith("P") ? "B" + pid.slice(1) : null);
-        if (mappedBookId && !promoByBookId.has(mappedBookId)) {
-          promoByBookId.set(mappedBookId, p);
-        }
-      }
-    });
-
-    realBooks.forEach((book) => {
-      const bid = String(book.book_id || "").trim().toUpperCase();
-      let promo = promoByBookId.get(bid);
-      if (!promo) {
-        const bTitleNorm = (book.bookName || "").trim().toLowerCase();
-        if (bTitleNorm) {
-          promo = activeNormalPromos.find((p) => {
-            const pName = (p.promotion_name || "").toLowerCase();
-            const pDesc = (p.description || "").toLowerCase();
-            return pName.includes(bTitleNorm) || pDesc.includes(bTitleNorm);
-          });
-        }
-      }
-
-      if (promo) {
-        const pct = promo.discount_percent > 0 ? promo.discount_percent : 20;
-        const base = book.rent_price ?? 15;
-        const discPrice = Math.max(1, Math.round((base * (100 - pct)) / 100));
-        result.push({
-          ...book,
-          rent_price: discPrice,
-          original_price: base,
-          discount_percent: pct,
-          promo_name: promo.promotion_name || `Giảm ${pct}%`,
-        });
-      }
-    });
-
-    return result;
-  }, [realBooks, promotions]);
-
-  // Backward compatibility alias
-  const promotionalBooks = adminSingleDeals;
-
-  // ==============================================================
-  // 2. SÁCH ƯU ĐÃI THEO THỂ LOẠI (Cho mục "Sách ưu đãi" phía dưới)
-  // Chỉ áp dụng khi người dùng thêm khuyến mãi cho THỂ LOẠI (category_id)
-  // ==============================================================
-  const categoryPromotionalBooks = useMemo(() => {
-    if (promotions.length === 0 || realBooks.length === 0) return [];
-
-    // Lọc các khuyến mãi có áp dụng thể loại (category_id)
-    const categoryPromos = promotions.filter((p) => {
-      const isActive = !p.status || p.status.toUpperCase() === "ACTIVE";
-      const catId = p.category_id || p.category?.category_id;
-      return isActive && !!catId;
-    });
-
-    if (categoryPromos.length === 0) return [];
-
-    const promoByCatId = new Map<number, PromotionItem>();
-    categoryPromos.forEach((p) => {
-      const catId = Number(p.category_id || p.category?.category_id);
-      if (catId) {
-        const existing = promoByCatId.get(catId);
-        if (!existing || (p.discount_percent || 0) > (existing.discount_percent || 0)) {
-          promoByCatId.set(catId, p);
-        }
-      }
-    });
-
-    const result: any[] = [];
-    realBooks.forEach((book) => {
-      const cid = book.category_id !== null ? Number(book.category_id) : null;
-      if (cid !== null && promoByCatId.has(cid)) {
-        const promo = promoByCatId.get(cid)!;
-        const pct = promo.discount_percent > 0 ? promo.discount_percent : 20;
-        const base = book.rent_price ?? 15;
-        const discPrice = Math.max(1, Math.round((base * (100 - pct)) / 100));
-        result.push({
-          ...book,
-          rent_price: discPrice,
-          original_price: base,
-          discount_percent: pct,
-          promo_name: promo.promotion_name || `Ưu đãi thể loại -${pct}%`,
-        });
-      }
-    });
-
-    return result;
-  }, [realBooks, promotions]);
+  // Only use book/category bindings supplied by the server. A promotion ID is not a book ID.
+  const { featured: dbPromotionalBooks, categories: categoryPromotionalBooks } = useMemo(() =>
+    promotionRows(promotions.filter(p => !p.promotion_id.startsWith('DEAL_') &&
+      !p.description?.includes('"isSingleDeal"')), realBooks, offerPolicy), [promotions, realBooks, offerPolicy]);
 
   // ==============================================================
   // 3. TOÀN BỘ SÁCH ƯU ĐÃI (DÀNH CHO MỤC "SÁCH ƯU ĐÃI")
@@ -858,10 +735,19 @@ export default function OffersScreen() {
   // (Lọc bỏ các deal sách lẻ giảm sâu để chỉ hiển thị các Voucher thực thụ)
   // ==============================================================
   const voucherOffers = useMemo(() => {
-    if (promotions.length === 0) return [];
+    if (walletOnly) return [...savedCodes.values()].map(voucher => ({
+      id: voucher.code, code: voucher.code, title: voucher.title, costPotato: 0,
+      category: voucher.isExclusive ? 'Độc quyền' : 'Đã lưu',
+      tag: voucher.status === 'USED' ? 'Đã dùng' : voucher.status === 'EXPIRED' ? 'Hết hạn' : 'Có thể dùng',
+      features: [voucher.description, voucher.discountPercent ? 'Giảm ' + voucher.discountPercent + '%'
+        : 'Giảm ' + (voucher.discountAmount || 0) + ' Khoai',
+        voucher.remainingDays == null ? '' : 'Còn ' + voucher.remainingDays + ' ngày'].filter(Boolean),
+      action: 'Sao chép',
+    }));
     const normalPromos = promotions.filter(
       (p) =>
-        !String(p.promotion_id || "").startsWith("DEAL_") &&
+        Boolean(p.promotion_id?.trim()) && (!p.status || p.status.toUpperCase() === 'ACTIVE') &&
+        !String(p.promotion_id).startsWith("DEAL_") &&
         !(p.description && String(p.description).includes('"isSingleDeal"'))
     );
     return normalPromos.map((p) => {
@@ -876,8 +762,7 @@ export default function OffersScreen() {
         p.description && p.description.trim().length > 0
           ? p.description
           : "Áp dụng cho mọi độc giả của HALM BOOK";
-      const costPotato =
-        amt > 0 ? Math.max(1, Math.round(amt / 1000)) : pct > 0 ? 5 : 10;
+      const costPotato = 0;
 
       const features: string[] = [
         desc,
@@ -885,7 +770,7 @@ export default function OffersScreen() {
         pct > 0
           ? `Chiết khấu ${pct}% khi thuê sách`
           : amt > 0
-            ? `Giảm ngay ${amt.toLocaleString("vi-VN")} đ`
+            ? 'Giảm ngay ' + amt.toLocaleString('vi-VN') + ' Khoai'
             : "Ưu đãi độc quyền toàn hệ thống",
       ];
 
@@ -900,10 +785,10 @@ export default function OffersScreen() {
         tag: pct > 0 ? `GIẢM ${pct}%` : "VOUCHER",
         category: "Ưu Đãi Đặc Quyền",
         features,
-        action: "Nhận Mã",
+        action: savedCodes.has(code) ? 'Sao chép' : 'Nhận Mã',
       };
     });
-  }, [promotions]);
+  }, [promotions, savedCodes, walletOnly]);
 
   // Sách hiển thị trên Hero Banner Cánh Quạt:
   // CHỈ hiển thị đúng các cuốn sách mà Admin cấu hình từ mục "Sách Lẻ Giảm Sâu" (adminSingleDeals)
@@ -1140,19 +1025,27 @@ export default function OffersScreen() {
     );
   };
 
-  // Sao chép mã voucher vào clipboard & thông báo
-  const handleCopyVoucher = async (code: string, title: string) => {
+  const handleCopyVoucher = async (code: string) => {
+    if (!account) { showLoginAlert('Đăng nhập để lưu mã ưu đãi vào ví.'); return; }
+    if (savingCode.current) return;
+    savingCode.current = true;
     try {
-      await Clipboard.setStringAsync(code);
-    } catch {
-      // Fallback
-    }
-    showToast("Đã lưu mã giảm giá!", `Mã "${code}" đã được sao chép vào bộ nhớ tạm.`);
-    Alert.alert(
-      "Nhận Mã Ưu Đãi Thành Công!",
-      `Đã sao chép mã "${code}" (${title}).\nBạn có thể áp dụng mã này khi thuê sách hoặc nạp Khoai!`,
-      [{ text: "Tuyệt vời", style: "default" }]
-    );
+      if (await getAuthenticatedReaderAccount() !== account) return;
+      const existing = savedCodes.get(code.toUpperCase());
+      if (existing && existing.status !== 'AVAILABLE') return;
+      if (!existing) {
+        const saved = await saveVoucher(code);
+        if (await getAuthenticatedReaderAccount() !== account) return;
+        setWallet({ owner: account, rows: [...savedCodes.values(), saved] });
+        setWalletRevision(v => v + 1);
+      }
+      const copied = await Clipboard.setStringAsync(code).catch(() => false);
+      Alert.alert(existing ? 'Kho voucher' : 'Đã lưu vào kho voucher',
+        copied ? 'Đã sao chép mã ' + code + '.' : 'Mã của bạn là ' + code + '.');
+    } catch (error: any) {
+      setWalletRevision(v => v + 1);
+      Alert.alert('Chưa lưu được mã', error?.response?.data?.message || 'Vui lòng thử lại.');
+    } finally { savingCode.current = false; }
   };
 
   // ==============================================================
@@ -1306,7 +1199,8 @@ export default function OffersScreen() {
               styles.voucherActionBtn,
               { backgroundColor: colors.potatoColor },
             ]}
-            onPress={() => handleCopyVoucher(item.code, item.title)}
+          disabled={savedCodes.has(item.code) && savedCodes.get(item.code)?.status !== 'AVAILABLE'}
+          onPress={() => void handleCopyVoucher(item.code)}
             activeOpacity={0.8}
           >
             <MaterialCommunityIcons
@@ -1316,7 +1210,8 @@ export default function OffersScreen() {
               style={{ marginRight: 5 }}
             />
             <Text style={styles.voucherActionBtnText}>
-              {item.action || "Nhận Mã"}
+            {savedCodes.get(item.code)?.status === 'USED' ? 'Đã dùng'
+              : savedCodes.get(item.code)?.status === 'EXPIRED' ? 'Đã hết hạn' : item.action}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1637,6 +1532,23 @@ export default function OffersScreen() {
   // ==============================================================
   // RENDER GIAO DIỆN CHÍNH
   // ==============================================================
+  if (walletOnly) return (
+    <View style={[styles.container, { backgroundColor: colors.screenBg, paddingTop: insets.top }]}>
+      <View style={[styles.headerBar, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
+        <TouchableOpacity onPress={goBack} hitSlop={12} accessibilityLabel="Quay lại">
+          <Ionicons name="arrow-back" size={23} color={colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>Kho voucher của tôi</Text>
+      </View>
+      <ScrollView contentContainerStyle={{ alignItems: 'center', gap: 16, paddingBottom: 100 }}>
+        {!account || wallet?.owner !== account ? <ActivityIndicator color={colors.accent} />
+          : wallet.error ? <Text style={{ color: colors.textPrimary }} onPress={() => setWalletRevision(v => v + 1)}>Chưa tải được mã · Thử lại</Text>
+          : voucherOffers.length ? voucherOffers.map(renderVoucherCard)
+          : <Text style={{ color: colors.textPrimary }} onPress={() => navigate('offers')}>Chưa có mã đã lưu · Xem ưu đãi</Text>}
+      </ScrollView>
+    </View>
+  );
+
   return (
     <View
       style={[

@@ -19,6 +19,8 @@ public class AppCoverageController {
     private final BookRepository books;
     private final AppCoverageService coverage;
     private final EvaluateService reviews;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ReadingProgressService readingProgress;
 
     private Customer customer() {
         Customer user = customers.findCustomerById(sessions.getCurrentAccountId());
@@ -30,11 +32,16 @@ public class AppCoverageController {
     }
     @PostMapping("/coverage")
     public AppCoverageService.Status sync(@PathVariable String bookId, @RequestBody AppCoverageService.Batch batch) {
-        return coverage.sync(customer(), book(bookId), batch);
+        Customer user = customer();
+        Book original = book(bookId);
+        var saved = coverage.sync(user, original, batch);
+        var shared = readingProgress.status(user, original);
+        return new AppCoverageService.Status(shared.contentVersion(), saved.offsetVersion(), saved.total(),
+            saved.confirmed(), shared.readingPercentage(), shared.canEvaluate(), saved.acknowledged());
     }
     @GetMapping("/coverage")
     public ResponseEntity<AppCoverageService.Status> eligibility(@PathVariable String bookId) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(coverage.eligibility(customer(), book(bookId)));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(readingProgress.status(customer(), book(bookId)));
     }
     @PostMapping("/evaluates")
     @ResponseStatus(HttpStatus.CREATED)

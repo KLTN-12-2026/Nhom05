@@ -24,6 +24,8 @@ export const DEFAULT_CATEGORIES: BookCategory[] = [
 ];
 
 export interface UploadedBook {
+  ownerId?: string;
+  localFileKey?: string;
   id: string;
   title: string;
   author: string;
@@ -75,7 +77,7 @@ export interface UploadResult {
 // ============================================================================
 export const fetchBookCategories = async (): Promise<BookCategory[]> => {
   try {
-    const res = await axios.get(`${API_BASE_URL}/api/admin/books/categories`, {
+    const res = await axios.get(`${API_BASE_URL}/api/home/categories`, {
       timeout: 5000,
     });
     if (Array.isArray(res.data) && res.data.length > 0) {
@@ -84,8 +86,8 @@ export const fetchBookCategories = async (): Promise<BookCategory[]> => {
         category_name: c.category_name || c.name || 'Chung',
       }));
     }
-  } catch (err) {
-    // Không kết nối được hoặc endpoint cần auth -> fallback danh mục mặc định
+  } catch {
+    // Giữ danh mục mặc định khi máy chủ không phản hồi.
   }
   return DEFAULT_CATEGORIES;
 };

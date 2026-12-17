@@ -6,7 +6,7 @@ export interface BookOffer {
   discount: string; planKey: string; status: string; bookIds: string[]; books: string[]; bookDetails: Record<string, any>[]; author: string; category: string;
 }
 export interface Promotion {
-  promotion_id: string; promotion_name: string; description?: string; discount_percent: number; discount_amount: number;
+  promotion_id: string; promotion_name: string; description?: string | null; discount_percent: number; discount_amount: number;
   book_id?: string | null; category_id?: number | null; category?: { category_id: number } | null;
   book_details?: Record<string, any> | null; eligible_books?: Record<string, any>[]; status?: string;
 }
@@ -21,6 +21,18 @@ async function mutate(path: string, data?: unknown, method = 'POST') {
   const token = await AsyncStorage.getItem('userToken'); if (!token) throw new Error('Vui lòng đăng nhập.');
   return (await fetchApiWithFallback<any>(path, { method, data, headers: { Authorization: 'Bearer ' + token } })).data;
 }
+export interface SavedVoucher {
+  code: string; title: string; description?: string; status: 'AVAILABLE' | 'USED' | 'EXPIRED';
+  discountPercent?: number; discountAmount?: number; isExclusive?: boolean; remainingDays?: number;
+}
+
+export const getSavedVouchers = () => mutate('/api/home/customer/vouchers', undefined, 'GET') as Promise<SavedVoucher[]>;
+export const saveVoucher = (code: string) => mutate('/api/home/customer/vouchers/save', { code })
+  .then(result => {
+    if (!result?.success || !result.voucher?.code) throw new Error('Chưa xác nhận được voucher.');
+    return result.voucher as SavedVoucher;
+  });
+
 export const addOfferToCart = (offerId: string) => mutate('/api/home/cart/offers/' + encodeURIComponent(offerId));
 export const applyPromotionToCart = (couponCode: string, bookId?: string, planKey?: string) => mutate('/api/home/cart/coupon', { couponCode, bookId, planKey });
 export const clearCartCoupon = () => mutate('/api/home/cart/coupon', undefined, 'DELETE');

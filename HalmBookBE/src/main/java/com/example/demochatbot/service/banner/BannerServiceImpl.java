@@ -26,8 +26,12 @@ public class BannerServiceImpl implements BannerService {
     private final SiteSettingRepository siteSettingRepository;
     private final ObjectMapper objectMapper;
 
+    @org.springframework.beans.factory.annotation.Value("${halm.initialization.enabled:true}")
+    private boolean initializationEnabled = true;
+
     @PostConstruct
     public void initDefaultDataIfEmpty() {
+        if (!initializationEnabled) return;
         try {
             if (bannerRepository.count() == 0) {
                 log.info("Kho dữ liệu Banner rỗng. Tiến hành khởi tạo 5 Banner mặc định vào CSDL...");

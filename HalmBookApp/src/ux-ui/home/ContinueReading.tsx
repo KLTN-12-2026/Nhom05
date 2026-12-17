@@ -4,7 +4,9 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View
 import { API_BASE_URL } from '../apiService';
 import { BookData, useAppNavigation } from '../navigation';
 import { fetchBookDetailFromApi } from '../rentalService';
-import { getCurrentUsername, getUserItem, KEY_READING_BOOKS, KEY_UPLOADED_BOOKS } from '../userStorage';
+import { useReaderAccount } from '../useReaderAccount';
+import { getAuthenticatedReaderAccount } from '../readerAccount';
+import { readPersonalBooks, readReaderShelf } from '../personalLibrary';
 import HomeBookCover from './HomeBookCover';
 import { HomeBookItem, mapHomeBook } from './homeData';
 
@@ -16,10 +18,11 @@ interface Props {
 // Read the existing account-scoped history. No synthetic progress and no storage migration.
 export default function ContinueReading(props: Props) {
   const { isLoggedIn } = useAppNavigation();
-  return <ReadingHistory key={String(isLoggedIn) + ':' + props.refreshKey} {...props} />;
+  const account = useReaderAccount(isLoggedIn);
+  return account ? <ReadingHistory key={JSON.stringify([account, props.refreshKey])} account={account} {...props} /> : null;
 }
 
-function ReadingHistory({ books, refreshKey }: Props) {
+function ReadingHistory({ books, refreshKey, account }: Props & { account: string }) {
   const { isLoggedIn, isDarkMode, navigate } = useAppNavigation();
   const [history, setHistory] = useState<BookData[]>([]);
   const [opening, setOpening] = useState<string | null>(null);
@@ -34,29 +37,14 @@ function ReadingHistory({ books, refreshKey }: Props) {
     if (isLoggedIn) {
       void (async () => {
         try {
-          const username = await getCurrentUsername();
-          if (username === 'guest') return;
-          const raw = await getUserItem(KEY_READING_BOOKS);
-          const parsed: unknown = raw ? JSON.parse(raw) : [];
+          const { history } = await readReaderShelf(account);
           const seen = new Set<string>();
-          const list = Array.isArray(parsed) ? parsed.flatMap((record: unknown): BookData[] => {
-            if (!record || typeof record !== 'object') return [];
-            const book = record as Record<string, unknown>;
-            if (typeof book.id !== 'string' || !book.id.trim() || typeof book.title !== 'string' || !book.title.trim() || seen.has(book.id)) return [];
+          const list = history.filter(book => {
+            if (typeof book.id !== 'string' || !book.id.trim() || typeof book.title !== 'string' || !book.title.trim() || seen.has(book.id)) return false;
             seen.add(book.id);
-            return [{
-              id: book.id, title: book.title,
-              author: typeof book.author === 'string' ? book.author : undefined,
-              img_url: typeof book.img_url === 'string' ? book.img_url : undefined,
-              coverUri: typeof book.coverUri === 'string' ? book.coverUri : undefined,
-              coverImage: typeof book.coverImage === 'string' ? book.coverImage : undefined,
-              isPersonal: book.isPersonal === true || /^(uploaded|upload|personal)[_-]/.test(book.id),
-              fileUri: typeof book.fileUri === 'string' && /^(file:|content:)/.test(book.fileUri) ? book.fileUri : undefined,
-            }];
-          }) : [];
-          // Do not display an earlier account's pending result after logout/account change.
-          const currentUsername = await getCurrentUsername();
-          if (active && username === currentUsername) setHistory(list);
+            return true;
+          });
+          if (active) setHistory(list);
         } catch {
           // An unavailable/invalid history must not break Home or create a fake module.
           if (active) setHistory([]);
@@ -64,7 +52,7 @@ function ReadingHistory({ books, refreshKey }: Props) {
       })();
     }
     return () => { active = false; generation.current += 1; };
-  }, [isLoggedIn, refreshKey]);
+  }, [account, isLoggedIn, refreshKey]);
 
   const resume = async (record: BookData) => {
     if (busy.current || !isLoggedIn) return;
@@ -74,17 +62,17 @@ function ReadingHistory({ books, refreshKey }: Props) {
     setMessage(null);
     try {
       const catalogBook = books.find(book => book.id === record.id);
-      const uploaded = record.isPersonal ? JSON.parse(await getUserItem(KEY_UPLOADED_BOOKS) || '[]') as BookData[] : [];
-      const book = record.isPersonal ? uploaded.find(item => item.id === record.id) || record
+      const book = record.isPersonal ? (await readPersonalBooks(account)).find(item => item.id === record.id)
         : catalogBook || mapHomeBook(await fetchBookDetailFromApi(record.id), API_BASE_URL);
-      if (requestGeneration !== generation.current) return;
+      if (await getAuthenticatedReaderAccount() !== account || requestGeneration !== generation.current) return;
       if (!book) {
+        if (record.isPersonal) setHistory(list => list.filter(item => item.id !== record.id));
         setMessage('Chưa thể mở tác phẩm này. Sách có thể đã thay đổi hoặc kết nối đang gián đoạn. Bạn có thể thử lại.');
         return;
       }
       // Intentionally omit initialChapterIndex: the unchanged reader restores saved progress
       // and checks access itself. No fabricated page, percentage or access permission.
-      navigate('reader', book);
+      navigate('reader', record.isPersonal ? { ...book, isPersonal: true } : book);
     } catch {
       if (requestGeneration === generation.current) setMessage('Không thể tiếp tục đọc lúc này. Vui lòng thử lại.');
     } finally {

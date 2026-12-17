@@ -5,6 +5,8 @@ import com.example.demochatbot.model.Customer;
 import com.example.demochatbot.repository.AccountRepository;
 import com.example.demochatbot.repository.CustomerRepository;
 import com.example.demochatbot.service.account.CustomUserDetails;
+import com.example.demochatbot.realtime.ProfileEdited;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -14,6 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CustomerServiceImpl implements CustomerService {
+
+    @Autowired
+    private ApplicationEventPublisher events;
 
     @Autowired
     private CustomerRepository customerRepository;
@@ -73,6 +78,8 @@ public class CustomerServiceImpl implements CustomerService {
         if (result <= 0) {
             throw new RuntimeException("Lỗi khi cập nhật thông tin khách hàng!");
         }
+        // JPQL bulk updates bypass Hibernate's entity change callbacks.
+        events.publishEvent(new ProfileEdited(existingCustomer.getCustomer_id()));
         return customerRepository.findCustomerById(accountId);
     }
 

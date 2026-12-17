@@ -1,5 +1,6 @@
+import { useRealtime, useRealtimeRevision } from '@/hooks/useRealtime';
 import VoucherScopeFields from './VoucherScopeFields';
-import { rentalPlanPrice } from '@/services/commercePolicyService';
+import { activePlanPrice, rentalPlanPrice, rentalPriceLabel } from '@/services/commercePolicyService';
 import { getAdminCommercePolicy } from '@/services/commercePolicyService';
 import OfferTermsFields from './OfferTermsFields';
 import React, { useState, useEffect, useRef } from 'react';
@@ -99,10 +100,12 @@ export default function QuanLyUuDai() {
 
   const [offerPlans, setOfferPlans] = useState([]);
   const [voucherCategories, setVoucherCategories] = useState([]);
-  useEffect(() => { axiosInstance.get('/api/home/categories').then(r => setVoucherCategories(r.data)).catch(() => {}); }, []);
+  const catalogRevision = useRealtimeRevision('CATALOG');
+  const policyRevision = useRealtimeRevision('POLICY');
+  useEffect(() => { axiosInstance.get('/api/home/categories').then(r => setVoucherCategories(r.data)).catch(() => {}); }, [catalogRevision]);
   const [savingOffer, setSavingOffer] = useState(false);
   const offerPending = useRef(false);
-  useEffect(() => { getAdminCommercePolicy().then(p => setOfferPlans(p.plans)).catch(() => {}); }, []);
+  useEffect(() => { getAdminCommercePolicy().then(p => setOfferPlans(p.plans)).catch(() => {}); }, [policyRevision]);
   const carouselRef = useRef(null);
   const [realBooksList, setRealBooksList] = useState([]);
   const priceForBook = (id, key) => { const book = realBooksList.find(b => b.id === id); const plan = offerPlans.find(p => p.key === (key || '7')); return plan ? rentalPlanPrice(plan, book?.price) : 0; };
@@ -119,17 +122,17 @@ export default function QuanLyUuDai() {
           id: b.book_id || b.id,
           title: b.bookName || b.title || 'Tác phẩm',
           author: b.author || 'HALM BOOK',
-          price: b.price !== undefined ? b.price : (b.rent_price || 15),
+          price: b.rent_price ?? b.price ?? null,
           img: b.img_url || b.img || '/logo.png',
           category: b.category_name || 'Sách Chọn Lọc'
         })));
       })
       .catch(() => {});
-  }, []);
+  }, [catalogRevision]);
 
   // Tải danh sách Gói Nạp từ MySQL (lấy toàn bộ các gói, bao gồm cả gói đang ẩn)
-  const fetchPackages = async () => {
-    setLoadingPackages(true);
+  const fetchPackages = async (silent = false) => {
+    if (!silent) setLoadingPackages(true);
     try {
       let res;
       try {
@@ -156,8 +159,8 @@ export default function QuanLyUuDai() {
   };
 
   // Tải danh sách Voucher từ MySQL
-  const fetchVouchers = async () => {
-    setLoadingVouchers(true);
+  const fetchVouchers = async (silent = false) => {
+    if (!silent) setLoadingVouchers(true);
     try {
       const res = await axiosInstance.get('/api/admin/promotions');
       const list = Array.isArray(res.data) ? res.data : [];
@@ -177,6 +180,9 @@ export default function QuanLyUuDai() {
     catch (error) { showToast(error?.response?.data?.message || 'Không tải được combo/deal từ máy chủ.', 'error'); }
   };
 
+  useRealtime('PACKAGES', () => fetchPackages(true));
+  useRealtime('PROMOTIONS', () => fetchVouchers(true));
+  useRealtime('OFFERS', fetchOffers);
   useEffect(() => {
     fetchPackages();
     fetchVouchers();
@@ -238,6 +244,23 @@ export default function QuanLyUuDai() {
       isActive: pkgForm.isActive
     };
 
+    if (!payload.packageName) {
+      showToast('Vui lòng nhập tên gói nạp.', 'error');
+      return;
+    }
+    if (!Number.isInteger(payload.potatoAmount) || payload.potatoAmount <= 0) {
+      showToast('Số Khoai gốc phải là số nguyên lớn hơn 0.', 'error');
+      return;
+    }
+    if (!Number.isInteger(payload.bonusPotato) || payload.bonusPotato < 0) {
+      showToast('Số Khoai tặng thêm không được âm.', 'error');
+      return;
+    }
+    if (!Number.isFinite(payload.priceVnd) || payload.priceVnd < 1000 || !Number.isInteger(payload.priceVnd)) {
+      showToast('Giá gói nạp tối thiểu phải là 1.000 VNĐ.', 'error');
+      return;
+    }
+
     try {
       if (editingPkg) {
         await axiosInstance.put(`/api/home/potato/packages/${editingPkg.packageId}`, payload);
@@ -247,10 +270,9 @@ export default function QuanLyUuDai() {
         showToast(`Thêm gói nạp "${payload.packageName}" thành công!`, 'success');
       }
       await fetchPackages();
-    } catch (err) {
-      showToast('Lỗi lưu gói nạp: ' + (err.response?.data?.message || (err.response?.data?.message || err.response?.data?.error || err.message)), 'error');
-    } finally {
       setIsPkgModalOpen(false);
+    } catch (err) {
+      showToast('Lỗi lưu gói nạp: ' + (err.response?.data?.message || err.response?.data?.error || err.message), 'error');
     }
   };
 
@@ -1280,7 +1302,7 @@ export default function QuanLyUuDai() {
                   <option value="">+ Bấm để chọn thêm sách vào combo (tự động cộng giá gốc & tính giá ưu đãi)</option>
                   {realBooksList.map(b => (
                     <option key={b.id} value={b.id}>
-                      [{b.id}] {b.title} - {b.author} ({b.price} Khoai)
+                      [{b.id}] {b.title} - {b.author} ({rentalPriceLabel(activePlanPrice(offerPlans, comboForm.planKey, b.price))})
                     </option>
                   ))}
                 </select>
@@ -1381,7 +1403,7 @@ export default function QuanLyUuDai() {
                   <option value="">-- Chọn ấn phẩm từ CSDL để tự động điền thông tin --</option>
                   {realBooksList.map(b => (
                     <option key={b.id} value={b.id}>
-                      [{b.id}] {b.title} - {b.author} ({b.price} Khoai)
+                      [{b.id}] {b.title} - {b.author} ({rentalPriceLabel(activePlanPrice(offerPlans, dealForm.planKey, b.price))})
                     </option>
                   ))}
                 </select>

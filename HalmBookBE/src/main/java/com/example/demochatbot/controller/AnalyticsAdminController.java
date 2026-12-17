@@ -40,11 +40,8 @@ public class AnalyticsAdminController {
         return new Window(from, today);
     }
     private Data data() {
-        List<Orders> requests = ordersRepository.findAll().stream().filter(o ->
-            "VND".equalsIgnoreCase(o.getPaymentCurrency()) && o.getOrderType() != null && o.getOrderType().startsWith("TOPUP")
-            && Double.isFinite(o.getTotal_amount()) && o.getTotal_amount() >= 0).toList();
-        List<Orders> paid = requests.stream().filter(o -> Set.of("APPROVED", "PAID", "SUCCESS")
-            .contains(Objects.toString(o.getPayment_status(), "").toUpperCase(Locale.ROOT))).toList();
+        List<Orders> requests = ordersRepository.findAll().stream().filter(AdminTopups::isRequest).toList();
+        List<Orders> paid = requests.stream().filter(AdminTopups::isPaid).toList();
         return new Data(paid, requests, bookRepository.findAll(), customerRepository.findAll(), accessRecordRepository.findAll());
     }
     private boolean in(Orders order, Window range) {
@@ -133,9 +130,7 @@ public class AnalyticsAdminController {
             "categoryChart", Map.of("labels", categories.keySet(), "catPercentages", categories.values().stream().map(n -> accessCount == 0 ? 0.0 : n * 100.0 / accessCount).toList()));
         List<Map<String, Object>> transactions = new ArrayList<>();
         for (Orders order : data.requests().stream().sorted(Comparator.comparing(Orders::getOrder_date, Comparator.nullsLast(Comparator.reverseOrder()))).limit(5).toList()) {
-            String status = Objects.toString(order.getPayment_status(), "PENDING").toUpperCase(Locale.ROOT);
-            String displayStatus = Set.of("APPROVED", "PAID", "SUCCESS").contains(status) ? "approved"
-                : Set.of("REJECTED", "FAILED", "CANCELLED", "EXPIRED").contains(status) ? "rejected" : "pending";
+            String displayStatus = AdminTopups.displayStatus(order);
             transactions.add(Map.of("id", "ORD-" + order.getOrders_id(), "userName", order.getCustomer() == null ? "" : Objects.toString(order.getCustomer().getCustomerName(), ""),
                 "amount", order.getTotal_amount(), "status", displayStatus, "date", order.getOrder_date() == null ? "" : order.getOrder_date().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))));
         }

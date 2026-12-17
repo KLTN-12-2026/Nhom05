@@ -1,6 +1,6 @@
 import { getLibraryTheme } from './libraryTheme';
 import { CosmicBackground } from './CosmicBackground';
-import { CANDIDATE_API_URLS } from './apiService';
+import { fetchApiWithFallback } from './apiService';
 import React, { useEffect, useState } from 'react';
 import {
   StyleSheet,
@@ -17,15 +17,8 @@ import { useAppNavigation } from './navigation';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
 import { getBookCoverSource } from './bookCovers';
-import { getBookChapterLabel } from './bookContentService';
-import axios from 'axios';
-
-
-
-
-
-
-
+import { getRankedHomeBooks, getRecentHomeBooks, HomeBookItem, readHomePage } from './home/homeData';
+import { useRecommendedBooks } from './home/useRecommendedBooks';
 interface DmTrangChuProps {
   isDarkMode: boolean;
   onToggleDarkMode: () => void;
@@ -33,56 +26,37 @@ interface DmTrangChuProps {
 
 export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuProps) {
   const { navigate } = useAppNavigation();
-  const [books, setBooks] = useState<any[]>([]);
+  const [books, setBooks] = useState<HomeBookItem[]>([]);
+  const recommended = useRecommendedBooks(books, 7);
+  const recent = getRecentHomeBooks(books).slice(0, 7);
+  const ranked = getRankedHomeBooks(books);
+  const rated = books.filter(book => Number(book.rating) > 0)
+    .sort((a, b) => Number(b.rating) - Number(a.rating)).slice(0, 5);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   
   const styles = getStyles(isDarkMode);
   const colors = getLibraryTheme(isDarkMode);
 
   useEffect(() => {
-    let isMounted = true;
-    const fetchBooks = async () => {
-      setIsLoading(true);
-      for (const baseUrl of CANDIDATE_API_URLS) {
-        try {
-          const res = await axios.get(`${baseUrl}/api/home/books`, {
-            params: { page: 0, size: 50 },
-            timeout: 6000,
-          });
-          const raw = res.data;
-          const list = Array.isArray(raw)
-            ? raw
-            : Array.isArray(raw?.content)
-              ? raw.content
-              : Array.isArray(raw?.data)
-                ? raw.data
-                : [];
-          if (isMounted) {
-            const mapped = list.map((item: any, idx: number) => ({
-              id: String(item.book_id || item.id || `book-${idx}`),
-              title: String(item.bookName || item.title || 'Chưa có tiêu đề'),
-              author: item.author || 'HALM BOOK',
-              chapter: getBookChapterLabel({ ...item, id: String(item.book_id || item.id || `book-${idx}`), title: String(item.bookName || item.title || '') }),
-              img_url: item.img_url || item.img,
-              category_name: item.category_name || item.tag || 'Sách hay',
-              price: item.rent_price !== undefined ? item.rent_price : item.price,
-              description: item.description || item.desc || '',
-            }));
-            setBooks(mapped);
-            setIsLoading(false);
-            return;
-          }
-        } catch {
-          // thử URL tiếp theo
+    const controller = new AbortController();
+    const { signal } = controller;
+    void (async () => {
+      const catalog = new Map<string, HomeBookItem>();
+      try {
+        let totalPages = 1;
+        for (let page = 0; page < totalPages && !signal.aborted; page++) {
+          const response = await fetchApiWithFallback('/api/home/books', { params: { page, size: 50 }, signal });
+          const result = readHomePage(response.data, response.baseUrl);
+          totalPages = result.totalPages;
+          result.books.forEach(book => catalog.set(book.id, book));
         }
+      } catch {
+        // Keep earlier pages if a later request is interrupted.
+      } finally {
+        if (!signal.aborted) { setBooks([...catalog.values()]); setIsLoading(false); }
       }
-      if (isMounted) setIsLoading(false);
-    };
-
-    fetchBooks();
-    return () => {
-      isMounted = false;
-    };
+    })();
+    return () => controller.abort();
   }, []);
 
   const renderNovelCard = (novel: any, width: number | string = 110) => {
@@ -209,11 +183,11 @@ export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuP
           </View>
           {isLoading ? (
             <ActivityIndicator size="small" color="#5a8b82" style={{ padding: 20 }} />
-          ) : books.length === 0 ? (
+        ) : recommended.length === 0 ? (
             <Text style={styles.emptyText}>Chưa có dữ liệu sách</Text>
           ) : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollList}>
-              {books.slice(0, 7).map(n => renderNovelCard(n, 120))}
+            {recommended.map(n => renderNovelCard(n, 120))}
             </ScrollView>
           )}
         </View>
@@ -226,7 +200,7 @@ export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuP
           </View>
           {books.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollList}>
-              {books.slice().reverse().slice(0, 7).map(n => renderNovelCard(n, 120))}
+            {recent.map(n => renderNovelCard(n, 120))}
             </ScrollView>
           )}
         </View>
@@ -248,18 +222,18 @@ export default function DmTrangChu({ isDarkMode, onToggleDarkMode }: DmTrangChuP
             >
               <View style={styles.rankPage}>
                 <View style={styles.rankPageHeader}>
-                  <Text style={styles.rankPageTitle}>🏆 Top Tuần</Text>
+              <Text style={styles.rankPageTitle}>🏆 Lượt đọc</Text>
                   <Text style={styles.rankPageMore}>Xem thêm ›</Text>
                 </View>
-                {books.slice(0, 5).map((novel, index) => renderRankItem(novel, index))}
+            {ranked.map((novel, index) => renderRankItem(novel, index))}
               </View>
 
               <View style={styles.rankPage}>
                 <View style={styles.rankPageHeader}>
-                  <Text style={styles.rankPageTitle}>🔥 Top Tháng</Text>
+              <Text style={styles.rankPageTitle}>🔥 Đánh giá cao</Text>
                   <Text style={styles.rankPageMore}>Xem thêm ›</Text>
                 </View>
-                {books.slice().reverse().slice(0, 5).map((novel, index) => renderRankItem(novel, index))}
+            {rated.map((novel, index) => renderRankItem(novel, index))}
               </View>
             </ScrollView>
           </View>

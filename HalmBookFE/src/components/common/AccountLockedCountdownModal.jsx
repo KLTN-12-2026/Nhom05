@@ -1,3 +1,4 @@
+import { onRealtime, realtimeConnected } from '@/services/realtime';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import { isTokenValid, getValidAuthToken, clearAuthSession } from '@/services/authToken';
@@ -101,7 +102,6 @@ export default function AccountLockedCountdownModal() {
 
   // 5. Heartbeat Polling định kỳ kiểm tra trạng thái tài khoản (chỉ chạy ở phía User)
   useEffect(() => {
-    if (isCurrentlyInAdmin()) return;
 
     const checkStatus = async () => {
       if (isCurrentlyInAdmin()) return;
@@ -135,11 +135,15 @@ export default function AccountLockedCountdownModal() {
     };
 
     const timeoutId = setTimeout(checkStatus, 1000);
-    const intervalId = setInterval(checkStatus, CHECK_INTERVAL_MS);
+    const unsubscribe = onRealtime('ACCOUNT', checkStatus);
+    const intervalId = setInterval(() => {
+      if (!realtimeConnected()) void checkStatus();
+    }, CHECK_INTERVAL_MS);
 
     return () => {
       clearTimeout(timeoutId);
       clearInterval(intervalId);
+      unsubscribe();
     };
   }, [triggerLock]);
 

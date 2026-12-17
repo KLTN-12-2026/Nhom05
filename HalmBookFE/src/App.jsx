@@ -1,3 +1,4 @@
+import { useRealtimeSession } from '@/hooks/useRealtime';
 import { useEffect } from 'react';
 import { BrowserRouter, useLocation } from 'react-router-dom';
 import AppRoutes from '@/routes/AppRoutes';
@@ -9,6 +10,7 @@ import PageErrorBoundary from '@/components/common/PageErrorBoundary';
 
 function RouteThemeManager() {
   const location = useLocation();
+  useRealtimeSession();
 
   useEffect(() => {
     const isAdmin = location.pathname.startsWith('/admin');

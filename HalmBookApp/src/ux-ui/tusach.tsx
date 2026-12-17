@@ -1,3 +1,6 @@
+import { useReaderAccount } from './useReaderAccount';
+import { getAuthenticatedReaderAccount } from './readerAccount';
+import { readReaderShelf, removeShelfBooks, rememberPersonalBook } from './personalLibrary';
 import { CosmicBackground } from './CosmicBackground';
 import { getLibraryTheme, type LibraryTheme } from './libraryTheme';
 import { useMissionVisit } from './useMissionTracking';
@@ -21,28 +24,21 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getBookCoverSource } from './bookCovers';
 import { BookData, useAppNavigation, useAutoHideFooter } from './navigation';
-import { READING_BOOKS_LIST_KEY, addToReadingList } from './readingHistory';
+import { addToReadingList } from './readingHistory';
 import {
   getUserItem,
-  setUserItem,
-  removeUserItem,
-  KEY_READING_BOOKS,
-  KEY_UPLOADED_BOOKS,
   KEY_FAVORITES_BOOKS,
   KEY_CURRENT_READING,
   KEY_GIFTED_BOOKS,
 } from './userStorage';
 import { getUnreadNotificationCount } from './notificationService';
 import { fetchBookshelfFromApi, isPersonalOrLocalBook, RentedBookItem } from './rentalService';
+import { fetchApiWithFallback } from './apiService';
 import { fetchFavoriteBooksFromApi } from './favoriteService';
 
 // ============================================================================
 // [GIẢI THÍCH CODE]: Các hằng số Storage Key
 // ============================================================================
-const UPLOADED_STORAGE_KEY = KEY_UPLOADED_BOOKS;
-const FAVORITES_STORAGE_KEY = KEY_FAVORITES_BOOKS;
-const CURRENT_READING_KEY = KEY_CURRENT_READING;
-
 // Tính toán kích thước để hiển thị chính xác 1 hàng gồm 3 cuốn sách
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const HORIZONTAL_PADDING = 16;
@@ -159,6 +155,12 @@ const getPlaceholderColors = (title: string) => {
 };
 
 export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: BookshelfTab }) {
+  const { isLoggedIn } = useAppNavigation();
+  const account = useReaderAccount(isLoggedIn);
+  return <OwnedBookshelf key={account || 'guest'} initialTab={initialTab} account={account} />;
+}
+
+function OwnedBookshelf({ initialTab, account }: { initialTab: BookshelfTab; account: string | null }) {
   const {
     navigate,
     navigateTab,
@@ -221,55 +223,18 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
     if (shelfRequest.current) return shelfRequest.current;
     const operation = (async () => {
     try {
-      const [rawReading, currentReading, storedUploaded, storedFav, storedGifted, token] = await Promise.all([
-        getUserItem(KEY_READING_BOOKS),
-        getUserItem(CURRENT_READING_KEY),
-        getUserItem(KEY_UPLOADED_BOOKS),
+      const [shelf, storedFav, storedGifted, token] = await Promise.all([
+        readReaderShelf(account, true),
         getUserItem(KEY_FAVORITES_BOOKS),
         getUserItem(KEY_GIFTED_BOOKS),
         AsyncStorage.getItem('userToken'),
       ]);
 
-      // 1. Sách đang đọc
-      if (rawReading) {
-        try {
-          const parsed = JSON.parse(rawReading);
-          setReadingList(Array.isArray(parsed) ? parsed : []);
-        } catch {
-          setReadingList([]);
-        }
-      } else if (currentReading) {
-        try {
-          const parsedCurrent = JSON.parse(currentReading);
-          setReadingList(parsedCurrent && parsedCurrent.title ? [parsedCurrent] : []);
-        } catch {
-          setReadingList([]);
-        }
-      } else {
-        setReadingList([]);
-      }
-
-      // 2. Sách tải lên cá nhân (Tab 'tailen') - Chỉ hiển thị sách do người dùng tự tải từ thiết bị
-      if (storedUploaded) {
-        try {
-          const parsed = JSON.parse(storedUploaded);
-          const cleanUploaded = Array.isArray(parsed)
-            ? parsed.filter((b: any) => {
-                const id = String(b.id || b.book_id || '');
-                const isSample = /^B0(0[1-9]|10)$/i.test(id);
-                return !isSample && (b.fileUri || b.isPersonal || b.fileName);
-              })
-            : [];
-          setUploadedList(cleanUploaded);
-          if (Array.isArray(parsed) && cleanUploaded.length !== parsed.length) {
-            setUserItem(KEY_UPLOADED_BOOKS, JSON.stringify(cleanUploaded)).catch(() => {});
-          }
-        } catch {
-          setUploadedList([]);
-        }
-      } else {
-        setUploadedList([]);
-      }
+      if (await getAuthenticatedReaderAccount() !== account) return;
+      setReadingList(shelf.history);
+      setUploadedList(shelf.uploads.filter(book =>
+        !/^B0(0[1-9]|10)$/i.test(book.id) && (book.fileUri || book.isPersonal || book.fileName)
+      ));
 
       // 3. Sách yêu thích & Sách đang thuê (đồng bộ trực tiếp 2 chiều với Backend MySQL)
       let currentFavs: BookshelfItem[] = [];
@@ -420,13 +385,40 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
     shelfRequest.current = operation;
     void operation.finally(() => { if (shelfRequest.current === operation) shelfRequest.current = null; });
     return operation;
-  }, [lang]);
+  }, [lang, account]);
 
   const handleRefreshBookshelf = useCallback(async () => {
     setRefreshing(true);
     await loadBookshelfData();
     setRefreshing(false);
   }, [loadBookshelfData]);
+
+  const returning = useRef(false);
+  const confirmReturn = (item: BookshelfItem) => {
+    if (!account || activeTab !== 'dangthue' || item.isForever || item.expired || returning.current) return;
+    const record = Number(item.accessRecordId);
+    const target = Number.isSafeInteger(record) && record > 0 ? String(record) : item.id;
+    if (!target || (!record && /^\d+$/.test(target))) return;
+    Alert.alert('Trả sách trước hạn', 'Trả “' + item.title + '” sẽ kết thúc quyền đọc ngay và không hoàn Khoai.', [
+      { text: 'Hủy', style: 'cancel' },
+      { text: 'Trả sách', style: 'destructive', onPress: async () => {
+        if (returning.current) return;
+        returning.current = true;
+        try {
+          const token = await AsyncStorage.getItem('userToken');
+          if (!token || await getAuthenticatedReaderAccount() !== account) return;
+          await fetchApiWithFallback('/api/home/bookshelf/' + encodeURIComponent(target) + '/return', {
+            method: 'POST', headers: { Authorization: 'Bearer ' + token },
+          });
+          if (await getAuthenticatedReaderAccount() !== account) return;
+          await shelfRequest.current;
+          await handleRefreshBookshelf();
+        } catch (error: any) {
+          Alert.alert('Trả sách', error?.response?.data?.message || 'Chưa thể trả sách. Hãy kiểm tra lại tủ sách.');
+        } finally { returning.current = false; }
+      } },
+    ]);
+  };
 
   useEffect(() => {
     void loadBookshelfData();
@@ -512,28 +504,15 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
           text: lang === 'en' ? 'Delete' : 'Xoá',
           style: 'destructive',
           onPress: async () => {
-            if (isUploadedTab) {
-              const updated = uploadedList.filter((b) => !selectedIds.includes(b.id));
-              setUploadedList(updated);
+            try {
+              if (!account) return;
+              await removeShelfBooks(account, selectedIds, isUploadedTab);
+              if (isUploadedTab) setUploadedList(list => list.filter(book => !selectedIds.includes(book.id)));
+              setReadingList(list => list.filter(book => !selectedIds.includes(book.id)));
               setSelectedIds([]);
               setIsEditing(false);
-              await setUserItem(KEY_UPLOADED_BOOKS, JSON.stringify(updated));
-            } else {
-              const updated = readingList.filter((b) => !selectedIds.includes(b.id));
-              setReadingList(updated);
-              setSelectedIds([]);
-              setIsEditing(false);
-              await setUserItem(KEY_READING_BOOKS, JSON.stringify(updated));
-
-              try {
-                const currentRaw = await getUserItem(CURRENT_READING_KEY);
-                if (currentRaw) {
-                  const parsed = JSON.parse(currentRaw);
-                  if (selectedIds.includes(parsed.id)) {
-                    await removeUserItem(CURRENT_READING_KEY);
-                  }
-                }
-              } catch { }
+            } catch {
+              Alert.alert('Chưa xóa được sách', 'Vui lòng mở lại tủ sách và thử lại.');
             }
           },
         },
@@ -551,9 +530,24 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
       return;
     }
 
+    const personalUpload = isPersonalOrLocalBook(item);
+    if (personalUpload) {
+      if (!account) {
+        showLoginAlert('Vui lòng đăng nhập để mở sách cá nhân.');
+        return;
+      }
+      try {
+        const owned = await rememberPersonalBook(account, item);
+        item = { ...owned, isPersonal: true };
+      } catch {
+        Alert.alert('Chưa mở được sách', 'Vui lòng mở lại tủ sách bằng đúng tài khoản.');
+        return;
+      }
+    }
+
     // Tự động thêm vào Sách đang đọc kèm đầy đủ ảnh bìa (coverUri/coverImage)
     const rawCover = item.coverUri || item.coverImage || item.img_url;
-    await addToReadingList({
+    if (!personalUpload) await addToReadingList({
       ...item,
       coverImage: rawCover,
       coverUri: rawCover,
@@ -593,7 +587,7 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
         coverUri: rawCover,
         chapters: item.chapters,
       };
-      await setUserItem(CURRENT_READING_KEY, JSON.stringify(bookData)).catch(() => { });
+      if (!personalUpload && account) await AsyncStorage.setItem(`${KEY_CURRENT_READING}_${account}`, JSON.stringify(bookData)).catch(() => { });
       navigate('reader', bookData);
     } else {
       navigate('bookDetail', {
@@ -990,7 +984,9 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
                   key={`${item.id}_${item.accessRecordId ?? index}`}
                   style={[themeStyles.bookCard, activeTab === 'dathue' && { opacity: 0.88 }]}
                   activeOpacity={0.85}
-                  onPress={() => handleBookPress(item)}
+                    onPress={() => handleBookPress(item)}
+                    onLongPress={activeTab === 'dangthue' && !item.isForever && !isExpiredNow ? () => confirmReturn(item) : undefined}
+                    accessibilityHint={activeTab === 'dangthue' && !item.isForever && !isExpiredNow ? 'Nhấn giữ để trả trước hạn' : undefined}
                 >
                   {/* Bìa sách */}
                   <View style={themeStyles.bookCover}>
@@ -1111,7 +1107,8 @@ export default function TuSach({ initialTab = 'dangdoc' }: { initialTab?: Booksh
                         themeStyles.rentalDurationSub,
                         (countdownText || isExpiringSoon || isExpiredNow) && themeStyles.rentalDurationSubWarn,
                       ]}
-                      numberOfLines={1}
+                          onPress={!item.isForever && !isExpiredNow ? () => confirmReturn(item) : undefined}
+                          numberOfLines={1}
                     >
                       {isExpiredNow
                         ? (lang === 'en' ? 'Expired rental' : 'Hết hạn thuê')

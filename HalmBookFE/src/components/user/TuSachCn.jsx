@@ -1,4 +1,7 @@
+import { useRealtime, useRealtimeRevision } from '@/hooks/useRealtime';
+import useProfileStats from '@/hooks/useProfileStats';
 import { useMissionVisit } from '@/hooks/useMissionTracking';
+import useReaderOwner from '@/hooks/useReaderOwner';
 import { inlinePageStyle1 } from './styles/TuSachCn.styles.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -6,6 +9,7 @@ import UserLayout from './layout/UserLayout';
 import { isDarkMode, applyTheme } from '@/utils/theme';
 import { getCurrentCustomer } from '@/services/customerService';
 import { getCustomerBookshelf } from '@/services/orderService';
+import { getCommercePolicy, activePlanPrice, rentalPriceLabel } from '@/services/commercePolicyService';
 import { formatCustomerId, getTierInfo, getTierBadgeClass } from '@/utils/tierUtils';
 import AvatarWithFrame from '@/components/common/AvatarWithFrame';
 import { getPersonalBooksMetadata, deletePersonalBook } from '@/services/personalBookService';
@@ -18,16 +22,10 @@ const ASSETS = { fonts: 'https://fonts.googleapis.com/css2?family=Inter:wght@300
 function createStars() { return Array.from({ length: 25 }, (_, id) => ({ id, size: Math.random() * 2.5 + .5, top: Math.random() * 100, left: Math.random() * 100, duration: Math.random() * 3 + 2, delay: Math.random() * 3 })); }
 function handleImageError(event, fallback = '/logo.png') { const image = event.currentTarget; if (image.dataset.fallbackAttempted) return; image.dataset.fallbackAttempted = 'true'; image.src = fallback; }
 
-const RENEW_PRICING = {
-    '7': 9,
-    '14': 15,
-    '30': 25
-};
-
 function getBotReply(input, bookshelf = [], potatoBalance = 0) {
     const query = input.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     if (query.includes('khoai')) return `Số dư hiện tại của bạn là ${potatoBalance.toLocaleString()} Khoai Tây 🥔. Bạn có thể dùng Khoai để thuê thêm sách hoặc gia hạn thời gian mượn!`;
-    if (query.includes('gia han') || query.includes('het han')) return "Bạn có thể bấm nút Thêm thời gian đọc ngay trên thẻ sách. Các gói gồm: +7 ngày (9 Khoai), +14 ngày (15 Khoai) hoặc +30 ngày (25 Khoai).";
+    if (query.includes('gia han') || query.includes('het han')) return "Bạn có thể bấm nút Thêm thời gian đọc ngay trên thẻ sách để xem giá hiện tại của các gói 7, 14 và 30 ngày.";
     if (bookshelf && bookshelf.length > 0) {
         const found = bookshelf.find(b => query.includes((b.bookTitle || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
         if (found) {
@@ -112,6 +110,12 @@ const CURATED_AI_QUOTES = [
 ];
 
 export default function MyBooks() {
+    const owner = useReaderOwner();
+    return <OwnedBookshelf key={owner || 'guest'} />;
+}
+
+function OwnedBookshelf() {
+    const stats = useProfileStats();
     useMissionVisit('BOOKSHELF');
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -127,6 +131,17 @@ export default function MyBooks() {
     const [returnModalBook, setReturnModalBook] = useState(null);
     const [isReturningBook, setIsReturningBook] = useState(false);
     const [selectedPlan, setSelectedPlan] = useState('7');
+    const [renewPlans, setRenewPlans] = useState([]);
+    const renewPrice = activePlanPrice(renewPlans, selectedPlan);
+    const planRevision = useRealtimeRevision('POLICY');
+    useEffect(() => {
+        if (!renewBook) return;
+        const controller = new AbortController();
+        getCommercePolicy(controller.signal)
+            .then(policy => { if (!controller.signal.aborted) setRenewPlans(policy?.plans ?? []); })
+            .catch(() => {});
+        return () => controller.abort();
+    }, [renewBook, planRevision]);
     const [searchQuery, setSearchQuery] = useState('');
 
     // Dữ liệu khách hàng & tủ sách từ Backend
@@ -176,16 +191,18 @@ export default function MyBooks() {
         };
     };
 
-    const fetchBookshelf = async () => {
+    const fetchBookshelf = async (silent = false) => {
         try {
-            // Ghi nhận hoàn thành nhiệm vụ hằng ngày: Kiểm tra tủ sách
-            const todayKey = new Date().toISOString().slice(0, 10);
-            try {
-                localStorage.setItem(`halm_daily_action_bookshelf_${todayKey}`, 'true');
-            } catch {}
-            window.dispatchEvent(new CustomEvent('halm-daily-task-completed', { detail: { task: 'bookshelf' } }));
+            if (!silent) {
+                // Ghi nhận hoàn thành nhiệm vụ hằng ngày: Kiểm tra tủ sách
+                const todayKey = new Date().toISOString().slice(0, 10);
+                try {
+                    localStorage.setItem(`halm_daily_action_bookshelf_${todayKey}`, 'true');
+                } catch {}
+                window.dispatchEvent(new CustomEvent('halm-daily-task-completed', { detail: { task: 'bookshelf' } }));
 
-            setIsLoadingBooks(true);
+                setIsLoadingBooks(true);
+            }
             const list = await getCustomerBookshelf();
             if (Array.isArray(list)) {
                 setBookshelf(list.map(normalizeBookshelfItem));
@@ -215,6 +232,15 @@ export default function MyBooks() {
             console.error("Lỗi khi tải quà tặng sách:", e);
         }
     };
+
+    useRealtime('ACCESS CATALOG', () => {
+        void fetchBookshelf(true);
+        void fetchGifts();
+        void fetchFavorites();
+    });
+    useRealtime('PROFILE WALLET POLICY', () => {
+        void fetchCustomer();
+    });
 
     useEffect(() => {
         const tab = searchParams.get('tab');
@@ -369,7 +395,7 @@ export default function MyBooks() {
             return;
         }
     };
-    const openRenewModal = (title, remainingDays, bookId) => { setSelectedPlan('7'); setRenewBook({ title, remainingDays, bookId }); };
+    const openRenewModal = (title, remainingDays, bookId) => { setRenewPlans([]); setSelectedPlan('7'); setRenewBook({ title, remainingDays, bookId }); };
     const closeRenewModal = () => setRenewBook(null);
     const closeExpiredModal = () => setExpiredBook(null);
     const handleDeletePersonalBook = async (id, title) => {
@@ -567,15 +593,15 @@ export default function MyBooks() {
                             {/* Quick Reader Stats */}
                             <div className="grid grid-cols-3 gap-2 w-full text-center">
                                 <Link to="/canhan?tab=wallet" className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-gold transition-colors flex flex-col justify-center">
-                                    <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{potatoBalance.toLocaleString()}</span>
+                                    <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{stats.potatoBalance.toLocaleString('vi-VN')}</span>
                                     <span className="font-metadata-spec text-[10px] text-[#96938B] mt-0.5 font-bold">Khoai</span>
                                 </Link>
                                 <div className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border flex flex-col justify-center">
-                                    <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{activeBooks.length}</span>
+                                    <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{stats.activeBooks}</span>
                                     <span className="font-metadata-spec text-[10px] text-[#96938B] mt-0.5 font-bold">Tủ Sách</span>
                                 </div>
                                 <Link to="/canhan?tab=vouchers" className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-gold transition-colors flex flex-col justify-center items-center">
-                                    <i className="ph-bold ph-ticket text-lg text-amber-500 dark:text-gold mb-0.5"></i>
+                                    <span className="block font-metadata-spec text-base sm:text-lg font-black text-amber-500 dark:text-gold">{stats.availableVouchers}</span>
                                     <span className="font-metadata-spec text-[10px] text-[#96938B] font-bold">Voucher</span>
                                 </Link>
                             </div>
@@ -600,7 +626,7 @@ export default function MyBooks() {
                                     <i className="ph-bold ph-book-bookmark text-lg text-[#111210]"></i>
                                     <span>Tủ Sách Cá Nhân</span>
                                 </div>
-                                <span className="px-3 py-1 rounded-full bg-black/25 text-black text-xs font-black">{activeBooks.length} cuốn</span>
+                                <span className="px-3 py-1 rounded-full bg-black/25 text-black text-xs font-black">{stats.activeBooks} cuốn</span>
                             </div>
 
                             {/* 3. Hạng Thành Viên */}
@@ -636,7 +662,7 @@ export default function MyBooks() {
                                     <i className="ph-bold ph-wallet text-lg text-stone-400"></i>
                                     <span>Ví Khoai Tây</span>
                                 </div>
-                                <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{potatoBalance.toLocaleString()} 🥔</span>
+                                <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{stats.potatoBalance.toLocaleString('vi-VN')} 🥔</span>
                             </Link>
 
                             {/* 4.5. Kho Voucher Của Tôi */}
@@ -1066,7 +1092,7 @@ export default function MyBooks() {
                                             Sách Tải Lên Cá Nhân
                                         </h2>
                                         <p className="text-xs font-metadata-spec text-ink-muted dark:text-night-muted">
-                                            Lưu trữ an toàn trên trình duyệt (IndexedDB) • Không giới hạn thời gian đọc
+                                            Chỉ lưu trên trình duyệt này tại địa chỉ web hiện tại • Không tự đồng bộ sang thiết bị khác
                                         </p>
                                     </div>
                                 </div>
@@ -1097,7 +1123,7 @@ export default function MyBooks() {
                                             Chưa có sách cá nhân nào được tải lên
                                         </h3>
                                         <p className="font-editorial-body text-xs text-ink-muted dark:text-night-muted max-w-md mx-auto mt-1 leading-relaxed">
-                                            Bạn có thể tải lên các file PDF hoặc EPUB cá nhân (lên tới 100MB) để đọc mọi lúc mọi nơi trên trình đọc sách HALM BOOK.
+                                            Tải lên file PDF hoặc EPUB (tối đa 100 MB). Nếu đã đổi trình duyệt hoặc địa chỉ web, hãy mở lại nơi bạn đã tải sách hoặc tải lại file gốc.
                                         </p>
                                     </div>
                                     <button
@@ -1697,7 +1723,7 @@ export default function MyBooks() {
                                     <div className="text-[10px] text-ink-muted dark:text-night-muted">Thêm 1 tuần thảnh thơi đọc tiếp</div>
                                 </div>
                             </div>
-                            <span className="font-black text-gold text-sm">9 Khoai 🥔</span>
+                            <span className="font-black text-gold text-sm">{rentalPriceLabel(activePlanPrice(renewPlans, '7'))} 🥔</span>
                         </label>
 
                         {/* Plan 2 */}
@@ -1709,7 +1735,7 @@ export default function MyBooks() {
                                     <div className="text-[10px] text-ink-muted dark:text-night-muted">Tiết kiệm chi phí đọc trung hạn</div>
                                 </div>
                             </div>
-                            <span className="font-black text-gold text-sm">15 Khoai 🥔</span>
+                            <span className="font-black text-gold text-sm">{rentalPriceLabel(activePlanPrice(renewPlans, '14'))} 🥔</span>
                         </label>
 
                         {/* Plan 3 */}
@@ -1721,12 +1747,12 @@ export default function MyBooks() {
                                     <div className="text-[10px] text-ink-muted dark:text-night-muted">Gói đọc chậm rãi trọn vẹn 1 tháng</div>
                                 </div>
                             </div>
-                            <span className="font-black text-gold text-sm">25 Khoai 🥔</span>
+                            <span className="font-black text-gold text-sm">{rentalPriceLabel(activePlanPrice(renewPlans, '30'))} 🥔</span>
                         </label>
 
                         <div className="flex justify-between items-center pt-2 text-[11px] text-ink-muted dark:text-night-muted">
                             <span>Số dư hiện tại: <strong className="text-gold font-bold">{potatoBalance.toLocaleString()} Khoai 🥔</strong></span>
-                            {potatoBalance >= (RENEW_PRICING[selectedPlan] || 9) ? (
+                            {renewPrice == null ? null : potatoBalance >= renewPrice ? (
                                 <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
                                     <i className="ph-bold ph-check-circle"></i> Đủ điều kiện đổi
                                 </span>
@@ -1749,7 +1775,7 @@ export default function MyBooks() {
                             onClick={confirmRenew}
                             disabled title="Coming soon — gia hạn chưa mở"
                             className={`px-4 py-2 rounded-xl font-black transition-opacity flex items-center gap-2 ${
-                                isRenewing || potatoBalance < (RENEW_PRICING[selectedPlan] || 9)
+                                isRenewing || renewPrice == null || potatoBalance < renewPrice
                                     ? 'bg-ink-muted/30 text-ink-muted cursor-not-allowed opacity-60'
                                     : 'bg-wine text-white dark:bg-gold dark:text-night-bg hover:opacity-90 shadow-sm'
                             }`}

@@ -176,22 +176,23 @@ const airplaneAnimationState = {
 };
 
 // Đảm bảo Three.js được tải
-function ensureThreeLoaded(callback) {
-    if (window.THREE) {
-        callback?.();
-        return;
-    }
-    const existing = document.querySelector('script[data-three-loader]');
-    if (existing) {
-        existing.addEventListener('load', () => callback?.(), { once: true });
-        return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
-    script.async = true;
-    script.dataset.threeLoader = 'true';
-    script.onload = () => callback?.();
-    document.head.appendChild(script);
+let threeRequest;
+export function ensureThreeLoaded() {
+    if (window.THREE) return Promise.resolve();
+    if (threeRequest) return threeRequest;
+    threeRequest = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+        script.async = true;
+        script.onload = resolve;
+        script.onerror = () => {
+            script.remove();
+            threeRequest = null;
+            reject(new Error('Không tải được Three.js'));
+        };
+        document.head.appendChild(script);
+    });
+    return threeRequest;
 }
 
 // Khởi tạo mô phỏng vải WebGL Cờ Nhỏ (trên trực thăng)
@@ -546,8 +547,7 @@ export function triggerAirplaneBannerAnimation(event) {
     const navbar = document.getElementById('navbar');
     if (!stage || !headerWrapper || !navbar) return;
 
-    // Tải trước Three.js
-    ensureThreeLoaded();
+    if (!window.THREE) void ensureThreeLoaded().catch(() => {});
 
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 

@@ -1,12 +1,14 @@
+import { onRealtime } from '@/services/realtime';
 import { useEffect, useRef, useState } from "react";
 import { Link } from 'react-router-dom';
 import AvatarWithFrame from '@/components/common/AvatarWithFrame';
+import GuestTierModal from '@/components/common/GuestTierModal';
 import UploadBookModal from '@/components/common/UploadBookModal';
 import { useLocation, useNavigate } from "react-router-dom";
 import { isTokenValid, logoutUser } from "@/services/authToken";
 import axiosInstance from "@/services/axiosClient";
 import { getCurrentCustomer } from "@/services/customerService";
-import { triggerAirplaneBannerAnimation } from "./helicopterAnimation";
+import { ensureThreeLoaded, triggerAirplaneBannerAnimation } from "./helicopterAnimation";
 import { isDarkMode, applyTheme } from "@/utils/theme";
 import { openAuthModal } from "@/components/common/AuthModal";
 import { getTierInfo, getTierBadgeClass } from "@/utils/tierUtils";
@@ -31,6 +33,8 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
   const [isDark, setIsDark] = useState(() => isDarkMode());
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
+  const [isGuestTierOpen, setIsGuestTierOpen] = useState(false);
+  const guestAvatarRef = useRef(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(() => isTokenValid());
   const [searchText, setSearchText] = useState("");
@@ -56,6 +60,7 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
     }
   });
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchRequested, setSearchRequested] = useState(false);
   const [liveResults, setLiveResults] = useState([]);
   const [allBooksCache, setAllBooksCache] = useState([]);
   const searchContainerRef = useRef(null);
@@ -189,24 +194,28 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
   useEffect(() => {
     const navbar = document.getElementById("navbar");
     const handleScroll = () => navbar?.classList.toggle("scrolled", window.scrollY > 25);
-    const updateNavbarHeight = () => {
-      if (navbar) {
-        const h = Math.round(navbar.getBoundingClientRect().height || navbar.offsetHeight);
-        if (h > 0) {
-          document.documentElement.style.setProperty("--navbar-height", `${h}px`);
-        }
+    let height = 0;
+    const updateNavbarHeight = (entries) => {
+      if (!navbar) return;
+      const measured = entries?.[0]?.borderBoxSize?.[0]?.blockSize ?? navbar.getBoundingClientRect().height;
+      const next = Math.round(measured);
+      if (next > 0 && next !== height) {
+        height = next;
+        document.documentElement.style.setProperty("--navbar-height", `${height}px`);
       }
     };
-    updateNavbarHeight();
     window.addEventListener("scroll", handleScroll, { passive: true });
-    window.addEventListener("resize", updateNavbarHeight);
     let resizeObserver;
     if (navbar && typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(updateNavbarHeight);
       resizeObserver.observe(navbar);
+    } else {
+      updateNavbarHeight();
+      window.addEventListener("resize", updateNavbarHeight);
     }
-    handleScroll();
+    const frame = requestAnimationFrame(handleScroll);
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", updateNavbarHeight);
       if (resizeObserver) resizeObserver.disconnect();
@@ -297,11 +306,7 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
     window.addEventListener("focus", handleVisibilityOrFocus);
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     window.addEventListener("storage", handleStorageSync);
-    const balancePollTimer = setInterval(() => {
-      if (document.visibilityState === "visible" && isTokenValid()) {
-        fetchCustomer();
-      }
-    }, 20000);
+    const unsubscribe = onRealtime('PROFILE WALLET POLICY', fetchCustomer);
 
     if (isLoggedIn) {
       prefetchUserRoutes();
@@ -309,7 +314,7 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
 
     return () => {
       isMounted = false;
-      clearInterval(balancePollTimer);
+      unsubscribe();
       window.removeEventListener("halm-potato-updated", handlePotatoUpdated);
       window.removeEventListener("focus", handleVisibilityOrFocus);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
@@ -375,15 +380,15 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
       }).catch(() => {});
     };
     fetchNotis();
-    const interval = setInterval(() => {
-      if (document.visibilityState === "visible") fetchNotis();
-    }, 15000);
-    const handleSync = () => fetchNotis();
+    const unsubscribe = onRealtime('NOTIFICATIONS', fetchNotis);
+    const handleSync = event => {
+      if (event.type !== 'storage' || event.key === 'token') fetchNotis();
+    };
     window.addEventListener("halm-notification-refresh", fetchNotis);
     window.addEventListener("focus", handleSync);
     window.addEventListener("storage", handleSync);
     return () => {
-      clearInterval(interval);
+      unsubscribe();
       window.removeEventListener("halm-notification-refresh", fetchNotis);
       window.removeEventListener("focus", handleSync);
       window.removeEventListener("storage", handleSync);
@@ -438,6 +443,7 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
   };
 
   useEffect(() => {
+    if (!searchRequested) return;
     let isMounted = true;
     const fetchBooksForSearch = async () => {
       try {
@@ -460,7 +466,7 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
     };
     fetchBooksForSearch();
     return () => { isMounted = false; };
-  }, []);
+  }, [searchRequested]);
 
   useEffect(() => {
     const val = searchText.trim().toLowerCase();
@@ -546,11 +552,14 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
   };
 
   const handleFlagAnimation = (event) => {
-    if (typeof window.triggerAirplaneBannerAnimation === "function") {
-      window.triggerAirplaneBannerAnimation(event);
-      return;
-    }
-    triggerAirplaneBannerAnimation(event);
+    event.preventDefault();
+    event.stopPropagation();
+    const button = event.currentTarget;
+    const start = () => {
+      if (button.isConnected) (window.triggerAirplaneBannerAnimation || triggerAirplaneBannerAnimation)();
+    };
+    if (window.THREE) start();
+    else ensureThreeLoaded().then(start, start);
   };
 
 
@@ -1022,10 +1031,11 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
                   type="text"
                   value={searchText}
                   onChange={(event) => {
+                    setSearchRequested(true);
                     setSearchText(event.target.value);
                     setIsSearchOpen(true);
                   }}
-                  onFocus={() => setIsSearchOpen(true)}
+                  onFocus={() => { setSearchRequested(true); setIsSearchOpen(true); }}
                   autoComplete="off"
                   autoCorrect="off"
                   autoCapitalize="off"
@@ -1294,6 +1304,8 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
             <button
               type="button"
               id="airplane-animation-btn"
+              onPointerEnter={() => { void ensureThreeLoaded().catch(() => {}); }}
+              onFocus={() => { void ensureThreeLoaded().catch(() => {}); }}
               onClick={handleFlagAnimation}
               className="home-header-control hidden h-11 w-11 items-center justify-center rounded-full text-lg transition-colors lg:inline-flex"
               title="Hiệu ứng máy bay kéo cờ Việt Nam"
@@ -1342,6 +1354,7 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
                 <>
                   <button
                     id="guest-avatar-button"
+                    ref={guestAvatarRef}
                     type="button"
                     onClick={() => setIsAccountMenuOpen((current) => !current)}
                     className="home-header-control flex h-11 items-center gap-2 rounded-full px-3 transition-all hover:border-[#D4AF37] cursor-pointer"
@@ -1401,14 +1414,19 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
                     </div>
 
                     <div className="border-t border-[#D4AF37]/20 mt-2.5 pt-2 space-y-1">
-                      <Link
-                        to="/hang"
-                        onClick={() => handleNavClick("/hang")}
-                        className="avatar-dropdown-item flex items-center gap-2 rounded-xl px-2.5 py-2 font-semibold transition-colors"
+                      <button
+                        type="button"
+                        aria-haspopup="dialog"
+                        onClick={() => {
+                          guestAvatarRef.current?.focus({ preventScroll: true });
+                          setIsAccountMenuOpen(false);
+                          setIsGuestTierOpen(true);
+                        }}
+                        className="avatar-dropdown-item flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left font-semibold transition-colors"
                       >
                         <i className="ph-bold ph-trophy text-sm text-[#D4AF37]"></i>
                         <span>Quyền lợi các hạng thành viên</span>
-                      </Link>
+                      </button>
                       <Link
                         to="/uudai"
                         onClick={() => handleNavClick("/uudai")}
@@ -1583,6 +1601,9 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
         </div>
         <UploadBookModal isOpen={isUploadModalOpen} onClose={() => setIsUploadModalOpen(false)} />
       </nav>
+      {!isLoggedIn && isGuestTierOpen && (
+        <GuestTierModal onClose={() => setIsGuestTierOpen(false)} />
+      )}
     </>
   );
 }

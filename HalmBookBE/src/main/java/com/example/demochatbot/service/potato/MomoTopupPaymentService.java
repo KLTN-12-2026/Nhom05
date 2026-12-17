@@ -19,6 +19,16 @@ import java.util.UUID;
 
 @Service
 public class MomoTopupPaymentService {
+    private boolean production;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureEnvironment(org.springframework.core.env.Environment environment) {
+        production = environment.matchesProfiles("prod", "production");
+    }
+
+    private void checkAvailability() {
+        if (production) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "MoMo đang tạm khóa.");
+    }
 
     private final MomoGatewayClient momoGatewayClient;
     private final MomoTopupOrderRepository orderRepository;
@@ -44,6 +54,7 @@ public class MomoTopupPaymentService {
     }
 
     public MomoTopupResponse createPayment(int accountId, int packageId) {
+        checkAvailability();
         if (!momoGatewayClient.isConfigured()) {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
@@ -122,6 +133,7 @@ public class MomoTopupPaymentService {
     }
 
     public MomoTopupStatusResponse getStatus(int accountId, String orderId) {
+        checkAvailability();
         Customer customer = customerRepository.findCustomerById(accountId);
         if (customer == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tài khoản khách hàng.");
@@ -133,6 +145,7 @@ public class MomoTopupPaymentService {
 
     @org.springframework.transaction.annotation.Transactional
     public void processIpn(Map<String, Object> payload) {
+        checkAvailability();
         if (!momoGatewayClient.verifyIpn(payload)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Chữ ký thông báo MoMo không hợp lệ.");
         }

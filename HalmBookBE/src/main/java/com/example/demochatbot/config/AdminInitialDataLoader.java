@@ -4,6 +4,7 @@ import com.example.demochatbot.enums.Role;
 import com.example.demochatbot.model.*;
 import com.example.demochatbot.repository.*;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -11,15 +12,13 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
 import java.util.*;
 
-/**
- * ============================================================================
- * SEED DATA: AdminInitialDataLoader
- * Khởi tạo dữ liệu mẫu thực tế ban đầu vào MySQL cho các chức năng Quản lý Tài chính,
- * Thuê sách, Hỗ trợ khiếu nại và đảm bảo có tài khoản Admin chuẩn xác.
- * ============================================================================
- */
+/** Optional local demo data only. Admin provisioning is independent of demo data. */
 @Component
+@org.springframework.context.annotation.Profile("!prod & !production")
 public class AdminInitialDataLoader implements CommandLineRunner {
+
+    @Value("${halm.demo.seed-enabled:false}")
+    private boolean demoSeedEnabled;
 
     @Autowired
     private OrdersRepository ordersRepository;
@@ -47,46 +46,13 @@ public class AdminInitialDataLoader implements CommandLineRunner {
 
     @Override
     public void run(String... args) throws Exception {
-        try {
-            ensureAdminAccountAndCustomers();
-            // seedSupportTickets(); // Đã gỡ bỏ dữ liệu mẫu theo yêu cầu
-            seedFinanceOrders();
-            seedBookRentals();
-        } catch (Exception e) {
-            System.err.println("Notice: AdminInitialDataLoader encountered notice: " + e.getMessage());
-            e.printStackTrace();
-        }
+        if (!demoSeedEnabled) return;
+        seedCustomers();
+        seedFinanceOrders();
+        seedBookRentals();
     }
 
-    /**
-     * 1. Đảm bảo tài khoản ADMIN và danh sách khách hàng sống động
-     */
-    private void ensureAdminAccountAndCustomers() {
-        // Kiểm tra hoặc tạo tài khoản Admin
-        Optional<Account> adminOpt = accountRepository.findByUsername("admin");
-        if (adminOpt.isEmpty()) {
-            Account adminAcc = new Account();
-            adminAcc.setUsername("admin");
-            adminAcc.setPassword(passwordEncoder.encode("admin123"));
-            adminAcc.setRole(Role.ADMIN);
-            adminAcc.setStatus("ACTIVE");
-            accountRepository.save(adminAcc);
-
-            Customer adminCust = new Customer();
-            adminCust.setCustomer_id("CUST-ADMIN-01");
-            adminCust.setCustomerName("Tổng Quản Trị Viên");
-            adminCust.setEmail("admin@halmbook.vn");
-            adminCust.setPhoneNumber("0988888888");
-            adminCust.setAddress("Hà Nội, Việt Nam");
-            adminCust.setAvatarUrl("https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=300&q=80");
-            adminCust.setPotatoBalance(99999);
-            adminCust.setTotalPotatoEarned(99999);
-            adminCust.setAccount(adminAcc);
-            customerRepository.save(adminCust);
-            System.out.println(">>> [AdminInitialDataLoader] Created default admin account: admin / admin123");
-        }
-
-        // Tạo thêm khách hàng nếu database có ít hơn 4 khách hàng
+    private void seedCustomers() {
         if (customerRepository.count() < 4) {
             String[][] seedCustomers = {
                     {"CUST-001", "dat.hoang", "Hoàng Minh Đạt", "dat.hoang@gmail.com", "0912345678", "Hà Nội", "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=300&q=80", "1250"},

@@ -43,7 +43,7 @@ public class EvaluateServiceImpl implements EvaluateService {
     private AccessRecordRepository accessRecordRepository;
 
     @Autowired
-    private AppCoverageService appCoverage;
+    private ReadingProgressService readingProgress;
 
     public static double resolveReadingPercentage(Book book, Access_Record ar) {
         if (ar == null) {
@@ -85,20 +85,17 @@ public class EvaluateServiceImpl implements EvaluateService {
         }
 
         Optional<Access_Record> recordOpt = accessRecordRepository.findByCustomerIdAndBookId(customer.getCustomer_id(), book.getBook_id());
-        if (recordOpt.isEmpty()) {
-            return new EvaluateEligibility(true, book.getBook_id(), bookTitle, false, 0, totalPages, 0.0, REQUIRED_READING_PERCENTAGE, false);
-        }
-
-        Access_Record ar = recordOpt.get();
-        double readingPercentage = resolveReadingPercentage(book, ar);
-        int currentPage = ar.getCurrentPage() != null && ar.getCurrentPage() > 0 ? ar.getCurrentPage() : 1;
-        boolean canEvaluate = readingPercentage >= REQUIRED_READING_PERCENTAGE;
+        Access_Record ar = recordOpt.orElse(null);
+        var progress = readingProgress.status(customer, book);
+        double readingPercentage = progress.readingPercentage();
+        int currentPage = ar != null && ar.getCurrentPage() != null && ar.getCurrentPage() > 0 ? ar.getCurrentPage() : 1;
+        boolean canEvaluate = progress.canEvaluate();
 
         return new EvaluateEligibility(
                 true,
                 book.getBook_id(),
                 bookTitle,
-                true,
+                ar != null,
                 currentPage,
                 totalPages,
                 readingPercentage,
@@ -144,15 +141,7 @@ public class EvaluateServiceImpl implements EvaluateService {
                 .or(() -> bookRepository.findById(trimmed.toUpperCase()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy sách với mã: " + request.getBookId()));
 
-        String bookTitle = book.getBookName() != null && !book.getBookName().isBlank() ? book.getBookName() : book.getBook_id();
-        Optional<Access_Record> recordOpt = accessRecordRepository.findByCustomerIdAndBookId(customer.getCustomer_id(), book.getBook_id());
-        double readingPercentage = resolveReadingPercentage(book, recordOpt.orElse(null));
-        if (readingPercentage < REQUIRED_READING_PERCENTAGE) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Quý khách chưa thể đánh giá sách \"" + bookTitle + "\" vào thời điểm hiện tại."
-            );
-        }
+        readingProgress.requireReview(customer, book);
 
         return saveEvaluate(request, customer, book);
     }
@@ -162,8 +151,7 @@ public class EvaluateServiceImpl implements EvaluateService {
     public EvaluateDto createAppEvaluate(EvaluateCreateRequest request, Customer customer, Book book) {
         if (request.getContent() == null || request.getContent().isBlank())
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nội dung đánh giá không được để trống.");
-        if (!appCoverage.eligibility(customer, book).canEvaluate())
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chưa đủ tiến độ đọc để đánh giá.");
+        readingProgress.requireReview(customer, book);
         return saveEvaluate(request, customer, book);
     }
 

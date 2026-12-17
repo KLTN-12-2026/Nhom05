@@ -38,6 +38,7 @@ export default function CustomConfirmModal() {
           cancelText: options.cancelText || 'Hủy bỏ',
           type: options.type || 'warning', // 'danger' | 'warning' | 'info'
           icon: options.icon || null,
+        signal: options.signal,
         });
         setResolver(() => resolve);
       });
@@ -55,6 +56,15 @@ export default function CustomConfirmModal() {
     setConfig(null);
     setResolver(null);
   }, [resolver]);
+
+  useEffect(() => {
+    const signal = config?.signal;
+    if (!signal) return;
+    const dismiss = () => handleClose(false);
+    if (signal.aborted) dismiss();
+    else signal.addEventListener('abort', dismiss, { once: true });
+    return () => signal.removeEventListener('abort', dismiss);
+  }, [config, handleClose]);
 
   // Lắng nghe phím Escape để hủy
   useEffect(() => {

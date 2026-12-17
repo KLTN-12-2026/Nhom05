@@ -1,12 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
-import Constants from 'expo-constants';
-import * as Linking from 'expo-linking';
-import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
-
-// Đảm bảo đóng phiên trình duyệt OAuth mượt mà khi redirect trở lại ứng dụng
-WebBrowser.maybeCompleteAuthSession();
+import { requestGoogleCredential, requestFacebookCredential } from './socialProviders';
+import { SocialAuthError } from './socialAuthTypes';
 
 // ==============================================================
 // CẤU HÌNH ENDPOINT BACKEND SPRING BOOT & OAUTH CLIENT IDS
@@ -22,18 +18,6 @@ export const AUTH_ENDPOINTS = {
   FACEBOOK: '/api/auth/facebook',
   ME: '/api/auth/me',
 };
-
-// OAuth Client IDs đồng bộ với cấu hình dự án HALM BOOK (.env)
-export const GOOGLE_OAUTH_CLIENT_ID =
-  process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID ||
-  '994619857768-6ipg7lvdn9voai235f4e7gdtheuclds4.apps.googleusercontent.com';
-
-export const FACEBOOK_OAUTH_APP_ID =
-  process.env.EXPO_PUBLIC_FACEBOOK_APP_ID || '1559212956245733';
-
-// Scope chuẩn cho Google & Facebook OAuth
-export const GOOGLE_OAUTH_SCOPES = ['openid', 'profile', 'email'];
-export const FACEBOOK_OAUTH_SCOPES = ['public_profile', 'email'];
 
 export interface AuthUserSession {
   accessToken: string;
@@ -54,46 +38,6 @@ export interface AuthUserSession {
 export interface SocialAuthFlowResult {
   cancelled?: boolean;
   session?: AuthUserSession;
-}
-
-/**
- * Bộ điều hợp AuthSession tương thích chuẩn Expo Go (không cần cài thêm package ngoài)
- */
-export const AuthSession = {
-  makeRedirectUri: (options?: {
-    useProxy?: boolean;
-    scheme?: string;
-    path?: string;
-  }): string => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      return window.location.origin;
-    }
-
-    const useProxy = options?.useProxy ?? true;
-    const owner = Constants.expoConfig?.owner || 'anonymous';
-    const slug = Constants.expoConfig?.slug || 'HALMBOOK';
-
-    if (useProxy) {
-      return `https://auth.expo.io/@${owner}/${slug}`;
-    }
-
-    const scheme = options?.scheme || Constants.expoConfig?.scheme || 'halmbook';
-    const path = options?.path || 'oauthredirect';
-    return Linking.createURL(path, { scheme: Array.isArray(scheme) ? scheme[0] : scheme });
-  },
-};
-
-/**
- * Khởi tạo và log Redirect URI chuẩn cho Expo Go ngay khi nạp module
- */
-export const EXPO_PROXY_REDIRECT_URI = AuthSession.makeRedirectUri({ useProxy: true });
-export const EXPO_NATIVE_REDIRECT_URI = Linking.createURL('oauthredirect');
-
-export function logExpoAuthRedirectUri(): string {
-  const redirectUri = AuthSession.makeRedirectUri({ useProxy: true });
-  console.warn('EXPO_AUTH_REDIRECT_URI:', redirectUri);
-  console.warn('EXPO_NATIVE_REDIRECT_URI:', EXPO_NATIVE_REDIRECT_URI);
-  return redirectUri;
 }
 
 /**
@@ -222,150 +166,33 @@ export async function saveMobileAuthSession(
   return session;
 }
 
-/**
- * Trích xuất tham số token (access_token hoặc id_token) từ URL callback của OAuth
- */
-function extractOAuthParamFromUrl(url: string, paramName: string): string | null {
-  if (!url) return null;
-  const regex = new RegExp(`[#?&]${paramName}=([^&]+)`, 'i');
-  const match = url.match(regex);
-  return match && match[1] ? decodeURIComponent(match[1]) : null;
+export async function loginWithGoogleOAuth(): Promise<SocialAuthFlowResult> {
+  const result = await requestGoogleCredential();
+  if ('cancelled' in result) return { cancelled: true };
+  const backendData = await postToAuthBackend(AUTH_ENDPOINTS.GOOGLE, { idToken: result.credential.token });
+  return { session: await saveMobileAuthSession(backendData) };
 }
 
-/**
- * Luồng 1: Đăng nhập Google OAuth
- * - Redirect URI: AuthSession.makeRedirectUri({ useProxy: true })
- * - Scope: ['openid', 'profile', 'email']
- * - Response Type: token id_token (hỗ trợ cả idToken và accessToken)
- * - Gửi POST /api/auth/google
- */
-export async function loginWithGoogleOAuth(
-  directToken?: string
-): Promise<SocialAuthFlowResult> {
-  const redirectUri = AuthSession.makeRedirectUri({ useProxy: true });
-  console.warn('EXPO_AUTH_REDIRECT_URI:', redirectUri);
-
-  let googleToken = directToken || null;
-  let googleIdToken: string | null = null;
-
-  if (!googleToken) {
-    try {
-      const state = Math.random().toString(36).substring(2, 12);
-      const nonce = Math.random().toString(36).substring(2, 12);
-      const scopeStr = GOOGLE_OAUTH_SCOPES.join(' ');
-      const returnUrl =
-        Platform.OS === 'web' ? redirectUri : EXPO_NATIVE_REDIRECT_URI;
-
-      const authUrl =
-        `https://accounts.google.com/o/oauth2/v2/auth` +
-        `?client_id=${encodeURIComponent(GOOGLE_OAUTH_CLIENT_ID)}` +
-        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-        `&response_type=${encodeURIComponent('token id_token')}` +
-        `&scope=${encodeURIComponent(scopeStr)}` +
-        `&prompt=select_account` +
-        `&nonce=${encodeURIComponent(nonce)}` +
-        `&state=${encodeURIComponent(state)}`;
-
-      const response = await WebBrowser.openAuthSessionAsync(authUrl, returnUrl);
-
-      // Nếu người dùng hủy hoặc đóng cửa sổ -> reset loading mượt mà, không throw Exception
-      if (response.type === 'cancel' || response.type === 'dismiss') {
-        return { cancelled: true };
-      }
-
-      if (response.type !== 'success' || !response.url) {
-        return { cancelled: true };
-      }
-
-      const oauthError = extractOAuthParamFromUrl(response.url, 'error');
-      if (oauthError) {
-        return { cancelled: true };
-      }
-
-      const accessToken = extractOAuthParamFromUrl(response.url, 'access_token');
-      googleIdToken = extractOAuthParamFromUrl(response.url, 'id_token');
-      googleToken = accessToken || googleIdToken;
-
-      if (!googleToken) {
-        return { cancelled: true };
-      }
-    } catch {
-      return { cancelled: true };
-    }
-  }
-
-  // Gửi Token về Backend: POST /api/auth/google
-  const backendData = await postToAuthBackend(AUTH_ENDPOINTS.GOOGLE, {
-    token: googleToken,
-    idToken: googleIdToken || googleToken,
-  });
-
-  const session = await saveMobileAuthSession(backendData);
-  return { session };
+export async function loginWithFacebookOAuth(): Promise<SocialAuthFlowResult> {
+  const result = await requestFacebookCredential();
+  if ('cancelled' in result) return { cancelled: true };
+  const credential = result.credential;
+  const payload = credential.kind === 'facebook-authentication-token'
+    ? { authenticationToken: credential.token, nonce: credential.nonce }
+    : { token: credential.token };
+  const backendData = await postToAuthBackend(AUTH_ENDPOINTS.FACEBOOK, payload);
+  return { session: await saveMobileAuthSession(backendData) };
 }
 
-/**
- * Luồng 2: Đăng nhập Facebook OAuth
- * - Redirect URI: AuthSession.makeRedirectUri({ useProxy: true })
- * - Scope: ['public_profile', 'email']
- * - Response Type: response_type=token (lấy access_token)
- * - Gửi POST /api/auth/facebook
- */
-export async function loginWithFacebookOAuth(
-  directToken?: string
-): Promise<SocialAuthFlowResult> {
-  const redirectUri = AuthSession.makeRedirectUri({ useProxy: true });
-  console.warn('EXPO_AUTH_REDIRECT_URI:', redirectUri);
-
-  let facebookAccessToken = directToken || null;
-
-  if (!facebookAccessToken) {
-    try {
-      const state = Math.random().toString(36).substring(2, 12);
-      const scopeStr = FACEBOOK_OAUTH_SCOPES.join(',');
-      const returnUrl =
-        Platform.OS === 'web' ? redirectUri : EXPO_NATIVE_REDIRECT_URI;
-
-      const authUrl =
-        `https://www.facebook.com/v19.0/dialog/oauth` +
-        `?client_id=${encodeURIComponent(FACEBOOK_OAUTH_APP_ID)}` +
-        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-        `&response_type=token` +
-        `&scope=${encodeURIComponent(scopeStr)}` +
-        `&state=${encodeURIComponent(state)}`;
-
-      const response = await WebBrowser.openAuthSessionAsync(authUrl, returnUrl);
-
-      // Nếu người dùng hủy hoặc đóng cửa sổ -> reset loading mượt mà, không throw Exception
-      if (response.type === 'cancel' || response.type === 'dismiss') {
-        return { cancelled: true };
-      }
-
-      if (response.type !== 'success' || !response.url) {
-        return { cancelled: true };
-      }
-
-      const oauthError = extractOAuthParamFromUrl(response.url, 'error');
-      if (oauthError) {
-        return { cancelled: true };
-      }
-
-      facebookAccessToken = extractOAuthParamFromUrl(response.url, 'access_token');
-
-      if (!facebookAccessToken) {
-        return { cancelled: true };
-      }
-    } catch {
-      return { cancelled: true };
-    }
+export function getSocialAuthErrorMessage(error: unknown): string {
+  if (error instanceof SocialAuthError) return error.message;
+  const failure = error as { response?: { data?: { error?: string } }; code?: string };
+  switch (failure?.response?.data?.error) {
+    case 'ACCOUNT_LOCKED': return 'Tài khoản hiện đang bị khóa. Vui lòng liên hệ hỗ trợ.';
+    case 'SOCIAL_CONFIG_MISSING': return 'BE chưa cấu hình đủ thông tin đăng nhập Google/Facebook.';
+    case 'SOCIAL_PROVIDER_UNAVAILABLE': return 'Chưa kết nối được Google/Facebook từ BE. Vui lòng thử lại.';
+    case 'INVALID_SOCIAL_TOKEN': return 'Mã đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.';
   }
-
-  // Gửi accessToken về Backend: POST /api/auth/facebook
-  const backendData = await postToAuthBackend(AUTH_ENDPOINTS.FACEBOOK, {
-    token: facebookAccessToken,
-    accessToken: facebookAccessToken,
-  });
-
-  const session = await saveMobileAuthSession(backendData);
-  return { session };
+  if (!failure?.response) return 'Không kết nối được BE local. Kiểm tra máy tính, địa chỉ LAN và Wi-Fi của điện thoại.';
+  return 'Đăng nhập chưa thành công. Vui lòng thử lại.';
 }

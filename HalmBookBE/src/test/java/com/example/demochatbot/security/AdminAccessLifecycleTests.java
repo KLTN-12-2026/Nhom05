@@ -161,6 +161,7 @@ class AdminAccessLifecycleTests {
         when(access.findByCustomerOrderByLastReadAtDesc(owner)).thenReturn(List.of(record));
         when(access.findByIdForUpdate(7)).thenReturn(Optional.of(record));
         OrderServiceImpl orders = new OrderServiceImpl();
+        com.example.demochatbot.support.TestReadingProgress.inject(orders);
         ReflectionTestUtils.setField(orders, "customerRepository", customers);
         ReflectionTestUtils.setField(orders, "accessRecordRepository", access);
         CustomerService current = mock(CustomerService.class); when(current.getCurrentAccountId()).thenReturn(1);
@@ -169,6 +170,7 @@ class AdminAccessLifecycleTests {
         ReflectionTestUtils.setField(home, "orderService", orders);
         BookService books = mock(BookService.class); book.setFileFormat("PDF");
         when(books.findBookById("book")).thenReturn(book);
+        when(books.findBookDetailById("book")).thenReturn(com.example.demochatbot.dto.BookDto.fromEntity(book));
         ReflectionTestUtils.setField(home, "bookService", books);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("reader", "", List.of()));
         var before = home.getBookReadUrl("book");
@@ -202,10 +204,54 @@ class AdminAccessLifecycleTests {
         AccessRecordRepository access = mock(AccessRecordRepository.class);
         when(access.findByCustomerIdAndBookId("owner", "book")).thenReturn(Optional.of(record));
         UserFeaturesController controller = new UserFeaturesController(current, mock(OrderService.class), null, customers, access, null, null, null, null, null, null, null, null, null, null);
+        com.example.demochatbot.support.TestReadingProgress.inject(controller);
         var response = controller.getBookAccessDetail("book");
         Map<?, ?> data = (Map<?, ?>) response.getBody();
         assertEquals(false, data.get("hasAccess")); assertEquals("REVOKED", data.get("status"));
         assertTrue(response.getHeaders().getCacheControl().contains("no-store"));
         verify(access, never()).save(any());
+    }
+
+    @Test void disabledAccountIsRejectedAndAdminCanReadBookAndAuthResponseHidesSecrets() throws Exception {
+        Account disabled = new Account(); disabled.setUsername("reader"); disabled.setStatus("DISABLED");
+        disabled.setPassword("$2a$10$secret"); disabled.setOtpCode("123456"); disabled.setOtpExpiration(LocalDateTime.now().plusMinutes(5));
+        JwtTokenProvider tokens = mock(JwtTokenProvider.class);
+        when(tokens.validateToken("tok")).thenReturn(true);
+        when(tokens.getEmailFromJWT("tok")).thenReturn("reader");
+        UserDetailsService users = mock(UserDetailsService.class);
+        when(users.loadUserByUsername("reader")).thenReturn(new CustomUserDetails(disabled));
+        JwtAuthenticationFilter filter = new JwtAuthenticationFilter(tokens, users, mock(TokenBlacklistService.class));
+
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        AtomicBoolean reached = new AtomicBoolean();
+        filter.doFilter(request("tok"), res, (r, s) -> reached.set(true));
+        assertEquals(403, res.getStatus());
+        assertTrue(res.getContentAsString().contains("ACCOUNT_DISABLED"));
+        assertFalse(reached.get());
+
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(
+                new com.example.demochatbot.dto.AuthResponse("jwt", disabled, null, "USER"));
+        assertFalse(json.contains("$2a$10$secret"));
+        assertFalse(json.contains("123456"));
+        assertFalse(json.contains("otpExpiration"));
+
+        HomeController home = new HomeController();
+        CustomerService current = mock(CustomerService.class);
+        OrderService orders = mock(OrderService.class);
+        BookService books = mock(BookService.class);
+        Book book = new Book(); book.setBook_id("B1"); book.setFileFormat("PDF");
+        when(books.findBookDetailById("B1")).thenReturn(com.example.demochatbot.dto.BookDto.fromEntity(book));
+        when(books.findBookById("B1")).thenReturn(book);
+        ReflectionTestUtils.setField(home, "customerService", current);
+        ReflectionTestUtils.setField(home, "orderService", orders);
+        ReflectionTestUtils.setField(home, "bookService", books);
+        ReflectionTestUtils.setField(home, "contentStore", new com.example.demochatbot.service.evaluate.BookContentStore());
+        ReflectionTestUtils.setField(home, "coverageCatalog", mock(com.example.demochatbot.service.evaluate.CoverageCatalog.class));
+
+        assertEquals(401, home.likeEvaluate(1).getStatusCode().value());
+
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("admin", "", List.of(() -> "ROLE_ADMIN")));
+        assertEquals(200, home.getBookReadUrl("B1").getStatusCode().value());
     }
 }

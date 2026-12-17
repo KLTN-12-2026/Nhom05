@@ -12,12 +12,9 @@ let lastFilteredRentals = [];
 
 document.addEventListener('DOMContentLoaded', function () {
     loadRentals();
-    if (window.DB && typeof window.DB.onUpdate === 'function') {
-        window.DB.onUpdate(loadRentals);
-    }
-});
+}, { once: true });
 
-async function loadRentals() {
+async function loadRentals(silent = false) {
     try {
         if (window.AdminRentalAPI && typeof window.AdminRentalAPI.getList === 'function') {
             const res = await window.AdminRentalAPI.getList();
@@ -29,9 +26,7 @@ async function loadRentals() {
         console.warn('Lỗi API thuê sách, dùng fallback DB:', err);
         if (window.DB) allRentals = window.DB.getRentals();
     }
-    lastFilteredRentals = [...allRentals];
-    currentRentalPage = 1;
-    renderRentalsTable(lastFilteredRentals);
+    filterRentalsTable(silent);
     await loadRentalSummaryAndChart();
 }
 
@@ -49,8 +44,8 @@ async function loadRentalSummaryAndChart() {
     const active = summary?.activeRentals ?? allRentals.filter((r) => r.status === 'active').length;
     const revoked =
         summary?.revokedRentals ?? allRentals.filter((r) => r.status === 'revoked' || r.status === 'rejected').length;
-    const totalPotatoes =
-        summary?.totalPotatoesSpent ?? allRentals.reduce((sum, r) => sum + (r.costPotatoes || 0), 0);
+    // Only the summary includes refunds. A sum of the payment column can overstate revenue.
+    const totalPotatoes = summary?.totalPotatoesSpent ?? '—';
 
     const elTotRen = document.getElementById('statTotalRentals');
     if (elTotRen) elTotRen.innerText = totalRentals;
@@ -306,7 +301,7 @@ function changeRentalPage(newPage) {
     renderRentalsTable(lastFilteredRentals);
 }
 
-function filterRentalsTable() {
+function filterRentalsTable(keepPage = false) {
     const query = (document.getElementById('rentalSearchInput')?.value || '').toLowerCase().trim();
     const status = document.getElementById('rentalStatusFilter')?.value || '';
 
@@ -327,7 +322,7 @@ function filterRentalsTable() {
         countEl.innerText = `Hiển thị ${lastFilteredRentals.length} / ${allRentals.length} đơn thuê`;
     }
 
-    currentRentalPage = 1;
+    if (keepPage !== true) currentRentalPage = 1;
     renderRentalsTable(lastFilteredRentals);
 }
 

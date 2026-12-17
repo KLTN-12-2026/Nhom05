@@ -1,3 +1,4 @@
+import { onRealtime } from '@/services/realtime';
 import { MANUAL_TOPUP_PATH } from '@/constants/featureAvailability';
 import { useNavigate } from 'react-router-dom';
 import { useMissionVisit } from '@/hooks/useMissionTracking';
@@ -91,8 +92,8 @@ export default function OffersEnd() {
   useEffect(() => {
     let isMounted = true;
 
-    // 1. Lấy số dư Khoai thực tế của người dùng nếu đã đăng nhập
-    if (isTokenValid()) {
+    const refreshPersonal = () => {
+      if (!isTokenValid()) return;
       getCurrentCustomer()
         .then((data) => {
           if (isMounted && data?.potatoBalance != null) {
@@ -108,7 +109,9 @@ export default function OffersEnd() {
           }
         })
         .catch(() => {});
-    }
+    };
+    refreshPersonal();
+    const unsubscribePersonal = onRealtime('WALLET PROFILE VOUCHERS', refreshPersonal);
 
     const handlePotatoUpdated = (event) => {
       if (event.detail?.potatoBalance != null) {
@@ -118,9 +121,9 @@ export default function OffersEnd() {
     window.addEventListener('halm-potato-updated', handlePotatoUpdated);
 
     // 2. Tự động nạp gói ưu đãi thực tế từ Database MySQL (bảng potato_package)
-    getPotatoPackages()
+    const refreshPackages = () => getPotatoPackages()
       .then((pkgs) => {
-        if (isMounted && Array.isArray(pkgs) && pkgs.length > 0) {
+        if (isMounted && Array.isArray(pkgs)) {
           setSubscriptionOffers(pkgs.map(p => {
             const id = p.packageId || p.package_id || p.id;
             const name = p.packageName || p.package_name || p.name || 'Gói Nạp Khoai';
@@ -149,12 +152,14 @@ export default function OffersEnd() {
         }
       })
       .catch(() => {});
+    refreshPackages();
+    const unsubscribePackages = onRealtime('PACKAGES', refreshPackages);
 
     // 2.1. Tải danh sách Voucher & Khuyến mãi thực tế từ Database MySQL (bảng promotion qua /api/home/promotions)
-    axiosInstance.get('/api/home/promotions')
+    const refreshPromotions = () => axiosInstance.get('/api/home/promotions')
       .then((res) => {
         const promos = Array.isArray(res.data) ? res.data : [];
-        if (isMounted && promos.length > 0) {
+        if (isMounted) {
           setUploadOffers(promos.map((p) => {
             const code = p.promotion_id || p.promotionId || p.code || p.id;
             const title = p.promotion_name || p.promotionName || p.name || `Voucher ${code}`;
@@ -180,6 +185,8 @@ export default function OffersEnd() {
         }
       })
       .catch(() => {});
+    refreshPromotions();
+    const unsubscribePromotions = onRealtime('PROMOTIONS', refreshPromotions);
 
     // 2.2. Lắng nghe cập nhật Combo Sách & Sách Lẻ Giảm Sâu từ Quản Trị Hệ Thống
     const handleOffersUpdated = async () => {
@@ -187,6 +194,7 @@ export default function OffersEnd() {
       catch { if (isMounted) { setComboOffers([]); setSingleBookDeals([]); } }
     };
     void handleOffersUpdated();
+    const unsubscribeOffers = onRealtime('OFFERS CATALOG POLICY', handleOffersUpdated);
     window.addEventListener('halm-offers-updated', handleOffersUpdated);
 
     // 3. Ghi nhận hoàn thành nhiệm vụ hằng ngày: Khám phá ưu đãi
@@ -214,6 +222,10 @@ export default function OffersEnd() {
 
     return () => {
       isMounted = false;
+      unsubscribePersonal();
+      unsubscribePackages();
+      unsubscribePromotions();
+      unsubscribeOffers();
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('halm-theme-change', handleThemeChange);
       window.removeEventListener('halm-potato-updated', handlePotatoUpdated);

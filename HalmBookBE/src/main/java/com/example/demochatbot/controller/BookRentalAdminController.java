@@ -1,6 +1,8 @@
 package com.example.demochatbot.controller;
 
+import com.example.demochatbot.dto.RentalPaymentLine;
 import com.example.demochatbot.model.*;
+import com.example.demochatbot.service.order.CheckoutPricing;
 import com.example.demochatbot.repository.AccessRecordRepository;
 import com.example.demochatbot.repository.CustomerRepository;
 import com.example.demochatbot.repository.NotificationRepository;
@@ -82,25 +84,18 @@ public class BookRentalAdminController {
             long activeCount = 0;
             long pendingCount = 0;
             long revokedCount = 0;
-            long totalPotatoesSpent = 0;
+            long totalPotatoesSpent = Math.round(orderItemRepository.sumPaidRentals())
+                    - potatoTransactionRepository.sumRentalRefunds();
 
             for (Access_Record ar : allRecords) {
                 String normalized = normalizeRentalStatus(ar, now);
-                Book b = ar.getBook();
-                long cost = 15;
-                if (b != null && b.getRent_price() != null) {
-                    cost = b.getRent_price() > 500 ? Math.round(b.getRent_price() / 1000.0) : Math.round(b.getRent_price());
-                }
 
                 if ("active".equals(normalized)) {
                     activeCount++;
-                    totalPotatoesSpent += cost;
                 } else if ("pending".equals(normalized)) {
                     pendingCount++;
                 } else if ("revoked".equals(normalized) || "rejected".equals(normalized)) {
                     revokedCount++;
-                } else if ("expired".equals(normalized)) {
-                    totalPotatoesSpent += cost;
                 }
             }
 
@@ -139,6 +134,30 @@ public class BookRentalAdminController {
         }
     }
 
+    private record ReaderBook(String customerId, String bookId) {}
+
+    // One access record can cover several paid rentals. Keep historical payments even after expiry.
+    private Map<ReaderBook, Long> paidByReaderAndBook() {
+        Map<ReaderBook, Long> costs = new HashMap<>();
+        List<RentalPaymentLine> lines = orderItemRepository.findPaidRentalLines();
+        for (int start = 0; start < lines.size();) {
+            RentalPaymentLine first = lines.get(start);
+            int end = start + 1;
+            while (end < lines.size() && lines.get(end).orderId() == first.orderId()) end++;
+            List<RentalPaymentLine> receipt = lines.subList(start, end);
+            int paid = Math.toIntExact(Math.round(first.paid()));
+            // Current lines already sum to the receipt. Older ones can be pre-discount prices.
+            int[] amounts = receipt.size() == 1 ? new int[]{paid} : CheckoutPricing.allocateNetPayment(
+                    receipt.stream().map(RentalPaymentLine::price).toList(), paid);
+            for (int i = 0; i < receipt.size(); i++) {
+                RentalPaymentLine line = receipt.get(i);
+                costs.merge(new ReaderBook(line.customerId(), line.bookId()), (long) amounts[i], Long::sum);
+            }
+            start = end;
+        }
+        return costs;
+    }
+
     /**
      * 2. Lấy danh sách giao dịch thuê sách có lọc và tìm kiếm
      */
@@ -149,6 +168,8 @@ public class BookRentalAdminController {
     ) {
         try {
             List<Access_Record> allRecords = accessRecordRepository.findAll();
+
+            Map<ReaderBook, Long> costs = paidByReaderAndBook();
 
             // Sắp xếp mới nhất lên đầu
             allRecords.sort((a, b) -> {
@@ -190,9 +211,7 @@ public class BookRentalAdminController {
                 }
                 String duration = durationDays + " ngày";
 
-                long costPotatoes = (book != null && book.getRent_price() != null)
-                        ? (book.getRent_price() > 500 ? Math.round(book.getRent_price() / 1000.0) : Math.round(book.getRent_price()))
-                        : 15;
+                long costPotatoes = costs.getOrDefault(new ReaderBook(userId, bookId), 0L);
                 String startDate = ar.getStart_date() != null ? ar.getStart_date().format(DATE_FORMATTER) : now.format(DATE_FORMATTER);
                 String endDate = ar.getEnd_date() != null ? ar.getEnd_date().format(DATE_FORMATTER) : now.plusDays(30).format(DATE_FORMATTER);
 

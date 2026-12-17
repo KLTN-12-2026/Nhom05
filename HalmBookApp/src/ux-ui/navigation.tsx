@@ -7,6 +7,7 @@ export type AppScreen =
   | 'leaderboard'
   | 'dmHome'
   | 'offers'
+  | 'vouchers'
   | 'upload'
   | 'bookshelf'
   | 'profile'
@@ -22,6 +23,8 @@ export type AppScreen =
   | 'notifications';
 
 export interface BookData {
+  ownerId?: string;
+  localFileKey?: string;
   id: string;
   title: string;
   author?: string;
@@ -45,6 +48,7 @@ export interface BookData {
   initialChapterTitle?: string;
   startFromBeginning?: boolean;
   isTrialMode?: boolean;
+  openNoteRental?: boolean;
   totalChapters?: number;
 }
 

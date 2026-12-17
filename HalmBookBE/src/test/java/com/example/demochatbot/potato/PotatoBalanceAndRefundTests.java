@@ -17,6 +17,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -254,5 +255,27 @@ class PotatoBalanceAndRefundTests {
 
         long refundPotatoes = item.getPrice() != null ? Math.max(0, Math.round(item.getPrice())) : 0;
         assertEquals(24, refundPotatoes, "Hoàn tiền phải khớp chính xác 24 Khoai thực trả của thành viên");
+    }
+
+    @Test
+    @DisplayName("10. Gói nạp 0đ bị từ chối ở Controller và được lọc khỏi danh sách hoạt động")
+    void testInvalidZeroPricePackageRejectedAndFiltered() {
+        PotatoPackage bad = new PotatoPackage(5, "Gói 0đ", 1000, 0, 0.0, "", "", true, LocalDateTime.now());
+        PotatoPackage good = new PotatoPackage(1, "Gói Khởi Động", 100, 10, 49000.0, "", "", true, LocalDateTime.now());
+        when(potatoPackageRepository.findByIsActiveTrueOrderByPriceVndAsc()).thenReturn(List.of(bad, good));
+
+        List<PotatoPackage> active = potatoService.getActivePackages();
+        assertEquals(1, active.size());
+        assertEquals(1, active.get(0).getPackageId());
+
+        com.example.demochatbot.controller.PotatoController controller = new com.example.demochatbot.controller.PotatoController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "potatoPackageRepository", potatoPackageRepository);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "potatoService", potatoService);
+
+        var createRes = controller.createPackage(Map.of("packageName", "Gói 0đ", "potatoAmount", 100, "priceVnd", 0));
+        assertEquals(400, createRes.getStatusCode().value());
+        Map<?, ?> body = assertInstanceOf(Map.class, createRes.getBody());
+        assertNotNull(body.get("message"));
+        assertEquals(body.get("error"), body.get("message"));
     }
 }

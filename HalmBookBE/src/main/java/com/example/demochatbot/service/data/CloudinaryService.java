@@ -12,7 +12,6 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.Map;
 import java.util.UUID;
@@ -24,6 +23,8 @@ public class CloudinaryService {
 
     @Autowired
     private Cloudinary cloudinary;
+    @org.springframework.beans.factory.annotation.Autowired
+    private UploadStorage uploads = UploadStorage.local();
 
 
     // Giới hạn cứng của gói Cloudinary Free cho file Raw/PDF là 10MB (10,485,760 bytes)
@@ -60,7 +61,7 @@ public class CloudinaryService {
     }
 
     private CloudinaryResultDto saveLocalFile(MultipartFile file, String subDir) throws IOException {
-        Path uploadDirPath = Paths.get("uploads", subDir);
+        Path uploadDirPath = uploads.resolve(subDir);
         if (!Files.exists(uploadDirPath)) {
             Files.createDirectories(uploadDirPath);
         }
@@ -92,7 +93,7 @@ public class CloudinaryService {
         // Nếu là file lưu trữ cục bộ
         if (publicId.startsWith("local:")) {
             String relativePath = publicId.substring("local:".length());
-            Path filePath = Paths.get("uploads").resolve(relativePath);
+            Path filePath = uploads.resolve(relativePath);
             try {
                 Files.deleteIfExists(filePath);
             } catch (Exception ignored) {}

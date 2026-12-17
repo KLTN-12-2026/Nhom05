@@ -1,3 +1,5 @@
+import { getReaderOwner } from './readerOwner.js';
+
 /**
  * personalBookService.js
  * Quản lý lưu trữ & đọc file sách cá nhân (PDF, EPUB) bằng IndexedDB.
@@ -8,7 +10,16 @@
 const DB_NAME = 'HALM_PERSONAL_BOOKS_DB';
 const DB_VERSION = 2; // Tăng version 2 để đảm bảo onupgradeneeded luôn khởi tạo object store chính xác
 const STORE_NAME = 'personal_books';
-const METADATA_STORAGE_KEY = 'halm_personal_books_metadata';
+const METADATA_STORAGE_KEY = 'halm_personal_books_metadata_v2:';
+function requireOwner() {
+    const owner = getReaderOwner();
+    if (!owner) throw new Error('Vui lòng đăng nhập để sử dụng sách cá nhân.');
+    return owner;
+}
+function assertOwner(owner) {
+    if (getReaderOwner() !== owner) throw new Error('Tài khoản đã thay đổi. Vui lòng mở lại tủ sách.');
+}
+function metadataKey(owner) { return METADATA_STORAGE_KEY + encodeURIComponent(owner); }
 
 function openDB() {
     return new Promise((resolve, reject) => {
@@ -111,20 +122,28 @@ export function generateCoverDataUrl(title, author, theme = 'gold') {
  * Lấy danh sách metadata nhẹ của tất cả sách cá nhân
  */
 export function getPersonalBooksMetadata() {
+    const owner = getReaderOwner();
+    if (!owner) return [];
     try {
-        const raw = localStorage.getItem(METADATA_STORAGE_KEY);
-        return raw ? JSON.parse(raw) : [];
-    } catch {
-        return [];
-    }
+        const list = JSON.parse(localStorage.getItem(metadataKey(owner)) || '[]');
+        return Array.isArray(list) ? list.filter(book => book.ownerId === owner) : [];
+    } catch { return []; }
 }
 
-function savePersonalBooksMetadata(list) {
-    try {
-        localStorage.setItem(METADATA_STORAGE_KEY, JSON.stringify(list));
-    } catch (e) {
-        console.warn('Không thể lưu metadata sách cá nhân vào localStorage:', e);
-    }
+function savePersonalBooksMetadata(list, owner) {
+    localStorage.setItem(metadataKey(owner), JSON.stringify(list.filter(book => book.ownerId === owner)));
+}
+
+// Resolve only on transaction commit. An individual request succeeding does not mean its transaction committed.
+function transactionResult(db, mode, run) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, mode);
+        let result;
+        tx.oncomplete = () => resolve(result);
+        tx.onerror = () => reject(tx.error || new Error('Không thể lưu tệp sách.'));
+        tx.onabort = () => reject(tx.error || new Error('Giao dịch sách bị hủy.'));
+        run(tx.objectStore(STORE_NAME), value => { result = value; }, tx);
+    });
 }
 
 /**
@@ -139,6 +158,7 @@ export async function savePersonalBook({
     coverTheme = 'gold',
     description = ''
 }) {
+    const owner = requireOwner();
     if (!file) throw new Error('Vui lòng chọn tệp sách (PDF hoặc EPUB)');
 
     const fileName = file.name || 'document.pdf';
@@ -169,6 +189,7 @@ export async function savePersonalBook({
     const safeBlob = new Blob([arrayBuffer], { type: isEpub ? 'application/epub+zip' : 'application/pdf' });
 
     const record = {
+        ownerId: owner,
         id: bookId,
         bookId: bookId,
         book_id: bookId,
@@ -196,29 +217,17 @@ export async function savePersonalBook({
         status: 'ACTIVE'
     };
 
-    // 1. Ghi vào IndexedDB với đầy đủ bắt lỗi giao dịch
+    if (!arrayBuffer?.byteLength) throw new Error('Tệp sách trống hoặc không đọc được.');
+    assertOwner(owner);
     const db = await openDB();
-    await new Promise((resolve, reject) => {
-        try {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            const store = tx.objectStore(STORE_NAME);
-            const req = store.put(record);
-
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error || new Error('Lỗi khi ghi vào object store'));
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error || new Error('Lỗi transaction IndexedDB'));
-            tx.onabort = () => reject(tx.error || new Error('Transaction IndexedDB bị hủy'));
-        } catch (txErr) {
-            reject(txErr);
-        }
-    });
-
-    // 2. Cập nhật cache metadata vào localStorage (bỏ trường dữ liệu nặng)
+    try {
+        assertOwner(owner);
+        await transactionResult(db, 'readwrite', store => store.put(record));
+    } finally { db.close(); }
+    assertOwner(owner);
     const { fileBlob: _fileBlob, fileArrayBuffer: _fileArrayBuffer, ...lightMetadata } = record;
     const currentList = getPersonalBooksMetadata();
-    const updatedList = [lightMetadata, ...currentList.filter(b => b.id !== bookId)];
-    savePersonalBooksMetadata(updatedList);
+    savePersonalBooksMetadata([lightMetadata, ...currentList.filter(book => book.id !== bookId)], owner);
 
     // 3. Bắn event thông báo cập nhật thời gian thực
     window.dispatchEvent(new CustomEvent('halm-personal-book-added', { detail: { book: lightMetadata } }));
@@ -239,57 +248,43 @@ export async function savePersonalBook({
  */
 export async function getPersonalBookById(id) {
     if (!id) return null;
+    const owner = requireOwner();
+    const db = await openDB();
     try {
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            try {
-                const tx = db.transaction(STORE_NAME, 'readonly');
-                const store = tx.objectStore(STORE_NAME);
-                const req = store.get(id);
-                req.onsuccess = () => resolve(req.result || null);
-                req.onerror = () => reject(req.error);
-                tx.onerror = () => reject(tx.error);
-            } catch (err) {
-                reject(err);
-            }
+        const book = await transactionResult(db, 'readonly', (store, done) => {
+            const request = store.get(id);
+            request.onsuccess = () => done(request.result || null);
         });
-    } catch (e) {
-        console.warn('Lỗi khi đọc sách cá nhân từ IndexedDB:', e);
-        // Fallback metadata nếu không lấy được blob
-        const list = getPersonalBooksMetadata();
-        return list.find(b => b.id === id) || null;
-    }
+        assertOwner(owner);
+        if (!book || book.ownerId !== owner) return null;
+        if (!book.fileArrayBuffer?.byteLength && !book.fileBlob?.size) {
+            throw new Error('Không tìm thấy tệp gốc của sách cá nhân. Vui lòng tải lại tệp.');
+        }
+        return book;
+    } finally { db.close(); }
 }
 
-/**
- * Xóa sách cá nhân khỏi IndexedDB & localStorage
- */
 export async function deletePersonalBook(id) {
     if (!id) return false;
+    const owner = requireOwner();
+    const db = await openDB();
+    let deleted;
     try {
-        const db = await openDB();
-        await new Promise((resolve, reject) => {
-            try {
-                const tx = db.transaction(STORE_NAME, 'readwrite');
-                const store = tx.objectStore(STORE_NAME);
-                const req = store.delete(id);
-                req.onsuccess = () => resolve();
-                req.onerror = () => reject(req.error);
-                tx.oncomplete = () => resolve();
-                tx.onerror = () => reject(tx.error);
-            } catch (err) {
-                reject(err);
-            }
+        assertOwner(owner);
+        deleted = await transactionResult(db, 'readwrite', (store, done) => {
+            const request = store.get(id);
+            request.onsuccess = () => {
+                const book = request.result;
+                if (book?.ownerId === owner && getReaderOwner() === owner) {
+                    store.delete(id);
+                    done(true);
+                } else done(false);
+            };
         });
-
-        const list = getPersonalBooksMetadata();
-        const updated = list.filter(b => b.id !== id);
-        savePersonalBooksMetadata(updated);
-
-        window.dispatchEvent(new CustomEvent('halm-bookshelf-updated'));
-        return true;
-    } catch (e) {
-        console.error('Không thể xóa sách cá nhân:', e);
-        return false;
-    }
+    } finally { db.close(); }
+    assertOwner(owner);
+    if (!deleted) return false;
+    savePersonalBooksMetadata(getPersonalBooksMetadata().filter(book => book.id !== id), owner);
+    window.dispatchEvent(new CustomEvent('halm-bookshelf-updated'));
+    return true;
 }

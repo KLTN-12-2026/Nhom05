@@ -1,3 +1,4 @@
+import { useRealtime } from '@/hooks/useRealtime';
 import React, { useState, useEffect, useRef } from 'react';
 import { useLegacyAdminPage } from './legacy-runtime';
 import {
@@ -122,6 +123,13 @@ export default function QuanLyGiaoDien() {
       setToast({ show: false, message: '', type: 'success' });
     }, 3200);
   };
+
+  useRealtime('BANNERS', () => {
+    if (platform === 'WEB') return fetchBanners(true, platform);
+  });
+  useRealtime('SETTINGS', () => {
+    if (JSON.stringify(footerForm) === JSON.stringify(getSiteSettings())) return fetchSiteSettings();
+  });
 
   useEffect(() => {
     const controller = new AbortController();

@@ -46,6 +46,7 @@ export interface ChatBotUIProps {
   messages: ChatMessage[];               // Mảng dữ liệu tin nhắn
   botName?: string;                      // Tên Bot 
   statusText?: string;                   // Trạng thái
+  limited?: boolean;
   isLoading?: boolean;                   // Đang chờ AI phản hồi
   onBack: () => void;                    // Hàm xử lý quay lại
   onSendMessage: (text: string) => void; // Hàm phát tín hiệu gửi tin nhắn
@@ -59,6 +60,7 @@ export default function ChatBotScreen({
   messages, 
   botName = "HALM.AI", 
   statusText = "Sẵn sàng hỗ trợ",
+  limited = false,
   isLoading = false,
   onBack, 
   onSendMessage,
@@ -228,7 +230,7 @@ export default function ChatBotScreen({
         <View style={themeStyles.headerProfile}>
           <View style={themeStyles.headerAvatar}>
             <Bot size={22} color="#fff" />
-            <View style={[themeStyles.statusDot, isLoading && themeStyles.statusDotLoading]} />
+            <View style={[themeStyles.statusDot, (isLoading || limited) && themeStyles.statusDotLoading]} />
           </View>
           <View style={themeStyles.headerTextWrap}>
             <Text style={themeStyles.headerTitle}>{botName}</Text>

@@ -18,6 +18,14 @@ import java.util.List;
 @Repository
 public interface PotatoTransactionRepository extends JpaRepository<PotatoTransaction, Integer> {
 
+    // Rejecting a rental credits the wallet without changing the original paid receipt.
+    @Query("""
+            select coalesce(sum(pt.amount), 0) from PotatoTransaction pt
+            where pt.type = 'REFUND' and pt.amount > 0
+              and pt.description like 'Hoàn củ khoai cho đơn thuê sách %'
+            """)
+    long sumRentalRefunds();
+
     /**
      * Lấy danh sách giao dịch của khách hàng theo đối tượng Customer, sắp xếp mới nhất lên đầu
      */

@@ -27,6 +27,9 @@ import java.util.stream.Collectors;
  */
 @Service
 public class TierServiceImpl implements TierService {
+    @org.springframework.beans.factory.annotation.Value("${halm.initialization.enabled:true}")
+    private boolean initializationEnabled = true;
+
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entityManager;
 
@@ -49,7 +52,7 @@ public class TierServiceImpl implements TierService {
     @org.springframework.core.annotation.Order(0)
     @Transactional
     public void initDefaultTiersIfEmpty() {
-        if (membershipTierRepository.count() > 0) return;
+        if (!initializationEnabled || membershipTierRepository.count() > 0) return;
         syncTier("Thợ Cày", 0, 0, 0, "🌱", "Cấp bậc khởi đầu của độc giả HALM BOOK. Trải nghiệm hệ sinh thái đọc thử và mượn sách linh hoạt.");
         syncTier("Cao Thủ Cày", 10, 500, 5, "🚜", "Hạng Bạc Tri Thức. Giảm 5% phí thuê sách trọn đời, mở khóa huy hiệu Bạc danh dự.");
         syncTier("Lão Nông", 50, 2500, 10, "🌾", "Hạng Vàng Tinh Hoa. Giảm 10% phí thuê sách trọn đời, miễn phí 1 cuốn mỗi tháng và hỗ trợ VIP 24/7.");

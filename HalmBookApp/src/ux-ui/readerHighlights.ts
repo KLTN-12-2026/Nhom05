@@ -12,6 +12,7 @@ export interface HighlightNote {
 
 export interface HighlightItem {
   id: string;
+  serverNoteId?: number;
   chapterIndex: number;
   chapterTitle: string;
   paragraphIndex: number;

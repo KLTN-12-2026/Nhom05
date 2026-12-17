@@ -1,5 +1,6 @@
+import { onRealtime } from '@/services/realtime';
 import { getCartQuote, applyCartCoupon, clearCartCoupon } from '@/services/offerService';
-import { getCommercePolicy, rentalPlanPrice } from '@/services/commercePolicyService';
+import { getCommercePolicy, rentalPlanPrice, weeklyRentalPrice, rentalPriceLabel, activePlanPrice } from '@/services/commercePolicyService';
 import { cartThemeStyles, cartStyles, inlinePageStyle1 } from './styles/GioHang.styles.js';
 import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -332,7 +333,11 @@ export default function CartEnd() {
             if (pendingDeleteTarget === 'selected') {
                 const selectedItems = cartItems.filter(i => i.selected);
                 const removedIds = new Set();
+                const deletedOfferIds = new Set();
                 for (const item of selectedItems) {
+                    if (removedIds.has(item.id) || (item.offerId && deletedOfferIds.has(item.offerId))) {
+                        continue;
+                    }
                     if (item.cartItemId) {
                         try {
                             await axiosInstance.delete(`/api/home/cart/items/${item.cartItemId}`);
@@ -342,9 +347,20 @@ export default function CartEnd() {
                             continue;
                         }
                     }
-                    removedIds.add(item.id);
-                    const cardEl = document.querySelector(`[data-item-id="${item.id}"]`);
-                    if (cardEl) cardEl.remove();
+                    if (item.offerId) {
+                        deletedOfferIds.add(item.offerId);
+                        cartItems
+                            .filter(c => c.offerId === item.offerId)
+                            .forEach(c => {
+                                removedIds.add(c.id);
+                                const cardEl = document.querySelector(`[data-item-id="${c.id}"]`);
+                                if (cardEl) cardEl.remove();
+                            });
+                    } else {
+                        removedIds.add(item.id);
+                        const cardEl = document.querySelector(`[data-item-id="${item.id}"]`);
+                        if (cardEl) cardEl.remove();
+                    }
                 }
                 cartItems = cartItems.filter(i => !removedIds.has(i.id));
                 recalculateCart();
@@ -373,12 +389,22 @@ export default function CartEnd() {
                         }
                     }
                     if (ok) {
-                        cartItems.splice(itemIndex, 1);
-                        const cardEl = document.querySelector(`[data-item-id="${itemId}"]`);
-                        if (cardEl) cardEl.remove();
+                        if (item.offerId) {
+                            const siblings = cartItems.filter(c => c.offerId === item.offerId);
+                            siblings.forEach(c => {
+                                const cardEl = document.querySelector(`[data-item-id="${c.id}"]`);
+                                if (cardEl) cardEl.remove();
+                            });
+                            cartItems = cartItems.filter(c => c.offerId !== item.offerId);
+                            showToast('Đã xóa', `Đã loại bỏ toàn bộ combo chứa "${escapeHtml(deletedName)}" khỏi giỏ hàng.`);
+                        } else {
+                            cartItems.splice(itemIndex, 1);
+                            const cardEl = document.querySelector(`[data-item-id="${itemId}"]`);
+                            if (cardEl) cardEl.remove();
+                            showToast('Đã xóa', `Đã loại bỏ "${escapeHtml(deletedName)}" khỏi giỏ hàng.`);
+                        }
                         recalculateCart();
                         window.dispatchEvent(new Event('halm-cart-updated'));
-                        showToast('Đã xóa', `Đã loại bỏ "${escapeHtml(deletedName)}" khỏi giỏ hàng.`);
                     }
                 }
             }
@@ -431,7 +457,7 @@ export default function CartEnd() {
                 days: rentalDays,
                 planKey: planKey,
                 price: price,
-                selected: true
+                selected: metadata.selected ?? true
             };
             cartItems.push(newItem);
 
@@ -464,7 +490,7 @@ export default function CartEnd() {
                     <div class="cart-item-card p-4 sm:p-5 rounded-2xl bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border shadow-sm hover:shadow-md transition-all relative group animate-fadeIn" data-item-id="${safeNewId}" data-price="${price}" data-duration="${rentalDays}">
                         <div class="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5">
                             <div class="flex items-center pt-1 sm:pt-0 shrink-0">
-                                <input type="checkbox" checked onchange="handleItemCheckboxChange('${safeNewId}')" class="luxury-checkbox item-checkbox" data-target="${safeNewId}">
+                                <input type="checkbox" ${newItem.selected ? "checked" : ""} onchange="handleItemCheckboxChange('${safeNewId}')" class="luxury-checkbox item-checkbox" data-target="${safeNewId}">
                             </div>
                             <div class="relative w-20 sm:w-24 aspect-[2/3] rounded-xl overflow-hidden border border-paper-border dark:border-night-border shrink-0 shadow-md bg-night-card cart-book-cover">
                                 <img src="${safeCover}" alt="${escapeHtml(title)}" class="w-full h-full object-cover rounded-xl group-hover:scale-105 transition-transform duration-500" onerror="this.onerror=null;this.src='/logo.png'">
@@ -1000,13 +1026,16 @@ export default function CartEnd() {
             }
         }
 
-        async function loadCartFromServer(retryCount = 0) {
+        let cartLoad = 0;
+        async function loadCartFromServer(retryCount = 0, background = false) {
+            const request = ++cartLoad;
             try {
                 const [policyData, response] = await Promise.all([
                     getCommercePolicy().catch(() => null),
                     axiosInstance.get('/api/home/cart/items'),
                 ]);
-                if (!isMounted) return;
+                if (!isMounted || request !== cartLoad) return;
+                const selections = new Map(cartItems.map(item => [item.cartItemId, item.selected]));
                 policy = policyData;
                 const items = Array.isArray(response.data) ? response.data : [];
                 cartItems = [];
@@ -1025,7 +1054,7 @@ export default function CartEnd() {
                         item.bookName || item.title || 'Sách',
                         item.author || 'Đang cập nhật',
                         item.imgUrl || item.cover || '/logo.png',
-                        item.selectedPrice ?? item.rentPrice ?? item.price ?? 0,
+                        item.selectedPrice ?? item.priceKhoai ?? activePlanPrice(policy?.plans, normalizedPlan, item.rentPrice) ?? item.price ?? 0,
                         item.category || 'Sách',
                         item.rentalDays ?? (normalizedPlan === 'forever' ? 36500 : Number(normalizedPlan) || 7),
                         normalizedPlan,
@@ -1035,6 +1064,7 @@ export default function CartEnd() {
                             offerId: item.offerId,
                             offerName: item.offerName,
                             serverCartItemId: item.cartItemId,
+                            selected: selections.get(item.cartItemId),
                             silent: true,
                         }
                     );
@@ -1043,19 +1073,21 @@ export default function CartEnd() {
                 if (items.length > 0 && items.every(i => i.cartItemId)) {
                     clearTimeout(quoteTimer);
                     try {
-                        await refreshQuote(true);
+                        // A background price update must never remove a saved coupon.
+                        await refreshQuote(true, background);
                     } catch (quoteErr) {
                         console.warn('Không thể lấy báo giá giỏ hàng:', quoteErr);
                     }
                 }
             } catch (error) {
-                if (!isMounted) return;
+                if (!isMounted || request !== cartLoad) return;
                 if (retryCount < 1 && error?.response?.status !== 401) {
                     setTimeout(() => {
-                        if (isMounted) void loadCartFromServer(retryCount + 1);
+                        if (isMounted && request === cartLoad) void loadCartFromServer(retryCount + 1, background);
                     }, 350);
                     return;
                 }
+                if (background) return;
                 console.error('Không thể tải giỏ hàng từ máy chủ:', error);
                 cartItems = [];
                 recalculateCart();
@@ -1108,7 +1140,7 @@ export default function CartEnd() {
                 const title = book.bookName;
                 const author = book.author;
                 const cover = safeCoverUrl(book.img_url);
-                const price = (book.rent_price !== undefined && book.rent_price !== null) ? book.rent_price : 9;
+                const price = weeklyRentalPrice(policy?.plans, book.rent_price);
                 const category = book.category_name || 'Văn học';
                 const rating = book.rating || '5.0';
                 const readCount = book.readCount || (120 - idx * 7);
@@ -1175,7 +1207,7 @@ export default function CartEnd() {
                             <div class="flex items-center justify-between">
                                 <div>
                                     <span class="font-display font-black text-xs sm:text-[13px] text-wine dark:text-gold flex items-center gap-1">
-                                        <span>🥔</span> ${price} Khoai
+                                        <span>🥔</span> ${rentalPriceLabel(price)}
                                     </span>
                                     <span class="text-[9px] font-metadata text-ink-muted dark:text-night-muted block leading-none">
                                         Gói 7 ngày
@@ -1253,15 +1285,12 @@ export default function CartEnd() {
             const combinedBooks = (fetchedBooks || [])
                 .filter(b => !cartSet.has(String(b.book_id || b.id)) && !ownedForeverBookIds.has(String(b.book_id || b.id)))
                 .map((b, idx) => {
-                    const rawPrice = (b.rent_price !== undefined && b.rent_price !== null) ? Number(b.rent_price) : null;
-                    const normalizedPrice = (rawPrice !== null && rawPrice > 0 && rawPrice <= 50) ? Math.round(rawPrice) : 9;
                     return {
                         book_id: b.book_id || b.id || `rec-${idx}`,
                         bookName: b.bookName || b.title || 'Tác phẩm HALM',
                         author: b.author || 'HALM BOOK',
                         img_url: b.img_url || b.cover || b.img || '/logo.png',
-                        rent_price: normalizedPrice,
-                        rawRentPrice: rawPrice,
+                        rent_price: b.rent_price ?? null,
                         category_name: b.category_name || b.category?.category_name || 'Văn học',
                         readCount: b.readCount || (120 - idx * 7),
                         rating: b.rating || '5.0',
@@ -1281,7 +1310,11 @@ export default function CartEnd() {
             const title = book.bookName;
             const author = book.author;
             const cover = book.img_url;
-            const price = (book.rent_price !== undefined && book.rent_price !== null) ? book.rent_price : 9;
+            const price = weeklyRentalPrice(policy?.plans, book.rent_price);
+            if (price == null) {
+                showToast('Thông báo', 'Chưa có giá thuê 7 ngày. Vui lòng chọn gói khác ở trang chi tiết sách.', 'info');
+                return;
+            }
             const category = book.category_name || 'Văn học';
             const planKey = '7';
             const rentalDays = 7;
@@ -1327,7 +1360,7 @@ export default function CartEnd() {
                     rentalDays,
                     planKey,
                     bookId,
-                    book.rawRentPrice ?? null
+                    book.rent_price
                 );
 
                 window.dispatchEvent(new Event('halm-cart-updated'));
@@ -1444,9 +1477,24 @@ export default function CartEnd() {
             previewRecommendedBook, updateRecommendationShelfStatus,
             reloadCartFromServer: () => loadCartFromServer(0),
         };
+        const previousGlobals = new Map();
+        for (const key of Object.keys(registeredGlobals)) {
+            if (Object.prototype.hasOwnProperty.call(window, key)) {
+                previousGlobals.set(key, window[key]);
+            }
+        }
         Object.assign(window, registeredGlobals);
 
+        const unsubscribe = onRealtime('POLICY CATALOG OFFERS PROMOTIONS VOUCHERS WALLET PROFILE ACCESS', changes => {
+            if (changes.has('*') || changes.has('WALLET') || changes.has('PROFILE') || changes.has('POLICY')) void fetchUserInfo();
+            if (['*', 'POLICY', 'CATALOG', 'OFFERS', 'PROMOTIONS', 'VOUCHERS', 'ACCESS'].some(topic => changes.has(topic))) {
+                ++quoteSerial;
+                serverQuote = null;
+                void loadCartFromServer(0, true);
+            }
+        });
         return () => {
+            unsubscribe();
             isMounted = false;
             clearTimeout(quoteTimer);
             window.removeEventListener('scroll', handleScroll);
@@ -1461,7 +1509,18 @@ export default function CartEnd() {
             resizeObserver?.disconnect();
             for (const key of Object.keys(registeredGlobals)) {
                 if (window[key] === registeredGlobals[key]) {
-                    delete window[key];
+                    try {
+                        if (previousGlobals.has(key)) {
+                            window[key] = previousGlobals.get(key);
+                        } else {
+                            const desc = Object.getOwnPropertyDescriptor(window, key);
+                            if (!desc || desc.configurable) {
+                                delete window[key];
+                            } else if (desc.writable) {
+                                window[key] = undefined;
+                            }
+                        }
+                    } catch {}
                 }
             }
         };
@@ -1739,7 +1798,7 @@ export default function CartEnd() {
                             {/* Modal Footer */}
                             <div className="p-4 border-t border-paper-border dark:border-night-border bg-paper-200/50 dark:bg-night-surface flex items-center justify-between">
                                 <span className="text-xs font-metadata text-ink-muted dark:text-night-muted">
-                                    Trích đoạn 3 chương đầu tiên
+                                    Đọc thử tối đa 3 trang
                                 </span>
                                 <button type="button" onClick={() => { window.closeBookPreview() }} className="px-5 py-2 rounded-xl bg-wine hover:bg-wine-light text-white dark:bg-gold dark:hover:bg-gold-light dark:text-night-bg font-metadata font-bold text-xs uppercase tracking-wider transition-colors">
                                     Đã Hiểu & Đóng
@@ -1767,7 +1826,7 @@ export default function CartEnd() {
                                     Thuê Sách Hoàn Tất!
                                 </h3>
                                 <p className="font-editorial text-xs text-ink-muted dark:text-night-muted leading-relaxed">
-                                    Đã thanh toán <b className="text-wine dark:text-gold font-metadata" id="checkout-receipt-paid">20 Khoai</b>. Toàn bộ sách đã được cấp quyền đọc và chuyển tới <b>Tủ Sách Cá Nhân</b> của bạn.
+                                    Đã thanh toán <b className="text-wine dark:text-gold font-metadata" id="checkout-receipt-paid">—</b>. Toàn bộ sách đã được cấp quyền đọc và chuyển tới <b>Tủ Sách Cá Nhân</b> của bạn.
                                 </p>
                             </div>
                 
@@ -1778,7 +1837,7 @@ export default function CartEnd() {
                                 </div>
                                 <div className="flex justify-between text-ink-muted dark:text-night-muted">
                                     <span>Số dư ví còn lại:</span>
-                                    <span className="font-bold text-emerald-600 dark:text-emerald-400" id="checkout-final-balance">1,230 Khoai</span>
+                                    <span className="font-bold text-emerald-600 dark:text-emerald-400" id="checkout-final-balance">—</span>
                                 </div>
                                 <div className="flex justify-between text-ink-muted dark:text-night-muted">
                                     <span>Trạng thái bản quyền:</span>

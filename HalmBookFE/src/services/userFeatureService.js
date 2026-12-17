@@ -1,4 +1,5 @@
-import axiosInstance from './axiosClient';
+import axiosInstance from './axiosClient.js';
+import { getReaderOwner, readerProgressKey } from './readerOwner.js';
 
 /**
  * ============================================================================
@@ -13,9 +14,9 @@ import axiosInstance from './axiosClient';
  */
 
 // 1. TIẾN ĐỘ ĐỌC SÁCH
-export const getBookAccessDetail = async (bookId) => {
+export const getBookAccessDetail = async (bookId, config = {}) => {
   try {
-    const res = await axiosInstance.get(`/api/home/bookshelf/check-detail/${encodeURIComponent(bookId)}`);
+    const res = await axiosInstance.get(`/api/home/bookshelf/check-detail/${encodeURIComponent(bookId)}`, config);
     return { ...res.data, isError: false };
   } catch (error) {
     console.warn('Lỗi khi lấy chi tiết quyền đọc:', error);
@@ -31,18 +32,30 @@ export const getBookAccessDetail = async (bookId) => {
   }
 };
 
-export const updateReadingProgress = async (bookId, { currentPage, readingPercentage, totalPages }) => {
+export const updateReadingProgress = async (bookId, { currentPage, readingPercentage, totalPages, contentVersion }) => {
+  const owner = getReaderOwner();
+  if (!owner) return null;
   try {
     const res = await axiosInstance.post(`/api/home/books/${encodeURIComponent(bookId)}/reading-progress`, {
       currentPage,
       readingPercentage,
-      totalPages
+      totalPages,
+      contentVersion
+    }, {
+      // Axios selects the token asynchronously. Discard an update queued by a previous reader.
+      transformRequest: [...axiosInstance.defaults.transformRequest, function (data) {
+        if (getReaderOwner() !== owner) throw new Error('Tài khoản đã thay đổi.');
+        return data;
+      }],
     });
     return res.data;
-  } catch {
+  } catch (error) {
+    if (error.response?.status === 409) return { contentChanged: true };
     // Lưu fallback vào LocalStorage nếu mạng yếu
     try {
-      localStorage.setItem(`halm_reading_progress_${bookId}`, JSON.stringify({
+      const key = readerProgressKey(owner, bookId);
+      if (!key || getReaderOwner() !== owner) return null;
+      localStorage.setItem(key, JSON.stringify({
         currentPage,
         readingPercentage,
         updatedAt: new Date().toISOString()
@@ -179,6 +192,7 @@ export const getMyVouchers = async () => {
 
 export const saveVoucherToWallet = async (code) => {
   const res = await axiosInstance.post('/api/home/customer/vouchers/save', { code });
+  window.dispatchEvent(new Event('halm-vouchers-updated'));
   return res.data;
 };
 

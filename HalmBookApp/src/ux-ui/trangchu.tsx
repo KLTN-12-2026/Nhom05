@@ -27,6 +27,9 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { BookData, useAppNavigation } from './navigation';
 import { fetchApiWithFallback } from './apiService';
 import HomeCover from './home/HomeBookCover';
+import { useRecommendedBooks } from './home/useRecommendedBooks';
+import MembershipModal, { type TierDto } from './MembershipModal';
+import { fetchCommercePolicy } from './commercePolicy';
 import ContinueReading from './home/ContinueReading';
 import HomeBannerCarousel from './home/HomeBannerCarousel';
 import { formatHomeBookDate, getRankedHomeBooks, getRecentHomeBooks, HomeBookItem, readHomePage } from './home/homeData';
@@ -441,7 +444,10 @@ export function BookPreviewPopup({ book, onClose }: { book: HomeBookItem; onClos
 }
 
 export default function TrangChu({ isDarkMode, onToggleDarkMode }: TrangChuProps) {
-  const { navigate, setFooterVisible, isLoggedIn } = useAppNavigation();
+  const { navigate, setFooterVisible, isLoggedIn, lang } = useAppNavigation();
+  const [guestTiers, setGuestTiers] = useState<TierDto[] | null>(null);
+  const tierRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => tierRequest.current?.abort(), []);
   const unreadNotifications = useUnreadNotificationCount(isLoggedIn);
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
@@ -553,10 +559,18 @@ export default function TrangChu({ isDarkMode, onToggleDarkMode }: TrangChuProps
   const [books, setBooks] = useState<HomeBookItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const recommendedBooks = useMemo(() => {
-    const list = books.filter(b => b.category_id === 1 || b.category_id === 4);
-    return (list.length > 0 ? list : books).slice(0, 5);
-  }, [books]);
+  const recommendedBooks = useRecommendedBooks(books, 5, historyRefreshKey);
+
+  const viewGuestTiers = () => {
+    closeDrawer();
+    tierRequest.current?.abort();
+    const controller = new AbortController();
+    tierRequest.current = controller;
+    const closed = new Promise(resolve => setTimeout(resolve, 240));
+    void Promise.all([fetchCommercePolicy(controller.signal).catch(() => null), closed]).then(([policy]) => {
+      if (!controller.signal.aborted) setGuestTiers(policy?.tiers ?? []);
+    });
+  };
 
   // Build shelves only from category metadata returned by the backend.
   // A missing name or ID is excluded rather than being assigned guessed data.
@@ -982,9 +996,9 @@ export default function TrangChu({ isDarkMode, onToggleDarkMode }: TrangChuProps
                 <Text style={styles.retryBtnText}>Thử lại</Text>
               </TouchableOpacity>
             </View>
-          ) : books.length === 0 ? (
+          ) : recommendedBooks.length === 0 ? (
             <View style={styles.statusBox}>
-              <Text style={styles.statusEmptyText}>Chưa có sách nào trong kho lưu trữ</Text>
+              <Text style={styles.statusEmptyText}>Chưa có gợi ý mới</Text>
             </View>
           ) : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollList}>
@@ -1232,7 +1246,24 @@ export default function TrangChu({ isDarkMode, onToggleDarkMode }: TrangChuProps
                 </View>
                 <Ionicons name="chevron-forward" size={16} color={isDarkMode ? '#6E7687' : '#9E988E'} />
               </TouchableOpacity>
-              {/* NHÓM 1: ĐIỀU HƯỚNG NHANH */}
+                {!isLoggedIn && <TouchableOpacity style={styles.drawerItem} activeOpacity={0.75} onPress={viewGuestTiers}>
+                  <View style={[styles.drawerItemIconBox, { backgroundColor: isDarkMode ? '#303530' : '#F7F5F0' }]}>
+                    <Ionicons name="trophy-outline" size={18} color={isDarkMode ? '#BC8B7B' : '#8B4A3C'} />
+                  </View>
+                  <View style={styles.drawerItemTextBox}>
+                    <Text style={styles.drawerItemTitle}>Quyền lợi các hạng thành viên</Text>
+                  </View>
+                </TouchableOpacity>}
+                <TouchableOpacity style={styles.drawerItem} activeOpacity={0.75}
+                  onPress={() => { closeDrawer(); setTimeout(() => navigate('chatbot'), 220); }}>
+                  <View style={[styles.drawerItemIconBox, { backgroundColor: isDarkMode ? '#303530' : '#F7F5F0' }]}>
+                    <Ionicons name="chatbubbles-outline" size={18} color={isDarkMode ? '#BC8B7B' : '#8B4A3C'} />
+                  </View>
+                  <View style={styles.drawerItemTextBox}>
+                    <Text style={styles.drawerItemTitle}>Trợ lý AI HALM BOOK</Text>
+                  </View>
+                </TouchableOpacity>
+                {/* NHÓM 1: ĐIỀU HƯỚNG NHANH */}
               <View style={styles.drawerSectionGroup}>
                 <Text style={styles.drawerGroupTitle}>MỤC NỔI BẬT</Text>
 
@@ -1333,6 +1364,8 @@ export default function TrangChu({ isDarkMode, onToggleDarkMode }: TrangChuProps
           </Animated.View>
         </View>
       </Modal>
+      {!isLoggedIn && guestTiers && <MembershipModal visible onClose={() => setGuestTiers(null)}
+        isDarkMode={isDarkMode} lang={lang} summary={null} allTiers={guestTiers} />}
     </SafeAreaView>
   );
 }

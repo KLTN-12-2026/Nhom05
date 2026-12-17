@@ -8,6 +8,8 @@ server:
     max-swallow-size: 120MB
     max-http-form-post-size: 120MB
 spring:
+  profiles:
+    default: local
   main:
     allow-circular-references: true
   servlet:
@@ -22,21 +24,22 @@ spring:
       api-key: ${GEMINI_KEY:default-gemini-key}
       base-url: https://generativelanguage.googleapis.com/v1beta/openai
       # AiChatConfig also copies these limits to per-request options for Spring AI 2.0.1.
-      timeout: ${AI_REQUEST_TIMEOUT:20s}
-      max-retries: ${AI_MAX_RETRIES:1}
+      # A slow generation may already consume quota. Do not replay it by default.
+      timeout: ${AI_REQUEST_TIMEOUT:35s}
+      max-retries: ${AI_MAX_RETRIES:0}
       chat:
         completions-path: /chat/completions
-        timeout: ${AI_REQUEST_TIMEOUT:20s}
-        max-retries: ${AI_MAX_RETRIES:1}
+        timeout: ${AI_REQUEST_TIMEOUT:35s}
+        max-retries: ${AI_MAX_RETRIES:0}
         options:
-          model: ${GEMINI_MODEL:gemini-3.6-flash}
+          model: ${GEMINI_MODEL:gemini-3.1-flash-lite}
           max-tokens: 2048
 
   # MySQL local uses 3306. Override with DB_URL or Spring's SPRING_DATASOURCE_URL.
   datasource:
     url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/halmbook?connectTimeout=5000&socketTimeout=30000}
-    username: ${DB_USERNAME:root}
-    password: ${DB_PASSWORD:123456}
+    username: ${DB_USERNAME:}
+    password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       maximum-pool-size: 20
@@ -59,8 +62,8 @@ spring:
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
-    username: ${RABBITMQ_USERNAME:guest}
-    password: ${RABBITMQ_PASSWORD:guest}
+    username: ${RABBITMQ_USERNAME:}
+    password: ${RABBITMQ_PASSWORD:}
     publisher-confirm-type: correlated
     publisher-returns: true
     template:
@@ -80,8 +83,8 @@ spring:
     default-encoding: UTF-8
     host: smtp.gmail.com
     port: 587
-    username: ${MAIL_USERNAME:buihuonga33w@gmail.com}
-    password: ${MAIL_PASSWORD:dummy_password}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
     properties:
       mail:
         smtp:
@@ -95,19 +98,31 @@ spring:
 
 cloudinary:
   cloud-name: ${CLOUDINARY_CLOUD_NAME:halmbook}
-  api-key: ${CLOUDINARY_API_KEY:123456789}
-  api-secret: ${CLOUDINARY_API_SECRET:secret}
+  api-key: ${CLOUDINARY_API_KEY:}
+  api-secret: ${CLOUDINARY_API_SECRET:}
 
 google:
   client:
     id: ${GOOGLE_CLIENT_ID:dummy-id}
-    secret: ${GOOGLE_CLIENT_SECRET:dummy-secret}
+    secret: ${GOOGLE_CLIENT_SECRET:}
+
+facebook:
+  app:
+    id: ${FACEBOOK_APP_ID:1559212956245733}
+    secret: ${FACEBOOK_APP_SECRET:}
 
 jwt:
-    secret: ${JWT_SECRET:HALMBOOK_Super_Secret_Key_For_JWT_Authentication_2026_Must_Be_Long}
+    secret: ${JWT_SECRET:}
     expiration: 86400000 # Thời gian sống của Token (1 ngày = 86400000 ms)
 
 halm:
+  ai:
+    fallback-models: ${GEMINI_FALLBACK_MODELS:gemini-3-flash-preview,gemini-3.5-flash-lite,gemini-3.6-flash}
+  uploads:
+    dir: ${HALM_UPLOADS_DIR:}
+  demo:
+    # Keep cleaned account/customer data intact across backend restarts.
+    seed-enabled: ${HALM_DEMO_SEED_ENABLED:false}
   support:
     confirmation-email:
       enabled: ${SUPPORT_EMAIL_ENABLED:true}
@@ -115,3 +130,29 @@ halm:
 logging:
   charset:
     console: UTF-8
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "local & !prod & !production"
+    import:
+      - optional:file:./HalmBookBE/.env.secrets.local[.properties]
+      - optional:file:./HalmBookBE/.env.local[.properties]
+      - optional:file:./.env.secrets.local[.properties]
+      - optional:file:./.env.local[.properties]
+  rabbitmq:
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "prod | production"
+  jpa:
+    hibernate:
+      ddl-auto: validate
+halm:
+  initialization:
+    enabled: false

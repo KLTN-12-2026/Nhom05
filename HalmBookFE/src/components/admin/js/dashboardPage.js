@@ -11,10 +11,7 @@ let activeCharts = [];
 
 document.addEventListener('DOMContentLoaded', function () {
     loadDashboardData();
-    if (window.DB && typeof window.DB.onUpdate === 'function') {
-        window.DB.onUpdate(loadDashboardData);
-    }
-});
+}, { once: true });
 
 // Tự động re-render biểu đồ khi đổi Theme sáng/tối
 if (typeof MutationObserver !== 'undefined') {
@@ -191,6 +188,7 @@ function renderCharts(charts, periodLabel) {
     const catCtx = document.getElementById('categoryDoughnutChart');
     if (catCtx) {
         const catData = charts.categoryChart || {};
+        const formatCategoryPercent = value => `${Number(value).toFixed(2)}%`;
         const c2 = new Chart(catCtx, {
             type: 'doughnut',
             data: {
@@ -220,7 +218,7 @@ function renderCharts(charts, periodLabel) {
                             generateLabels: function (chart) {
                                 const original = Chart.overrides.doughnut.plugins.legend.labels.generateLabels(chart);
                                 return original.map((item, i) => {
-                                    item.text = `${chart.data.labels[i]} (${chart.data.datasets[0].data[i]}%)`;
+                                    item.text = `${chart.data.labels[i]} (${formatCategoryPercent(chart.data.datasets[0].data[i])})`;
                                     return item;
                                 });
                             },
@@ -231,7 +229,7 @@ function renderCharts(charts, periodLabel) {
                         padding: 10,
                         cornerRadius: 8,
                         callbacks: {
-                            label: (ctx) => ` ${ctx.label}: ${ctx.parsed}% quyền đọc`,
+                            label: (ctx) => ` ${ctx.label}: ${formatCategoryPercent(ctx.parsed)} quyền đọc`,
                         },
                     },
                 },

@@ -140,6 +140,103 @@ class Sprint1GapVerificationTests {
     }
 
     @Test
+    @DisplayName("Register grants 20 welcome Khoai, logs REWARD transaction & notification, and returns bonusPotato=20")
+    void registerGrantsWelcomeBonusKhoaiAndSocialLoginGrantsOnlyOnFirstSignup() {
+        AuthServiceImpl authService = new AuthServiceImpl();
+        AccountRepository accounts = mock(AccountRepository.class);
+        CustomerRepository customers = mock(CustomerRepository.class);
+        PotatoTransactionRepository potatoTransactions = mock(PotatoTransactionRepository.class);
+        NotificationRepository notifications = mock(NotificationRepository.class);
+        var socialVerifier = mock(com.example.demochatbot.service.auth.SocialTokenVerifier.class);
+        var tokenProvider = mock(JwtTokenProvider.class);
+        PasswordEncoder encoder = new BCryptPasswordEncoder();
+
+        ReflectionTestUtils.setField(authService, "accountRepository", accounts);
+        ReflectionTestUtils.setField(authService, "customerRepository", customers);
+        ReflectionTestUtils.setField(authService, "potatoTransactionRepository", potatoTransactions);
+        ReflectionTestUtils.setField(authService, "notificationRepository", notifications);
+        ReflectionTestUtils.setField(authService, "socialTokenVerifier", socialVerifier);
+        ReflectionTestUtils.setField(authService, "tokenProvider", tokenProvider);
+        ReflectionTestUtils.setField(authService, "passwordEncoder", encoder);
+
+        when(accounts.findByUsername("welcome_user")).thenReturn(Optional.empty());
+        when(customers.findByEmail("welcome@example.test")).thenReturn(Optional.empty());
+        when(accounts.save(any(Account.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(customers.save(any(Customer.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        RegisterRequest req = new RegisterRequest();
+        req.setUsername("welcome_user");
+        req.setPassword("Pass@12345");
+        req.setEmail("welcome@example.test");
+        req.setCustomerName("Nguyen Van A");
+
+        authService.register(req);
+
+        org.mockito.ArgumentCaptor<Customer> savedCustomerCaptor = org.mockito.ArgumentCaptor.forClass(Customer.class);
+        verify(customers).save(savedCustomerCaptor.capture());
+        Customer savedCustomer = savedCustomerCaptor.getValue();
+        assertEquals("id#C00001", savedCustomer.getCustomer_id());
+        assertEquals(20, savedCustomer.getPotatoBalance());
+        assertEquals(20, savedCustomer.getTotalPotatoEarned());
+
+        org.mockito.ArgumentCaptor<PotatoTransaction> txCaptor = org.mockito.ArgumentCaptor.forClass(PotatoTransaction.class);
+        verify(potatoTransactions).save(txCaptor.capture());
+        assertEquals(20, txCaptor.getValue().getAmount());
+        assertEquals(20, txCaptor.getValue().getBalanceAfter());
+        assertEquals("REWARD", txCaptor.getValue().getType());
+
+        org.mockito.ArgumentCaptor<Notification> notifCaptor = org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(notifications).save(notifCaptor.capture());
+        assertEquals("REWARD", notifCaptor.getValue().getType());
+        assertEquals("id#C00001", notifCaptor.getValue().getCustomerId());
+
+        // Verify AuthController.register returns HTTP 201 and bonusPotato = 20
+        AuthServiceImpl controllerAuthService = mock(AuthServiceImpl.class);
+        AuthController controller = new AuthController();
+        ReflectionTestUtils.setField(controller, "authService", controllerAuthService);
+        var response = controller.register(req);
+        assertEquals(org.springframework.http.HttpStatus.CREATED, response.getStatusCode());
+        assertTrue(response.getBody() instanceof java.util.Map);
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> body = (java.util.Map<String, Object>) response.getBody();
+        assertEquals(20, body.get("bonusPotato"));
+
+        // Verify first-time Google signup grants 20 Khoai, returning login does not
+        var firstGoogleProfile = new com.example.demochatbot.service.auth.SocialTokenVerifier.Profile(
+                "GOOGLE", "google-uid-1", "google_new@example.test", "Google New", "");
+        when(socialVerifier.google("new-token", false)).thenReturn(firstGoogleProfile);
+        when(customers.findByEmail("google_new@example.test")).thenReturn(Optional.empty());
+        when(accounts.findByUsername(anyString())).thenReturn(Optional.empty());
+        when(tokenProvider.generateToken(any(), any())).thenReturn("jwt-1");
+
+        authService.processGoogleLogin("new-token");
+
+        verify(customers, times(2)).save(savedCustomerCaptor.capture());
+        Customer socialSaved = savedCustomerCaptor.getValue();
+        assertEquals(20, socialSaved.getPotatoBalance());
+        assertEquals(20, socialSaved.getTotalPotatoEarned());
+
+        var existingProfile = new com.example.demochatbot.service.auth.SocialTokenVerifier.Profile(
+                "GOOGLE", "google-uid-2", "existing@example.test", "Existing User", "");
+        Customer existingCustomer = new Customer();
+        existingCustomer.setCustomer_id("id#C00202");
+        existingCustomer.setEmail("existing@example.test");
+        existingCustomer.setPotatoBalance(35);
+        existingCustomer.setTotalPotatoEarned(50);
+        Account existingAccount = new Account();
+        existingAccount.setUsername("existing_u");
+        existingAccount.setRole(Role.USER);
+        existingCustomer.setAccount(existingAccount);
+        when(socialVerifier.google("existing-token", false)).thenReturn(existingProfile);
+        when(customers.findByEmail("existing@example.test")).thenReturn(Optional.of(existingCustomer));
+
+        authService.processGoogleLogin("existing-token");
+        assertEquals(35, existingCustomer.getPotatoBalance());
+        assertEquals(50, existingCustomer.getTotalPotatoEarned());
+        verify(potatoTransactions, times(2)).save(any(PotatoTransaction.class));
+    }
+
+    @Test
     @DisplayName("S1-M01-F14 & F15: OAuth token gia / nha cung cap loi bi tu choi, khong tao ho so rac")
     void s1M01F14F15_fakeOAuthTokenAndProviderErrorRejectedWithoutCreatingAccount() {
         AuthController controller = new AuthController();
@@ -156,9 +253,9 @@ class Sprint1GapVerificationTests {
         assertEquals(400, controller.authenticateGoogle(emptyReq).getStatusCode().value());
 
         AuthServiceImpl spyAuth = spy(authService);
-        doThrow(new RuntimeException("Google provider error / invalid token"))
+        doThrow(com.example.demochatbot.service.auth.SocialAuthException.invalid())
                 .when(spyAuth).processGoogleLogin("forged-google-token");
-        doThrow(new RuntimeException("Facebook provider unavailable"))
+        doThrow(new com.example.demochatbot.service.auth.SocialAuthException(503, "SOCIAL_PROVIDER_UNAVAILABLE", "Provider unavailable"))
                 .when(spyAuth).processFacebookLogin("forged-fb-token");
         ReflectionTestUtils.setField(controller, "authService", spyAuth);
 
@@ -170,7 +267,7 @@ class Sprint1GapVerificationTests {
         SocialLoginRequest forgedFb = new SocialLoginRequest();
         forgedFb.setToken("forged-fb-token");
         var fbRes = controller.authenticateFacebook(forgedFb);
-        assertTrue(fbRes.getStatusCode().is4xxClientError());
+        assertEquals(503, fbRes.getStatusCode().value());
 
         verify(accounts, never()).save(any());
         verify(customers, never()).save(any());
@@ -1323,10 +1420,17 @@ class Sprint1GapVerificationTests {
         String fp2 = pricing.quote(custA, List.of(c1, c2), policy.current(), null).fingerprint();
         assertNotEquals(fp1, fp2);
 
-        // S1-M13-F14 & F13: Admin grants exclusive voucher -> saved in CustomerVoucher + notification, probe quote lookup
+        // S1-M13-F14 & F13: Admin grants exclusive voucher -> saved in CustomerVoucher + notification, and quote applies it
         UserFeaturesController uf = newUserFeatures(
                 customerService, null, customers, null, notifications, vouchers);
-        when(vouchers.save(any())).thenAnswer(i -> i.getArgument(0));
+        List<CustomerVoucher> grantedStore = new ArrayList<>();
+        when(vouchers.save(any())).thenAnswer(i -> {
+            CustomerVoucher saved = i.getArgument(0);
+            grantedStore.add(saved);
+            return saved;
+        });
+        when(vouchers.findByCustomerIdAndCode(eq("CUST-A"), eq("EXCL20")))
+                .thenAnswer(inv -> grantedStore.stream().findFirst());
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("admin", "", List.of(() -> "ROLE_ADMIN")));
         var grantRes = uf.grantExclusiveVoucher(Map.of(
@@ -1334,10 +1438,10 @@ class Sprint1GapVerificationTests {
         assertEquals(200, grantRes.getStatusCode().value());
         verify(notifications, times(1)).save(any());
 
-        // Check whether OfferPricingService finds exclusive voucher if not in Promotion table:
         when(promotions.findById("EXCL20")).thenReturn(Optional.empty());
-        assertThrows(ResponseStatusException.class, () -> pricing.quote(custA, List.of(item1), policy.current(), "EXCL20"));
-        System.out.println("OBSERVED:S1-M13-F13F14:exclusiveVoucherNotInPromotionTable=rejected");
+        var exclusiveQuote = pricing.quote(custA, List.of(item1), policy.current(), "EXCL20");
+        assertEquals(7, exclusiveQuote.total()); // 9 * 0.8 = 7.2 -> 7
+        assertEquals("EXCL20", exclusiveQuote.couponCode());
     }
 
     @Test

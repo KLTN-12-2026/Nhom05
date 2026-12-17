@@ -1831,6 +1831,14 @@ export default function Toi({ onPasswordLockout }: { onPasswordLockout: () => Pr
             <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
           </TouchableOpacity>
 
+          <TouchableOpacity style={themeStyles.menuItem} onPress={() => navigate('vouchers')} activeOpacity={0.7}>
+            <View style={themeStyles.menuIconBox}>
+              <Ionicons name="ticket-outline" size={18} color={colors.secondary} />
+            </View>
+            <Text style={themeStyles.menuItemText}>{lang === 'en' ? 'My vouchers' : 'Kho voucher của tôi'}</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
+          </TouchableOpacity>
+
           <TouchableOpacity style={themeStyles.menuItem} onPress={() => navigate('transactions')} activeOpacity={0.7}>
             <View style={themeStyles.menuIconBox}>
               <Ionicons name="receipt-outline" size={18} color={colors.secondary} />

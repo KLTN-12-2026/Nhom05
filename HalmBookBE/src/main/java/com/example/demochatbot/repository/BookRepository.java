@@ -27,6 +27,16 @@ public interface BookRepository extends JpaRepository<Book, String> {
             + "LOWER(c.category_name) LIKE LOWER(CONCAT('%', :keyword, '%'))) ORDER BY b.bookName, b.book_id")
     List<Book> searchBooksForChat(@Param("keyword") String keyword, Pageable pageable);
 
+    @Query("""
+            SELECT b FROM Book b LEFT JOIN b.category c
+            WHERE (b.status IS NULL OR b.status = 'PUBLISHED') AND (
+                (:field IN ('ALL', 'TITLE') AND LOCATE(LOWER(:keyword), LOWER(b.bookName)) > 0)
+                OR (:field IN ('ALL', 'AUTHOR') AND LOCATE(LOWER(:keyword), LOWER(b.author)) > 0)
+                OR (:field IN ('ALL', 'CATEGORY') AND LOCATE(LOWER(:keyword), LOWER(c.category_name)) > 0))
+            ORDER BY CASE WHEN LOWER(b.bookName) = LOWER(:keyword) THEN 0 ELSE 1 END, b.bookName, b.book_id
+            """)
+    List<Book> lookupPublishedForChat(@Param("field") String field, @Param("keyword") String keyword, Pageable pageable);
+
     @Query(value = "select * from book",
             countQuery = "select count(*) from book",
             nativeQuery = true)
@@ -54,7 +64,12 @@ public interface BookRepository extends JpaRepository<Book, String> {
             @Param("excludeBookIds") List<String> excludeBookIds,
             Pageable pageable);
 
-    @Query("SELECT b FROM Book b LEFT JOIN FETCH b.category WHERE (b.status IS NULL OR b.status = 'PUBLISHED') AND LOWER(b.author) = LOWER(:author) AND b.book_id <> :excludeBookId ORDER BY COALESCE(b.readCount, 0) DESC")
+    @Query("""
+            SELECT b FROM Book b LEFT JOIN FETCH b.category
+            WHERE (b.status IS NULL OR TRIM(b.status) = '' OR UPPER(TRIM(b.status)) = 'PUBLISHED')
+              AND LOWER(TRIM(b.author)) = LOWER(:author) AND b.book_id <> :excludeBookId
+            ORDER BY COALESCE(b.readCount, 0) DESC, b.book_id
+            """)
     List<Book> findByAuthorExcluding(
             @Param("author") String author,
             @Param("excludeBookId") String excludeBookId,

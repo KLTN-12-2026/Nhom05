@@ -8,6 +8,11 @@ export const resolveApiBaseUrl = (): string => {
     return process.env.EXPO_PUBLIC_API_URL.trim().replace(/\/+$/, '');
   }
   const debuggerHost = Constants.expoConfig?.hostUri;
+  // On a physical device the dev server also forwards the reader API to loopback.
+  if (typeof __DEV__ !== 'undefined' && __DEV__ && debuggerHost &&
+      /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)[\d.]+:\d+$/.test(debuggerHost)) {
+    return `http://${debuggerHost}`;
+  }
   const host = debuggerHost
     ? (Platform.OS === 'android' && /^(localhost|127\.0\.0\.1)(:|$)/.test(debuggerHost) ? '10.0.2.2' : debuggerHost.split(':')[0])
     : Platform.OS === 'android'
@@ -18,19 +23,8 @@ export const resolveApiBaseUrl = (): string => {
 
 export const API_BASE_URL = resolveApiBaseUrl();
 
-export const CANDIDATE_API_URLS: string[] = Array.from(
-  new Set([
-    API_BASE_URL,
-    ...(process.env.EXPO_PUBLIC_API_URL ? [process.env.EXPO_PUBLIC_API_URL.replace(/\/+$/, '')] : []),
-    'http://172.26.41.174:8082',
-    'http://192.168.1.7:8082',
-    'http://192.168.1.126:8082',
-    'http://192.168.1.165:8082',
-    'http://localhost:8082',
-    'http://127.0.0.1:8082',
-    'http://10.0.2.2:8082',
-  ])
-);
+// One local backend: never send a reader's session to unrelated cached LAN hosts.
+export const CANDIDATE_API_URLS: string[] = [API_BASE_URL];
 
 export const normalizeAssetUrl = (value: string, baseUrl = API_BASE_URL): string => {
   if (!value) return '';

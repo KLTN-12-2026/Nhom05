@@ -9,6 +9,7 @@ import com.example.demochatbot.model.Book;
 import com.example.demochatbot.model.Category;
 import com.example.demochatbot.repository.BookRepository;
 import com.example.demochatbot.repository.CategoryRepository;
+import com.example.demochatbot.repository.EvaluateRepository;
 import com.example.demochatbot.service.data.CloudinaryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -29,6 +30,9 @@ public class BookServiceImpl implements BookService {
 
     @Autowired
     private CategoryRepository categoryRepository;
+
+    @Autowired
+    private EvaluateRepository evaluateRepository;
 
     @Autowired
     private CloudinaryService cloudinaryService;
@@ -441,24 +445,30 @@ public class BookServiceImpl implements BookService {
     }
 
     @Override
-    public List<BookBasicDto> findAuthorBooks(String bookId, int limit) {
-        int safeLimit = Math.max(1, limit);
+    public List<BookBasicDto> findAuthorBooks(String bookId, Pageable page) {
         Book currentBook = findBookById(bookId);
         if (currentBook == null || (currentBook.getStatus() != null && !currentBook.getStatus().isBlank() && !"PUBLISHED".equalsIgnoreCase(currentBook.getStatus().trim()))) {
             return Collections.emptyList();
         }
 
         String author = currentBook.getAuthor();
-        if (author == null || author.trim().isEmpty() || author.equalsIgnoreCase("Nhiều tác giả")) {
+        if (author == null || author.isBlank() || author.trim().equalsIgnoreCase("Nhiều tác giả")
+                || author.trim().equalsIgnoreCase("Nhieu tac gia")) {
             return Collections.emptyList();
         }
 
-        // Truy vấn CHÍNH XÁC sách của cùng tác giả (loại trừ sách đang xem chi tiết)
         List<Book> authorList = bookRepository.findByAuthorExcluding(
-                author.trim(), currentBook.getBook_id(), PageRequest.of(0, safeLimit));
+                author.trim(), currentBook.getBook_id(), page);
+        if (authorList.isEmpty()) return Collections.emptyList();
 
-        return authorList.stream()
-                .map(BookBasicDto::fromEntity)
-                .collect(Collectors.toList());
+        List<String> ids = authorList.stream().map(Book::getBook_id).toList();
+        Map<String, Double> ratings = evaluateRepository.findBookRatings(ids).stream()
+                .collect(Collectors.toMap(EvaluateRepository.BookRating::getBookId,
+                        EvaluateRepository.BookRating::getRating));
+        return authorList.stream().map(book -> {
+            BookBasicDto dto = BookBasicDto.fromEntity(book);
+            dto.setRating(ratings.get(book.getBook_id()));
+            return dto;
+        }).toList();
     }
 }

@@ -29,6 +29,23 @@ if (!(Test-Java21 $env:JAVA_HOME)) {
     $env:JAVA_HOME = $javaDirectory.FullName
 }
 
+# Optional ignored environment file; parse values as text, never execute them.
+$localEnvFile = Join-Path $projectDirectory '.env.local'
+if (Test-Path -LiteralPath $localEnvFile) {
+    foreach ($line in Get-Content -LiteralPath $localEnvFile) {
+        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$') {
+            $envName = $Matches[1]
+            $envValue = $Matches[2].Trim()
+            if ($envValue.Length -ge 2 -and (($envValue.StartsWith('"') -and $envValue.EndsWith('"')) -or ($envValue.StartsWith("'") -and $envValue.EndsWith("'")))) {
+                $envValue = $envValue.Substring(1, $envValue.Length - 2)
+            }
+            if (![Environment]::GetEnvironmentVariable($envName, 'Process')) {
+                [Environment]::SetEnvironmentVariable($envName, $envValue, 'Process')
+            }
+        }
+    }
+}
+
 # Reuse local, untracked IntelliJ credentials without copying secrets into source.
 # Explicit environment variables always take precedence.
 $ideaFile = Join-Path $projectDirectory '.idea/workspace.xml'

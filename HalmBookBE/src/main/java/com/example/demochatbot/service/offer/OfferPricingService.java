@@ -73,32 +73,54 @@ public class OfferPricingService {
         String code = requestedCoupon == null && customer.getCart() != null ? customer.getCart().getCouponCode() : requestedCoupon;
         code = Objects.toString(code, "").trim().toUpperCase(Locale.ROOT); Promotion promotion = null; double couponDiscount = 0;
         if (!code.isEmpty()) {
-            promotion = promotions.findById(code).orElseThrow(() -> BookOfferService.bad("Mã ưu đãi không tồn tại hoặc đã bị xóa."));
-            if (em != null) em.refresh(promotion, jakarta.persistence.LockModeType.PESSIMISTIC_READ);
-            if (!BookOfferService.active(promotion.getStatus(), promotion.getStart_date(), promotion.getEnd_date())) throw BookOfferService.bad("Mã ưu đãi đã tắt, chưa bắt đầu hoặc đã hết hạn.");
-            if (customerVouchers != null && customer != null) {
-                var voucherOpt = customerVouchers.findByCustomerIdAndCode(customer.getCustomer_id(), code);
-                if (voucherOpt.isPresent()) {
-                    var voucher = voucherOpt.get();
-                    if (Boolean.TRUE.equals(voucher.getIsUsed())) throw BookOfferService.bad("Bạn đã sử dụng mã ưu đãi này rồi.");
-                    if (voucher.getEndDate() != null && voucher.getEndDate().isBefore(BookOfferService.now())) throw BookOfferService.bad("Mã ưu đãi trong ví của bạn đã hết hạn.");
+            CustomerVoucher exclusiveVoucher = null;
+            Optional<Promotion> promoOpt = promotions.findById(code);
+            if (promoOpt.isPresent()) {
+                promotion = promoOpt.get();
+                if (em != null) em.refresh(promotion, jakarta.persistence.LockModeType.PESSIMISTIC_READ);
+                if (!BookOfferService.active(promotion.getStatus(), promotion.getStart_date(), promotion.getEnd_date())) throw BookOfferService.bad("Mã ưu đãi đã tắt, chưa bắt đầu hoặc đã hết hạn.");
+                if (customerVouchers != null && customer != null) {
+                    var voucherOpt = customerVouchers.findByCustomerIdAndCode(customer.getCustomer_id(), code);
+                    if (voucherOpt.isPresent()) {
+                        var voucher = voucherOpt.get();
+                        if (Boolean.TRUE.equals(voucher.getIsUsed())) throw BookOfferService.bad("Bạn đã sử dụng mã ưu đãi này rồi.");
+                        if (voucher.getEndDate() != null && voucher.getEndDate().isBefore(BookOfferService.now())) throw BookOfferService.bad("Mã ưu đãi trong ví của bạn đã hết hạn.");
+                    }
                 }
+            } else {
+                if (customerVouchers != null && customer != null) {
+                    exclusiveVoucher = customerVouchers.findByCustomerIdAndCode(customer.getCustomer_id(), code)
+                            .filter(v -> Boolean.TRUE.equals(v.getIsExclusive()))
+                            .orElse(null);
+                }
+                if (exclusiveVoucher == null) throw BookOfferService.bad("Mã ưu đãi không tồn tại hoặc đã bị xóa.");
+                if (Boolean.TRUE.equals(exclusiveVoucher.getIsUsed())) throw BookOfferService.bad("Bạn đã sử dụng mã ưu đãi này rồi.");
+                var now = BookOfferService.now();
+                if (exclusiveVoucher.getStartDate() != null && exclusiveVoucher.getStartDate().isAfter(now)) throw BookOfferService.bad("Mã ưu đãi trong ví của bạn chưa đến thời gian sử dụng.");
+                if (exclusiveVoucher.getEndDate() != null && exclusiveVoucher.getEndDate().isBefore(now)) throw BookOfferService.bad("Mã ưu đãi trong ví của bạn đã hết hạn.");
             }
             List<Integer> eligible = new ArrayList<>(); double eligiblePrice = 0;
             for (int i = 0; i < selected.size(); i++) {
                 if (items.get(i).getOfferId() != null && !items.get(i).getOfferId().isBlank()) continue;
                 Book book = selected.get(i);
-                boolean bookMatch = promotion.getBook() == null || promotion.getBook().getBook_id().equals(book.getBook_id());
-                boolean categoryMatch = promotion.getCategory() == null || book.getCategory() != null && Objects.equals(promotion.getCategory().getCategory_id(), book.getCategory().getCategory_id());
+                boolean bookMatch = promotion == null || promotion.getBook() == null || promotion.getBook().getBook_id().equals(book.getBook_id());
+                boolean categoryMatch = promotion == null || promotion.getCategory() == null || (book.getCategory() != null && Objects.equals(promotion.getCategory().getCategory_id(), book.getCategory().getCategory_id()));
                 if (bookMatch && categoryMatch) { eligible.add(i); eligiblePrice += net.get(i); }
             }
             if (eligible.isEmpty()) throw BookOfferService.bad("Mã ưu đãi không áp dụng cho sách đã chọn. Combo/deal không cộng thêm voucher.");
-            if (promotion.getDiscount_percent() < 0 || promotion.getDiscount_percent() > 100 || promotion.getDiscount_amount() < 0) throw BookOfferService.bad("Cấu hình mã ưu đãi không hợp lệ.");
-            couponDiscount = promotion.getDiscount_percent() > 0 ? eligiblePrice * promotion.getDiscount_percent() / 100.0 : Math.min(eligiblePrice, promotion.getDiscount_amount());
+            int pct = promotion != null ? promotion.getDiscount_percent() : (exclusiveVoucher.getDiscountPercent() != null ? exclusiveVoucher.getDiscountPercent() : 0);
+            int amt = promotion != null ? promotion.getDiscount_amount() : (exclusiveVoucher.getDiscountAmount() != null ? exclusiveVoucher.getDiscountAmount() : 0);
+            if (pct < 0 || pct > 100 || amt < 0) throw BookOfferService.bad("Cấu hình mã ưu đãi không hợp lệ.");
+            couponDiscount = pct > 0 ? eligiblePrice * pct / 100.0 : Math.min(eligiblePrice, amt);
             if (eligiblePrice > 0) for (int index : eligible) net.set(index, Math.max(0, net.get(index) - couponDiscount * net.get(index) / eligiblePrice));
-            identity.append("|coupon:").append(code).append(':').append(promotion.getDiscount_percent()).append(':').append(promotion.getDiscount_amount())
-                .append(':').append(promotion.getStart_date()).append(':').append(promotion.getEnd_date()).append(':').append(promotion.getBook_id())
-                .append(':').append(promotion.getCategory() == null ? "" : promotion.getCategory().getCategory_id());
+            if (promotion != null) {
+                identity.append("|coupon:").append(code).append(':').append(pct).append(':').append(amt)
+                    .append(':').append(promotion.getStart_date()).append(':').append(promotion.getEnd_date()).append(':').append(promotion.getBook_id())
+                    .append(':').append(promotion.getCategory() == null ? "" : promotion.getCategory().getCategory_id());
+            } else {
+                identity.append("|exclusive:").append(code).append(':').append(pct).append(':').append(amt)
+                    .append(':').append(exclusiveVoucher.getStartDate()).append(':').append(exclusiveVoucher.getEndDate());
+            }
         }
         int total = (int) Math.max(0, Math.round(net.stream().mapToDouble(Double::doubleValue).sum()));
         List<String> canonical = new ArrayList<>();

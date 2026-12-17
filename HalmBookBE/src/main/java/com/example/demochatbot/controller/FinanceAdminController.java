@@ -10,6 +10,7 @@ import com.example.demochatbot.repository.NotificationRepository;
 import com.example.demochatbot.repository.OrdersRepository;
 import com.example.demochatbot.repository.PotatoPackageRepository;
 import com.example.demochatbot.repository.PotatoTransactionRepository;
+import com.example.demochatbot.service.mission.MissionService;
 import com.example.demochatbot.service.tier.TierService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -19,9 +20,11 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.stream.Collectors;
+import java.time.temporal.ChronoUnit;
+import java.util.function.ToIntFunction;
 
 /**
  * ============================================================================
@@ -64,42 +67,30 @@ public class FinanceAdminController {
     @GetMapping("/summary")
     public ResponseEntity<?> getFinanceSummary(@RequestParam(value = "period", defaultValue = "7d") String period) {
         try {
-            List<Orders> allOrders = ordersRepository.findAll();
+            LocalDate today = LocalDate.now(MissionService.ZONE);
+            List<Orders> topupOrders = ordersRepository.findAll().stream().filter(AdminTopups::isRequest).toList();
+            List<Orders> selected = inPeriod(topupOrders, today, period);
 
-            // Lọc các đơn nạp tiền hoặc đơn giao dịch tài chính
-            List<Orders> topupOrders = allOrders.stream()
-                    .filter(o -> o.getOrderType() != null && (
-                            o.getOrderType().equalsIgnoreCase("TOPUP_POTATO") ||
-                            o.getOrderType().equalsIgnoreCase("TOPUP") ||
-                            "VND".equalsIgnoreCase(o.getPaymentCurrency())
-                    ))
-                    .collect(Collectors.toList());
-
-            // Thống kê thẻ
             long approvedCount = 0;
             long pendingCount = 0;
             double approvedRevenue = 0.0;
             double pendingRevenue = 0.0;
             long totalPotatoes = 0;
 
-            for (Orders o : topupOrders) {
-                String st = (o.getPayment_status() != null ? o.getPayment_status() : "").toUpperCase();
+            for (Orders o : selected) {
                 double amount = o.getTotal_amount();
-                // Quy đổi ước tính số khoai nếu là nạp tiền (1000đ = 1 khoai hoặc theo tỉ lệ)
-                long potatoes = Math.round(amount / 1000.0);
-
-                if ("APPROVED".equals(st) || "COMPLETED".equals(st) || "SUCCESS".equals(st)) {
+                if (AdminTopups.isPaid(o)) {
                     approvedCount++;
                     approvedRevenue += amount;
-                    totalPotatoes += potatoes;
-                } else if ("PENDING".equals(st) || "WAITING".equals(st)) {
+                    totalPotatoes += AdminTopups.potatoes(o);
+                } else if (isPendingStatus(o.getPayment_status())) {
                     pendingCount++;
                     pendingRevenue += amount;
                 }
             }
 
             // Xây dựng config biểu đồ theo 4 kỳ
-            Map<String, Object> periodConfigs = buildPeriodConfigs(topupOrders);
+            Map<String, Object> periodConfigs = buildPeriodConfigs(topupOrders, today);
 
             Map<String, Object> response = new HashMap<>();
             response.put("approvedRevenue", approvedRevenue);
@@ -107,7 +98,7 @@ public class FinanceAdminController {
             response.put("pendingRevenue", pendingRevenue);
             response.put("pendingCount", pendingCount);
             response.put("totalPotatoes", totalPotatoes);
-            response.put("totalTxsCount", topupOrders.size());
+            response.put("totalTxsCount", selected.size());
             response.put("periodConfigs", periodConfigs);
 
             return ResponseEntity.ok(response);
@@ -128,7 +119,8 @@ public class FinanceAdminController {
             @RequestParam(value = "period", defaultValue = "all") String period
     ) {
         try {
-            List<Orders> allOrders = ordersRepository.findAll();
+            List<Orders> allOrders = new ArrayList<>(ordersRepository.findAll().stream()
+                    .filter(AdminTopups::isRequest).toList());
 
             // Ưu tiên giao dịch đang chờ duyệt, sau đó sắp xếp mới nhất lên đầu.
             allOrders.sort((a, b) -> {
@@ -141,33 +133,13 @@ public class FinanceAdminController {
             });
 
             List<Map<String, Object>> resultList = new ArrayList<>();
-            LocalDateTime now = LocalDateTime.now();
+            LocalDate today = LocalDate.now(MissionService.ZONE);
 
             for (Orders o : allOrders) {
-                // Lọc đơn liên quan đến tài chính
-                boolean isFinance = o.getOrderType() != null && (
-                        o.getOrderType().equalsIgnoreCase("TOPUP_POTATO") ||
-                        o.getOrderType().equalsIgnoreCase("TOPUP") ||
-                        "VND".equalsIgnoreCase(o.getPaymentCurrency())
-                );
-                if (!isFinance) continue;
-
-                // Các đơn đang chờ duyệt luôn phải xuất hiện để admin xử lý,
-                // kể cả khi đơn cũ hơn khoảng thời gian đang xem.
-                LocalDateTime orderDate = o.getOrder_date() != null ? o.getOrder_date() : now;
-                boolean isPending = isPendingStatus(o.getPayment_status());
-                if (!isPending && !matchesPeriod(orderDate, now, period)) {
-                    continue;
-                }
-
-                // Map trạng thái sang chuẩn Frontend: 'approved', 'pending', 'rejected'
-                String rawStatus = o.getPayment_status() != null ? o.getPayment_status().toUpperCase() : "PENDING";
-                String normalizedStatus = "pending";
-                if ("APPROVED".equals(rawStatus) || "COMPLETED".equals(rawStatus) || "SUCCESS".equals(rawStatus)) {
-                    normalizedStatus = "approved";
-                } else if ("REJECTED".equals(rawStatus) || "FAILED".equals(rawStatus) || "CANCELLED".equals(rawStatus)) {
-                    normalizedStatus = "rejected";
-                }
+                // Keep older pending requests available to the administrator outside the reporting window.
+                LocalDateTime orderDate = o.getOrder_date();
+                if (!isPendingStatus(o.getPayment_status()) && !matchesPeriod(orderDate, today, period)) continue;
+                String normalizedStatus = AdminTopups.displayStatus(o);
 
                 if (status != null && !status.isEmpty() && !normalizedStatus.equalsIgnoreCase(status)) {
                     continue;
@@ -184,12 +156,8 @@ public class FinanceAdminController {
                         : "TX-" + String.format("%06d", o.getOrders_id());
 
                 String type = "Nạp Củ Khoai Tây";
-                if (o.getOrderType() != null && o.getOrderType().equalsIgnoreCase("BUY_BOOK")) {
-                    type = "Mua Bản Quyền Sách";
-                }
-
                 double amount = o.getTotal_amount();
-                long potatoes = Math.round(amount / 1000.0);
+                long potatoes = AdminTopups.potatoes(o);
 
                 // Lọc theo từ khóa tìm kiếm
                 if (search != null && !search.trim().isEmpty()) {
@@ -212,7 +180,7 @@ public class FinanceAdminController {
                 item.put("method", o.getPayment_method() != null ? o.getPayment_method() : "Chuyển khoản");
                 item.put("amount", amount);
                 item.put("potatoes", potatoes);
-                item.put("createdAt", orderDate.format(DATE_TIME_FORMATTER));
+                item.put("createdAt", orderDate == null ? "" : orderDate.format(DATE_TIME_FORMATTER));
                 item.put("status", normalizedStatus);
                 item.put("rejectReason", "");
 
@@ -430,189 +398,77 @@ public class FinanceAdminController {
         return "PENDING".equalsIgnoreCase(status) || "WAITING".equalsIgnoreCase(status);
     }
 
-    // Helper: kiểm tra đơn hàng có nằm trong kỳ lọc không
-    private boolean matchesPeriod(LocalDateTime orderDate, LocalDateTime now, String period) {
+    private static boolean matchesPeriod(LocalDateTime date, LocalDate today, String period) {
         if ("all".equalsIgnoreCase(period)) return true;
-        LocalDate d = orderDate.toLocalDate();
-        LocalDate today = now.toLocalDate();
-        if ("1d".equalsIgnoreCase(period)) {
-            return d.equals(today);
-        } else if ("7d".equalsIgnoreCase(period)) {
-            return !d.isBefore(today.minusDays(6)) && !d.isAfter(today);
-        } else if ("30d".equalsIgnoreCase(period)) {
-            return !d.isBefore(today.minusDays(29)) && !d.isAfter(today);
-        }
-        return true;
+        if (date == null) return false;
+        int days = switch (period.toLowerCase(Locale.ROOT)) {
+            case "1d" -> 1;
+            case "30d" -> 30;
+            default -> 7;
+        };
+        long age = ChronoUnit.DAYS.between(date.toLocalDate(), today);
+        return age >= 0 && age < days;
     }
 
-    // Helper: Tính toán dữ liệu biểu đồ cho các chu kỳ
-    private Map<String, Object> buildPeriodConfigs(List<Orders> orders) {
+    private static List<Orders> inPeriod(List<Orders> orders, LocalDate today, String period) {
+        return orders.stream().filter(o -> matchesPeriod(o.getOrder_date(), today, period)).toList();
+    }
+
+    private static Map<String, Object> buildPeriodConfigs(List<Orders> orders, LocalDate today) {
         Map<String, Object> configs = new HashMap<>();
+        List<String> hours = List.of("00:00–03:59", "04:00–07:59", "08:00–11:59",
+                "12:00–15:59", "16:00–19:59", "20:00–23:59");
+        configs.put("1d", chartConfig(inPeriod(orders, today, "1d"), "Hôm nay", hours,
+                o -> o.getOrder_date().getHour() / 4));
 
-        // 1. Giai đoạn 1d (Hôm nay theo các khung giờ)
-        configs.put("1d", build1dConfig(orders));
+        List<String> days = new ArrayList<>();
+        LocalDate firstDay = today.minusDays(6);
+        for (int i = 0; i < 7; i++) {
+            int weekday = firstDay.plusDays(i).getDayOfWeek().getValue();
+            days.add(weekday == 7 ? "Chủ Nhật" : "Thứ " + (weekday + 1));
+        }
+        configs.put("7d", chartConfig(inPeriod(orders, today, "7d"), "7 ngày gần nhất", days,
+                o -> (int) ChronoUnit.DAYS.between(firstDay, o.getOrder_date().toLocalDate())));
 
-        // 2. Giai đoạn 7d (7 ngày gần nhất)
-        configs.put("7d", build7dConfig(orders));
+        // Five equally sized intervals, including the first and last days of the window.
+        LocalDate start = today.minusDays(29);
+        DateTimeFormatter shortDate = DateTimeFormatter.ofPattern("dd/MM");
+        List<String> intervals = new ArrayList<>();
+        for (int i = 0; i < 30; i += 6) {
+            intervals.add(start.plusDays(i).format(shortDate) + "–" + start.plusDays(i + 5).format(shortDate));
+        }
+        configs.put("30d", chartConfig(inPeriod(orders, today, "30d"), "30 ngày gần nhất", intervals,
+                o -> (int) ChronoUnit.DAYS.between(start, o.getOrder_date().toLocalDate()) / 6));
 
-        // 3. Giai đoạn 30d (4 tuần gần nhất)
-        configs.put("30d", build30dConfig(orders));
-
-        // 4. Giai đoạn all (Tất cả theo tháng)
-        configs.put("all", buildAllConfig(orders));
-
+        // Index the entire history by year and month. Undated legacy rows do not belong to today.
+        SortedSet<YearMonth> months = new TreeSet<>();
+        boolean undated = false;
+        for (Orders order : orders) {
+            if (order.getOrder_date() == null) undated = true;
+            else months.add(YearMonth.from(order.getOrder_date()));
+        }
+        List<String> labels = new ArrayList<>();
+        Map<YearMonth, Integer> indexes = new HashMap<>();
+        DateTimeFormatter monthLabel = DateTimeFormatter.ofPattern("MM/yyyy");
+        for (YearMonth month : months) {
+            indexes.put(month, labels.size());
+            labels.add(month.format(monthLabel));
+        }
+        if (undated) labels.add("Chưa rõ ngày");
+        configs.put("all", chartConfig(orders, "Toàn bộ thời gian", labels,
+                o -> o.getOrder_date() == null ? labels.size() - 1 : indexes.get(YearMonth.from(o.getOrder_date()))));
         return configs;
     }
 
-    private Map<String, Object> build1dConfig(List<Orders> orders) {
-        LocalDate today = LocalDate.now();
-        String[] labels = new String[]{"00:00", "04:00", "08:00", "12:00", "16:00", "20:00", "23:59"};
-        double[] revData = new double[labels.length];
-        int[] countData = new int[labels.length];
-
+    private static Map<String, Object> chartConfig(List<Orders> orders, String period,
+                                                   List<String> labels, ToIntFunction<Orders> bucket) {
+        double[] revenue = new double[labels.size()];
+        int[] counts = new int[labels.size()];
+        int momo = 0, zalopay = 0, bank = 0;
         for (Orders o : orders) {
-            if (o.getOrder_date() == null) continue;
-            if (o.getOrder_date().toLocalDate().equals(today)) {
-                int hour = o.getOrder_date().getHour();
-                int idx = Math.min(hour / 4, labels.length - 1);
-                boolean isSuccess = "APPROVED".equalsIgnoreCase(o.getPayment_status()) || "COMPLETED".equalsIgnoreCase(o.getPayment_status());
-                if (isSuccess) {
-                    revData[idx] += (o.getTotal_amount() / 1000000.0);
-                }
-                countData[idx]++;
-            }
-        }
-
-        // Tỉ lệ phương thức
-        Map<String, Object> methodShare = calculateMethodShare(orders, today, today);
-
-        Map<String, Object> res = new HashMap<>();
-        res.put("sub1", "Đơn vị: Triệu VNĐ (Hôm nay)");
-        res.put("sub2", "Đơn vị: Tỷ lệ phần trăm (%) - Hôm nay");
-        res.put("sub3", "Đơn vị: Lượt nạp (Hôm nay)");
-        res.put("chart1", Map.of("labels", labels, "data", roundArray(revData)));
-        res.put("chart2", methodShare);
-        res.put("chart3", Map.of("labels", labels, "data", countData));
-        return res;
-    }
-
-    private Map<String, Object> build7dConfig(List<Orders> orders) {
-        LocalDate today = LocalDate.now();
-        List<String> labels = new ArrayList<>();
-        double[] revData = new double[7];
-        int[] countData = new int[7];
-
-        for (int i = 6; i >= 0; i--) {
-            LocalDate d = today.minusDays(i);
-            String dayLabel = (d.getDayOfWeek().getValue() == 7 ? "Chủ Nhật" : "Thứ " + (d.getDayOfWeek().getValue() + 1));
-            labels.add(dayLabel);
-            int idx = 6 - i;
-
-            for (Orders o : orders) {
-                if (o.getOrder_date() != null && o.getOrder_date().toLocalDate().equals(d)) {
-                    boolean isSuccess = "APPROVED".equalsIgnoreCase(o.getPayment_status()) || "COMPLETED".equalsIgnoreCase(o.getPayment_status());
-                    if (isSuccess) {
-                        revData[idx] += (o.getTotal_amount() / 1000000.0);
-                    }
-                    countData[idx]++;
-                }
-            }
-        }
-
-        Map<String, Object> methodShare = calculateMethodShare(orders, today.minusDays(6), today);
-
-        Map<String, Object> res = new HashMap<>();
-        res.put("sub1", "Đơn vị: Triệu VNĐ (7 ngày gần nhất)");
-        res.put("sub2", "Đơn vị: Tỷ lệ phần trăm (%) - 7 ngày");
-        res.put("sub3", "Đơn vị: Lượt nạp (7 ngày gần nhất)");
-        res.put("chart1", Map.of("labels", labels, "data", roundArray(revData)));
-        res.put("chart2", methodShare);
-        res.put("chart3", Map.of("labels", labels, "data", countData));
-        return res;
-    }
-
-    private Map<String, Object> build30dConfig(List<Orders> orders) {
-        String[] labels = new String[]{"Tuần 1", "Tuần 2", "Tuần 3", "Tuần 4"};
-        double[] revData = new double[4];
-        int[] countData = new int[4];
-        LocalDate today = LocalDate.now();
-
-        for (Orders o : orders) {
-            if (o.getOrder_date() == null) continue;
-            LocalDate d = o.getOrder_date().toLocalDate();
-            long diffDays = java.time.temporal.ChronoUnit.DAYS.between(d, today);
-            if (diffDays >= 0 && diffDays < 28) {
-                int weekIdx = 3 - (int) (diffDays / 7);
-                if (weekIdx >= 0 && weekIdx < 4) {
-                    boolean isSuccess = "APPROVED".equalsIgnoreCase(o.getPayment_status()) || "COMPLETED".equalsIgnoreCase(o.getPayment_status());
-                    if (isSuccess) {
-                        revData[weekIdx] += (o.getTotal_amount() / 1000000.0);
-                    }
-                    countData[weekIdx]++;
-                }
-            }
-        }
-
-        Map<String, Object> methodShare = calculateMethodShare(orders, today.minusDays(27), today);
-
-        Map<String, Object> res = new HashMap<>();
-        res.put("sub1", "Đơn vị: Triệu VNĐ (30 ngày gần nhất)");
-        res.put("sub2", "Đơn vị: Tỷ lệ phần trăm (%) - 30 ngày");
-        res.put("sub3", "Đơn vị: Lượt nạp (30 ngày gần nhất)");
-        res.put("chart1", Map.of("labels", labels, "data", roundArray(revData)));
-        res.put("chart2", methodShare);
-        res.put("chart3", Map.of("labels", labels, "data", countData));
-        return res;
-    }
-
-    private Map<String, Object> buildAllConfig(List<Orders> orders) {
-        LocalDate today = LocalDate.now();
-        List<String> labels = new ArrayList<>();
-        double[] revData = new double[6];
-        int[] countData = new int[6];
-
-        for (int i = 5; i >= 0; i--) {
-            LocalDate m = today.minusMonths(i);
-            labels.add("Tháng " + m.getMonthValue());
-            int idx = 5 - i;
-
-            for (Orders o : orders) {
-                if (o.getOrder_date() != null) {
-                    LocalDate od = o.getOrder_date().toLocalDate();
-                    if (od.getYear() == m.getYear() && od.getMonthValue() == m.getMonthValue()) {
-                        boolean isSuccess = "APPROVED".equalsIgnoreCase(o.getPayment_status()) || "COMPLETED".equalsIgnoreCase(o.getPayment_status());
-                        if (isSuccess) {
-                            revData[idx] += (o.getTotal_amount() / 1000000.0);
-                        }
-                        countData[idx]++;
-                    }
-                }
-            }
-        }
-
-        Map<String, Object> methodShare = calculateMethodShare(orders, null, null);
-
-        Map<String, Object> res = new HashMap<>();
-        res.put("sub1", "Đơn vị: Triệu VNĐ (Toàn bộ thời gian)");
-        res.put("sub2", "Đơn vị: Tỷ lệ phần trăm (%) - Toàn bộ");
-        res.put("sub3", "Đơn vị: Lượt nạp (Toàn bộ thời gian)");
-        res.put("chart1", Map.of("labels", labels, "data", roundArray(revData)));
-        res.put("chart2", methodShare);
-        res.put("chart3", Map.of("labels", labels, "data", countData));
-        return res;
-    }
-
-    private Map<String, Object> calculateMethodShare(List<Orders> orders, LocalDate start, LocalDate end) {
-        int momo = 0;
-        int zalopay = 0;
-        int bank = 0;
-
-        for (Orders o : orders) {
-            if (o.getOrder_date() != null) {
-                LocalDate d = o.getOrder_date().toLocalDate();
-                if (start != null && d.isBefore(start)) continue;
-                if (end != null && d.isAfter(end)) continue;
-            }
+            int index = bucket.applyAsInt(o);
+            if (AdminTopups.isPaid(o)) revenue[index] += o.getTotal_amount();
+            counts[index]++;
             String m = o.getPayment_method() != null ? o.getPayment_method().toUpperCase() : "BANK";
             if (m.contains("MOMO")) momo++;
             else if (m.contains("ZALO")) zalopay++;
@@ -620,21 +476,19 @@ public class FinanceAdminController {
         }
 
         int total = momo + zalopay + bank;
-        int momoPct = total > 0 ? (int) Math.round((momo * 100.0) / total) : 0;
-        int zaloPct = total > 0 ? (int) Math.round((zalopay * 100.0) / total) : 0;
-        int bankPct = total > 0 ? (100 - momoPct - zaloPct) : 0;
+        // Chỉ làm tròn khi hiển thị, tránh cộng sai số của hai ví vào tỷ lệ ngân hàng.
+        double[] shares = total == 0 ? new double[3] : new double[]{
+                momo * 100.0 / total, zalopay * 100.0 / total, bank * 100.0 / total
+        };
 
+        // Convert after summing VND. Rounding to tenths of a million loses small payments.
+        for (int i = 0; i < revenue.length; i++) revenue[i] /= 1_000_000.0;
         return Map.of(
-                "labels", new String[]{"Ví MoMo", "Ví ZaloPay", "Chuyển khoản Ngân hàng"},
-                "data", new int[]{momoPct, zaloPct, bankPct}
-        );
-    }
-
-    private double[] roundArray(double[] arr) {
-        double[] rounded = new double[arr.length];
-        for (int i = 0; i < arr.length; i++) {
-            rounded[i] = Math.round(arr[i] * 10.0) / 10.0;
-        }
-        return rounded;
+                "sub1", "Đơn vị: Triệu VNĐ (" + period + ")",
+                "sub2", "Đơn vị: Tỷ lệ phần trăm (%) - " + period,
+                "sub3", "Đơn vị: Lượt nạp (" + period + ")",
+                "chart1", Map.of("labels", labels, "data", revenue),
+                "chart2", Map.of("labels", List.of("Ví MoMo", "Ví ZaloPay", "Chuyển khoản Ngân hàng"), "data", shares),
+                "chart3", Map.of("labels", labels, "data", counts));
     }
 }

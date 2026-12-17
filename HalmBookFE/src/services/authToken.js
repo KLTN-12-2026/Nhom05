@@ -41,6 +41,7 @@ export const clearAdminAuthSession = () => {
     writeStorage("admin_role", null, true);
     writeStorage("admin_user", null, true);
     writeStorage("admin_user", null, false);
+    if (typeof window !== "undefined") window.dispatchEvent?.(new Event("halm-session-updated"));
 };
 
 export const getAuthToken = () => {
@@ -90,6 +91,7 @@ export const saveAdminAuthSession = (responseData, { remember = true } = {}) => 
     const role = responseData?.role ?? "ADMIN";
     writeStorage("admin_role", remember ? String(role).trim() : null, true);
     writeStorage("admin_role", String(role).trim(), false);
+    if (typeof window !== "undefined") window.dispatchEvent?.(new Event("halm-session-updated"));
 
     return token;
 };
@@ -116,6 +118,7 @@ export const saveAuthSession = (responseData, { remember = true } = {}) => {
     writeStorage("token", token, false);
     writeStorage("role", remember ? String(role).trim() : null, true);
     writeStorage("role", String(role).trim(), false);
+    if (typeof window !== "undefined") window.dispatchEvent?.(new Event("halm-session-updated"));
 
     return token;
 };

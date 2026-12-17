@@ -125,7 +125,15 @@ public class PotatoServiceImpl implements PotatoService {
             potatoPackageRepository.saveAll(defaults);
             packages = potatoPackageRepository.findByIsActiveTrueOrderByPriceVndAsc();
         }
-        return packages;
+        return packages.stream()
+                .filter(p -> p.getPriceVnd() != null
+                        && Double.isFinite(p.getPriceVnd())
+                        && p.getPriceVnd() >= 1000
+                        && p.getPriceVnd() == Math.rint(p.getPriceVnd())
+                        && p.getPotatoAmount() != null
+                        && p.getPotatoAmount() > 0
+                        && (p.getBonusPotato() == null || p.getBonusPotato() >= 0))
+                .toList();
     }
 
     /**

@@ -277,7 +277,16 @@ export const pageStyles = `
         forced-color-adjust: none;
         transform-origin: 0 0;
         z-index: 15;
+        --scale-round-x: 1px;
+        --scale-round-y: 1px;
+        --min-font-size: 1;
+        --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
         pointer-events: auto;
+    }
+    .halm-text-layer > span:not(.markedContent),
+    .halm-text-layer .markedContent span:not(.markedContent) {
+        font-size: calc(var(--text-scale-factor) * var(--font-height, 0px));
+        transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
     }
     .halm-text-layer span,
     .halm-text-layer br {

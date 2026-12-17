@@ -4,6 +4,7 @@ import { ComponentType, useCallback, useEffect, useMemo, useRef, useState } from
 import { Alert, Animated, AppState, BackHandler, Easing, Modal, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import ChatBotScreen, { ChatMessage } from './src/ux-ui/chatbot';
+import { appendGuestChat, forgetGuestChat, readGuestChat } from './src/ux-ui/guestChat';
 import ReaderLeaderboard from './src/ux-ui/ReaderLeaderboard';
 import BookDetailScreen from './src/ux-ui/chitietsach';
 import DmTrangChu from './src/ux-ui/dmtrangchu';
@@ -159,6 +160,8 @@ export default function App() {
   }, []);
 
   const [isChatLoading, setIsChatLoading] = useState(false);
+  const [aiStatus, setAiStatus] = useState<'READY' | 'ONLINE' | 'LIMITED' | 'OFFLINE'>('READY');
+  const statusVersion = useRef(0);
   const chatRequest = useRef<AbortController | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
     {
@@ -313,7 +316,7 @@ export default function App() {
         });
         return;
       }
-      if (name === 'profile') {
+      if (name === 'profile' || name === 'vouchers') {
         showLoginAlert(lang === 'en' ? 'Please log in to use profile feature' : 'Bạn phải đăng nhập để dùng chức năng trang cá nhân', () => {
           setIsFooterVisible(true);
           setRoutes((current) => [...current, { name, book, initialBookshelfTab }]);
@@ -388,14 +391,20 @@ export default function App() {
   }, []);
 
   const finishLogin = useCallback(() => {
-    sessionEpoch.current++;
+    const loginEpoch = ++sessionEpoch.current;
     sessionEnding.current = false;
     setSessionActive(true);
+    chatRequest.current?.abort();
+    chatRequest.current = null;
+    setIsChatLoading(false);
+    setChatMessages(list => list.filter(row => row.id === 'welcome'));
     setIsLoggedIn(true);
     setAuthModal({ visible: false, message: '', showForm: false });
     const pendingAction = pendingAuthAction.current;
     pendingAuthAction.current = null;
-    requestAnimationFrame(() => pendingAction?.());
+    requestAnimationFrame(() => {
+      if (sessionEpoch.current === loginEpoch) pendingAction?.();
+    });
   }, []);
 
   const closeAuthForm = useCallback(() => {
@@ -491,22 +500,21 @@ export default function App() {
 
   // ============================================================================
   // [GIẢI THÍCH CODE]: Tích hợp Trợ lý AI (HALM.AI) qua API Backend: POST /api/chat
-  // - Chỉ gửi câu hỏi khi đã đăng nhập, luôn kèm token xác thực.
+  // Khách dùng mã hội thoại riêng. Phiên tài khoản thiếu token phải đăng nhập lại.
   // - BE sẽ xử lý qua Spring AI (Gemini Flash + Tool tìm kiếm sách trong database)
   // - Nhận câu trả lời thực tế từ HALM.AI và cập nhật vào danh sách tin nhắn
   // ============================================================================
   const sendChatMessage = async (text: string) => {
-    if (!isLoggedIn || !isSessionActive()) {
-      showLoginAlert(lang === 'en' ? 'Please log in to use HALM.AI.' : 'Vui lòng đăng nhập để sử dụng trợ lý HALM.AI.');
-      return;
-    }
+    const guest = !isLoggedIn && !isSessionActive();
+    if (!guest && (!isLoggedIn || !isSessionActive())) return;
     if (!text.trim() || chatRequest.current) return;
     const controller = new AbortController();
     chatRequest.current = controller;
     try {
-      const token = await AsyncStorage.getItem('userToken');
+      const token = guest ? null : await AsyncStorage.getItem('userToken');
+      const conversation = guest ? await readGuestChat() : null;
       if (controller.signal.aborted || chatRequest.current !== controller) return;
-      if (!token) {
+      if (!guest && !token) {
         showLoginAlert(lang === 'en' ? 'Please log in again to use HALM.AI.' : 'Vui lòng đăng nhập lại để sử dụng trợ lý HALM.AI.');
         return;
       }
@@ -523,43 +531,49 @@ export default function App() {
 
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
       };
 
       // 3. Gửi yêu cầu đến API backend POST /api/chat
-      const response = await axios.post<{ reply: string }>(
+      const response = await axios.post<{ reply: string; aiStatus?: 'READY' | 'ONLINE' | 'LIMITED' }>(
         `${API_BASE_URL}/api/chat`,
-        { message: text },
+        { message: text, ...(conversation ? { conversationId: conversation.conversationId } : {}) },
         { headers, timeout: 120000, signal: controller.signal }
       );
       if (controller.signal.aborted || chatRequest.current !== controller) return;
 
       const botTime = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-      const replyText = response.data?.reply || 'Mình đã nhận được tin nhắn của bạn.';
-
-      setChatMessages((current) => [
-        ...current,
-        {
-          id: `${Date.now()}-bot`,
-          sender: 'bot',
-          text: replyText,
-          time: botTime,
-        },
-      ]);
+      const replyText = response.data?.reply;
+      if (typeof replyText !== 'string' || !replyText.trim()) throw new Error('AI chưa trả về nội dung.');
+      // A poll that started during generation must not overwrite this newer result.
+      statusVersion.current++;
+      setAiStatus(response.data.aiStatus ?? 'READY');
+      const reply: ChatMessage = { id: Date.now() + '-bot', sender: 'bot', text: replyText, time: botTime };
+      setChatMessages(current => [...current, reply]);
+      if (conversation) {
+        await appendGuestChat(conversation, [
+          { id: userMsgId, sender: 'user', text, time: userTime }, reply,
+        ]).catch(() => { if (!controller.signal.aborted) Alert.alert('Chưa lưu được lịch sử trên thiết bị.'); });
+      }
     } catch (error: any) {
       if (controller.signal.aborted || chatRequest.current !== controller) return;
       if (error?.response?.status === 401 || error?.response?.status === 403) {
         showLoginAlert(lang === 'en' ? 'Please log in again to use HALM.AI.' : 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để sử dụng HALM.AI.');
         return;
       }
-      console.warn('Lỗi gọi API chat:', error);
+      console.warn('Lỗi gọi API chat', error?.response?.status ?? 'network');
+      statusVersion.current++;
       const botTime = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-      let errorReply = 'Không thể kết nối đến máy chủ trợ lý HALM.AI. Vui lòng kiểm tra lại kết nối mạng hoặc thử lại sau.';
+      let errorReply = 'Chưa kết nối được với máy chủ HALM BOOK. Bạn kiểm tra mạng rồi thử lại nhé.';
+      if (error?.response?.data?.aiStatus === 'LIMITED') setAiStatus('LIMITED');
+      else if (!error?.response || error.response.status === 502) setAiStatus('OFFLINE');
       
-      if (error?.response?.data?.reply) {
+      if (error?.response?.data?.error?.startsWith?.('AI_') && error.response.data.message) {
+        errorReply = error.response.data.message;
+      } else if (error?.response?.data?.reply) {
         errorReply = error.response.data.reply;
-      } else if (error?.code === 'ECONNABORTED' || error?.message?.includes('timeout')) {
-        errorReply = 'HALM.AI phản hồi quá lâu do mạng chậm. Bạn vui lòng thử lại nhé.';
+      } else if (error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT' || error?.message?.includes('timeout')) {
+        errorReply = 'Máy chủ phản hồi quá lâu. Bạn mở lại chat để kiểm tra trước khi gửi lại nhé.';
       }
 
       setChatMessages((current) => [
@@ -579,17 +593,49 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    if (currentRoute.name !== 'chatbot') return;
+    const controller = new AbortController();
+    const refresh = async () => {
+      if (AppState.currentState !== 'active') return;
+      const version = ++statusVersion.current;
+      try {
+        const { data } = await axios.get(API_BASE_URL + '/api/chat/status', {
+          signal: controller.signal, timeout: 5000,
+        });
+        if (!controller.signal.aborted && version === statusVersion.current) {
+          setAiStatus(data?.aiStatus === 'ONLINE' || data?.aiStatus === 'LIMITED' ? data.aiStatus : 'READY');
+        }
+      } catch {
+        if (!controller.signal.aborted && version === statusVersion.current) setAiStatus('OFFLINE');
+      }
+    };
+    void refresh();
+    const timer = setInterval(refresh, 30000);
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); });
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      listener.remove();
+    };
+  }, [currentRoute.name]);
+
   const clearChatMessages = async () => {
     if (chatRequest.current) return;
     const controller = new AbortController();
     chatRequest.current = controller;
     setIsChatLoading(true);
     try {
-      const token = await AsyncStorage.getItem('userToken');
-      if (!token) { showLoginAlert('Vui lòng đăng nhập lại để xóa lịch sử.'); return; }
+      const guest = !isLoggedIn && !isSessionActive();
+      const token = guest ? null : await AsyncStorage.getItem('userToken');
+      const conversation = guest ? await readGuestChat() : null;
+      if (controller.signal.aborted) return;
+      if (!guest && !token) { showLoginAlert('Vui lòng đăng nhập lại để xóa lịch sử.'); return; }
       await axios.delete(API_BASE_URL + '/api/chat/history', {
-        headers: { Authorization: 'Bearer ' + token }, signal: controller.signal, timeout: 10000,
+        ...(conversation ? { params: { conversationId: conversation.conversationId } } : { headers: { Authorization: 'Bearer ' + token } }),
+        signal: controller.signal, timeout: 10000,
       });
+      if (conversation && !controller.signal.aborted) await forgetGuestChat();
       if (!controller.signal.aborted && chatRequest.current === controller) {
         setChatMessages(current => current.filter(message => message.id === 'welcome'));
       }
@@ -601,12 +647,19 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!isLoggedIn || currentRoute.name !== 'chatbot' || chatRequest.current) return;
+    if (currentRoute.name !== 'chatbot' || chatRequest.current) return;
     const controller = new AbortController();
     chatRequest.current = controller;
     setIsChatLoading(true);
     void (async () => {
       try {
+        if (!isLoggedIn) {
+          const guest = await readGuestChat();
+          if (!controller.signal.aborted && chatRequest.current === controller && !isSessionActive()) {
+            setChatMessages(current => [...current.filter(row => row.id === 'welcome'), ...guest.messages]);
+          }
+          return;
+        }
         const token = await AsyncStorage.getItem('userToken');
         if (!token || controller.signal.aborted) return;
         const response = await axios.get<{ id: number; sender: 'user' | 'bot'; content: string; sentAt?: string }[]>(API_BASE_URL + '/api/chat/history', {
@@ -699,6 +752,9 @@ export default function App() {
     case 'offers':
       screen = <UuDai />;
       break;
+    case 'vouchers':
+      screen = isLoggedIn ? <UuDai walletOnly /> : <LoginLogoutWithSuccess onLoginSuccess={finishLogin} />;
+      break;
     case 'upload':
       screen = <UploadFile />;
       break;
@@ -736,10 +792,12 @@ export default function App() {
       screen = <ReaderLeaderboard />;
       break;
     case 'chatbot':
-      screen = !isLoggedIn ? <LoginLogoutWithSuccess onLoginSuccess={finishLogin} /> : (
+      screen = (
         <ChatBotScreen
           messages={chatMessages}
           isLoading={isChatLoading}
+          statusText={({ READY: 'Sẵn sàng hỗ trợ', ONLINE: 'Trực tuyến', LIMITED: 'Hỗ trợ cơ bản', OFFLINE: 'Mất kết nối' })[aiStatus]}
+          limited={aiStatus === 'LIMITED' || aiStatus === 'OFFLINE'}
           onBack={goBack}
           onSendMessage={sendChatMessage}
           onClearChat={clearChatMessages}

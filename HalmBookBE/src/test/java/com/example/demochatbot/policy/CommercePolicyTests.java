@@ -51,6 +51,14 @@ class CommercePolicyTests {
             row.setRentalPlansJson(json.writeValueAsString(plans));
         }
     }
+    @Test void disabledInitializationLeavesAnEmptyTierTableUntouched() throws Exception {
+        Fixture f = new Fixture();
+        when(f.tierRows.count()).thenReturn(0L);
+        ReflectionTestUtils.setField(f.tiers, "initializationEnabled", false);
+        f.tiers.initDefaultTiersIfEmpty();
+        verify(f.tierRows, never()).save(any());
+    }
+
     @Test void restartingDoesNotOverwriteAdminThresholdsNamesDiscountsOrPlans() throws Exception {
         Fixture f = new Fixture(); f.levels.get(1).setMinPotatoRequired(777); f.levels.get(1).setDiscountPercent(17); f.price("7", 27, true);
         f.tiers.initDefaultTiersIfEmpty(); f.service.initialize();

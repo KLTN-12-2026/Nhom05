@@ -105,6 +105,7 @@ class Sprint2GapVerificationTests {
         PromotionRepository pr = mock(PromotionRepository.class);
 
         UserFeaturesController ctrl = new UserFeaturesController(cs, os, cls, cr, arr, umr, nr, fbr, ptr, br, ts, cmr, cvr, bgr, pr);
+        com.example.demochatbot.support.TestReadingProgress.inject(ctrl);
         Customer cA = makeCustomer(10, "id#C10", "User 10", 50, 100);
         when(cs.getCurrentAccountId()).thenReturn(10);
         when(cr.findCustomerById(10)).thenReturn(cA);
@@ -162,6 +163,7 @@ class Sprint2GapVerificationTests {
         UserFeaturesController ctrl = new UserFeaturesController(cs, os, cls, cr, arr, umr, nr, fbr, ptr, br, ts, cmr, cvr, bgr, pr);
         Customer cA = makeCustomer(10, "id#C10", "User 10", 50, 100);
         Customer cB = makeCustomer(20, "id#C20", "User 20", 50, 100);
+        com.example.demochatbot.support.TestReadingProgress.inject(ctrl);
         when(cr.findCustomerById(10)).thenReturn(cA);
         when(cr.findCustomerById(20)).thenReturn(cB);
 
@@ -202,7 +204,7 @@ class Sprint2GapVerificationTests {
         ReflectionTestUtils.setField(svc, "bookmarkRepository", bmr);
         ReflectionTestUtils.setField(svc, "customerRepository", cr);
         ReflectionTestUtils.setField(svc, "bookRepository", br);
-
+        ReflectionTestUtils.setField(svc, "accessRecordRepository", mock(AccessRecordRepository.class));
         Customer cA = makeCustomer(10, "id#C10", "User 10", 50, 100);
         Book b1 = makeBook("B0001", "Book 1", 10, 101);
         when(cr.findCustomerById(10)).thenReturn(cA);
@@ -217,12 +219,10 @@ class Sprint2GapVerificationTests {
         dupReq.setBookId("B0001");
         dupReq.setPageNumber(9999);
         dupReq.setPersonalNote("Note A");
-        ReadingNoteBookmarkDto dto1 = svc.createBookmark(10, dupReq);
-        ReadingNoteBookmarkDto dto2 = svc.createBookmark(10, dupReq);
-        System.out.println("OBSERVED:S2-M07-F08:savedOutOfRangePage=" + dto1.getPageNumber());
-        System.out.println("OBSERVED:S2-M07-F04:duplicateBookmarkCreated=" + (dto2 != null));
-        assertNotNull(dto1);
-        assertEquals(9999, dto1.getPageNumber());
+        var denied = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> svc.createBookmark(10, dupReq));
+        assertEquals(403, denied.getStatusCode().value());
+        verify(bmr, never()).save(any());
     }
 
     @Test
@@ -412,7 +412,7 @@ class Sprint2GapVerificationTests {
 
     @Test
     @DisplayName("S2-M18: Personal music upload enforces 35MiB limit, valid extensions, owner isolation & delete")
-    void personalMusicUploadAndIsolation() {
+    void personalMusicUploadAndIsolation(@org.junit.jupiter.api.io.TempDir java.nio.file.Path uploads) {
         CustomerService cs = mock(CustomerService.class);
         OrderService os = mock(OrderService.class);
         CloudinaryService cls = mock(CloudinaryService.class);
@@ -430,6 +430,8 @@ class Sprint2GapVerificationTests {
         PromotionRepository pr = mock(PromotionRepository.class);
 
         UserFeaturesController ctrl = new UserFeaturesController(cs, os, cls, cr, arr, umr, nr, fbr, ptr, br, ts, cmr, cvr, bgr, pr);
+        ReflectionTestUtils.setField(ctrl, "uploads",
+                new com.example.demochatbot.service.data.UploadStorage(uploads.toString()));
         Customer cA = makeCustomer(10, "id#C10", "User A", 50, 0);
         when(cr.findCustomerById(10)).thenReturn(cA);
         when(cs.getCurrentAccountId()).thenReturn(10);

@@ -30,6 +30,8 @@ import {
   CheckoutLineItem,
   checkoutBooksApi,
   fetchBookDetailFromApi,
+  quoteRental,
+  RentalQuote,
   fetchWalletBalanceApi,
   resolveCoverUrlWithBase,
 } from './rentalService';
@@ -115,7 +117,7 @@ export default function RentBookModal({
   const { height: windowHeight } = useWindowDimensions();
   const styles = useMemo(() => createStyles(isDarkMode), [isDarkMode]);
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [policy, setPolicy] = useState<CommercePolicy | null>(null);
   const [items, setItems] = useState<RentSelectableItem[]>([]);
@@ -144,13 +146,12 @@ export default function RentBookModal({
   }, [policy]);
 
   const loadModalData = useCallback(
-    async (signal: AbortSignal) => {
-      setLoading(true);
-      setLoadError(null);
-      setSubmitError(null);
-
+    async (signal: AbortSignal, token: string | null) => {
       try {
-        const token = await AsyncStorage.getItem('userToken');
+        if (signal.aborted) return;
+        setLoading(true);
+        setLoadError(null);
+        setSubmitError(null);
         if (!token) {
           if (!signal.aborted) {
             onClose();
@@ -245,17 +246,10 @@ export default function RentBookModal({
             : [];
 
         const currentBookIdUpper = currentBook.bookId.trim().toUpperCase();
-        const currentTitleLower = currentBook.title.trim().toLowerCase();
 
-        // Kiểm tra xem cuốn sách đang mở có nằm sẵn trong giỏ hay không (tránh trùng lặp)
-        const matchingCartRow = rawCartItems.find((row: any) => {
-          const rowBookId = String(row.bookId || row.book_id || '').trim().toUpperCase();
-          const rowTitle = String(row.title || row.bookName || '').trim().toLowerCase();
-          return (
-            (rowBookId && rowBookId === currentBookIdUpper) ||
-            (rowTitle && rowTitle === currentTitleLower)
-          );
-        });
+      const matchingCartRow = rawCartItems.find((row: any) =>
+        String(row.bookId || row.book_id || '').trim().toUpperCase() === currentBookIdUpper
+      );
 
         const resolveValidPlan = (rawKey?: string | null, rawDays?: number | null, hasOffer?: boolean) => {
           const normalized = normalizePlanKey(rawKey, rawDays);
@@ -380,7 +374,14 @@ export default function RentBookModal({
   useEffect(() => {
     if (!visible) return;
     const controller = new AbortController();
-    void loadModalData(controller.signal);
+    void AsyncStorage.getItem('userToken').then(token => {
+      if (!controller.signal.aborted) return loadModalData(controller.signal, token);
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setLoadError('Không thể đọc phiên đăng nhập. Vui lòng thử lại.');
+        setLoading(false);
+      }
+    });
     return () => {
       controller.abort();
     };
@@ -432,42 +433,42 @@ export default function RentBookModal({
   const selectedItems = useMemo(() => items.filter((it) => it.selected), [items]);
   const selectedCount = selectedItems.length;
 
-  const displayTierName = tierName || 'Đại Điền Chủ';
-  const displayTierDiscount = tierDiscountPercent > 0 ? tierDiscountPercent : 15;
-  const activeDiscountPercent =
-    voucherType === 'tier'
-      ? displayTierDiscount
-      : voucherType === 'custom' && customVoucherCode
-      ? 20
-      : 0;
-
-  const { totalKhoai, savingsKhoai, allPricesValid } = useMemo(() => {
-    if (!policy || selectedItems.length === 0) {
-      return { totalKhoai: 0, savingsKhoai: 0, allPricesValid: Boolean(policy) };
-    }
-    let sub = 0;
-    let netSum = 0;
-    let valid = true;
-
+  const displayTierName = tierName || 'Thành viên';
+  const displayTierDiscount = tierDiscountPercent;
+  const couponCode = voucherType === 'custom' ? customVoucherCode.trim() : '';
+  const checkoutLines = useMemo(() => {
+    const lines: CheckoutLineItem[] = [];
     for (const item of selectedItems) {
       const price = getItemPriceKhoai(item);
-      if (price === null) {
-        valid = false;
-        continue;
-      }
-      sub += price;
-      const reduction = (price * activeDiscountPercent) / 100;
-      netSum += price - reduction;
+      if (price === null) return [];
+      lines.push({ bookId: item.bookId, cartItemId: item.cartItemId, planKey: item.planKey,
+        durationDays: item.durationDays, offerId: item.offerId, price });
     }
-
-    const finalTotal = Math.max(0, Math.round(netSum));
-    const savings = Math.max(0, sub - finalTotal);
-    return {
-      totalKhoai: finalTotal,
-      savingsKhoai: savings,
-      allPricesValid: valid,
-    };
-  }, [policy, selectedItems, getItemPriceKhoai, activeDiscountPercent]);
+    return lines;
+  }, [selectedItems, getItemPriceKhoai]);
+  // A selection or coupon change invalidates the previous quote before effects run.
+  const request = useMemo(() => visible && !loading && !loadError && policy && checkoutLines.length
+    ? { lines: checkoutLines, revision: policy.revision, couponCode } : null,
+    [visible, loading, loadError, policy, checkoutLines, couponCode]);
+  const [pricing, setPricing] = useState<{ request: typeof request; quote?: RentalQuote; error?: string }>();
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void quoteRental(request.lines, request.revision, request.couponCode, signal).then(quote => {
+      if (!signal.aborted) setPricing({ request, quote });
+    }).catch(error => {
+      if (!signal.aborted) setPricing({ request, error: error?.response?.data?.message ||
+        error?.message || 'Chưa tải được báo giá. Vui lòng thử lại.' });
+    });
+    return () => controller.abort();
+  }, [request]);
+  const currentPricing = pricing?.request === request ? pricing : undefined;
+  const quote = currentPricing?.quote;
+  const priceError = currentPricing?.error || submitError;
+  const allPricesValid = Boolean(quote);
+  const totalKhoai = quote?.totalKhoaiPaid ?? 0;
+  const savingsKhoai = quote ? Math.max(0, Math.round(quote.subtotal - quote.totalKhoaiPaid)) : 0;
 
   const canConfirm =
     !loading &&
@@ -478,24 +479,7 @@ export default function RentBookModal({
     allPricesValid;
 
   const handleConfirmRent = async () => {
-    if (!canConfirm || submitGuardRef.current || !policy) return;
-
-    const checkoutLines: CheckoutLineItem[] = [];
-    for (const item of selectedItems) {
-      const price = getItemPriceKhoai(item);
-      if (price === null) {
-        setSubmitError(`Gói thuê của "${item.title}" hiện không còn khả dụng. Vui lòng chọn lại kỳ hạn.`);
-        return;
-      }
-      checkoutLines.push({
-        bookId: item.bookId,
-        cartItemId: item.cartItemId,
-        planKey: item.planKey,
-        durationDays: item.durationDays,
-        offerId: item.offerId,
-        price,
-      });
-    }
+    if (!canConfirm || submitGuardRef.current || !policy || !quote) return;
 
     submitGuardRef.current = true;
     setSubmitting(true);
@@ -503,8 +487,10 @@ export default function RentBookModal({
 
     try {
       const result = await checkoutBooksApi(checkoutLines, undefined, {
-        policyRevision: policy.revision,
-        couponCode: voucherType === 'custom' ? customVoucherCode.trim() : '',
+        policyRevision: quote.policyRevision,
+        expectedTotal: quote.totalKhoaiPaid,
+        quoteFingerprint: quote.quoteFingerprint,
+        couponCode,
       });
 
       if (!result.success) {
@@ -515,6 +501,7 @@ export default function RentBookModal({
         }
         setSubmitError(result.message);
         if (result.statusCode === 409) {
+          setLoading(true);
           setReloadTick((v) => v + 1);
         }
         return;
@@ -545,7 +532,8 @@ export default function RentBookModal({
 
   const renderBookItem = (item: RentSelectableItem) => {
     const coverSource = getBookCoverSource(item.bookId, item.coverUrl || undefined);
-    const itemPrice = getItemPriceKhoai(item);
+    const quotedLine = item.selected ? quote?.items.find(row => row.bookId === item.bookId) : undefined;
+    const itemPrice = quotedLine?.priceKhoai ?? getItemPriceKhoai(item);
     const activePlanObj = policy?.plans.find((p) => p.key === item.planKey);
     const currentDurationLabel = activePlanObj
       ? formatPlanLabel(activePlanObj)
@@ -754,14 +742,15 @@ export default function RentBookModal({
             {/* Menu Dropdown Ưu đãi / Voucher */}
             {openVoucherDropdownKey === item.key && (
               <View style={styles.dropdownMenuCard}>
-                {/* 1. Ưu đãi Đại Điền Chủ (mặc định chọn sẵn) */}
+                {/* Quyền lợi hạng theo tài khoản */}
                 <TouchableOpacity
                   style={[
                     styles.dropdownMenuItem,
                     voucherType === 'tier' && styles.dropdownMenuItemActive,
                   ]}
                   onPress={() => {
-                    setVoucherType('tier');
+                      setSubmitError(null);
+                      setVoucherType('tier');
                     setOpenVoucherDropdownKey(null);
                   }}
                   activeOpacity={0.7}
@@ -809,6 +798,7 @@ export default function RentBookModal({
                       disabled={!voucherInputText.trim()}
                       onPress={() => {
                         if (voucherInputText.trim()) {
+                          setSubmitError(null);
                           setCustomVoucherCode(voucherInputText.trim().toUpperCase());
                           setVoucherType('custom');
                           setOpenVoucherDropdownKey(null);
@@ -821,11 +811,12 @@ export default function RentBookModal({
                   {voucherType === 'custom' && customVoucherCode && (
                     <View style={styles.activeCustomVoucherRow}>
                       <Text style={styles.activeCustomVoucherText}>
-                        Đang áp dụng: <Text style={{ fontWeight: '700' }}>{customVoucherCode}</Text>
+                          {quote ? 'Đang áp dụng' : 'Mã đã nhập'} <Text style={{ fontWeight: '700' }}>{customVoucherCode}</Text>
                       </Text>
                       <TouchableOpacity
                         onPress={() => {
-                          setVoucherType('tier');
+                            setSubmitError(null);
+                            setVoucherType('tier');
                           setCustomVoucherCode('');
                           setVoucherInputText('');
                         }}
@@ -939,10 +930,12 @@ export default function RentBookModal({
           )}
 
           {/* Thông báo lỗi thanh toán (nếu có) */}
-          {submitError && (
-            <View style={styles.submitErrorBar}>
-              <Text style={styles.submitErrorText}>{submitError}</Text>
-              {submitError.toLowerCase().includes('khoai') && (
+            {priceError && (
+              <View style={styles.submitErrorBar}>
+                <Text style={styles.submitErrorText} onPress={() => setReloadTick(v => v + 1)}>
+                  {priceError}{currentPricing?.error ? ' · Thử lại' : ''}
+                </Text>
+                {priceError.toLowerCase().includes('khoai') && (
                 <TouchableOpacity
                   onPress={() => {
                     onClose();

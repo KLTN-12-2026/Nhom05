@@ -1,3 +1,4 @@
+import { useRealtime } from '@/hooks/useRealtime';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useLegacyAdminPage } from './legacy-runtime';
 import axiosInstance from '@/services/axiosClient';
@@ -62,8 +63,8 @@ export default function QuanLyKhachHang() {
   };
 
   // 6. Nạp danh sách khách hàng từ Backend API thật
-  const fetchCustomers = useCallback(async () => {
-    setLoading(true);
+  const fetchCustomers = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const params = {};
@@ -95,6 +96,7 @@ export default function QuanLyKhachHang() {
     }
   }, [debouncedSearch, tierFilter, statusFilter, birthdayOnly]);
 
+  useRealtime('CUSTOMERS POLICY', () => fetchCustomers(true));
   useEffect(() => {
     fetchCustomers();
   }, [fetchCustomers]);

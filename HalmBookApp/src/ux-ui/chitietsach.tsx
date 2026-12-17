@@ -1,6 +1,7 @@
 import { getLibraryTheme } from './libraryTheme';
 import { syncCoverage } from './coverageSync';
-import { API_BASE_URL, CANDIDATE_API_URLS } from './apiService';
+import { API_BASE_URL, CANDIDATE_API_URLS, fetchApiWithFallback } from './apiService';
+import RelatedBooks from './home/RelatedBooks';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -43,10 +44,13 @@ import { getBookCoverSource } from './bookCovers';
 import { useAppNavigation } from './navigation';
 import { getBookPreviewChapters, getBookChapterLabel } from './bookContentService';
 import { readReaderPosition } from './readerPositionStore';
-import { getCurrentUsername } from './userStorage';
+import { TRIAL_PAGE_LIMIT } from './readerDocument';
+import { useReaderAccount } from './useReaderAccount';
 import { useBookFavorite } from './useBookFavorite';
+import { CommercePolicy, fetchCommercePolicy, rentalPlanPrice } from './commercePolicy';
 import {
   BookAccessDetail,
+  fetchBookDetailFromApi,
   checkBookAccessDetailApi,
   checkEvaluateEligibilityApi,
   fetchBookshelfFromApi,
@@ -286,6 +290,7 @@ interface BookDetailProps {
     category_name?: string;
     isPersonal?: boolean;
     fileUri?: string;
+    openNoteRental?: boolean;
   };
   onBack: () => void;
   onStartReading: (
@@ -312,14 +317,6 @@ interface ReviewItem {
   replies?: ReviewItem[];
 }
 
-const normalizeVietnamese = (str: string): string =>
-  str
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase()
-    .trim();
 
 const formatDisplayName = (value: string): string => value
   .toLocaleLowerCase('vi-VN')
@@ -330,113 +327,6 @@ const formatDisplayLabel = (value: string): string => {
   return normalized ? normalized.charAt(0).toLocaleUpperCase('vi-VN') + normalized.slice(1) : normalized;
 };
 
-/**
- * Hàm tìm kiếm và xác định chính xác mã sách thật trong cơ sở dữ liệu MySQL
- */
-const resolveDatabaseBookId = async (
-  rawId?: string,
-  title?: string
-): Promise<{ bookId: string; rentPrice?: number }> => {
-  const safeId = (rawId || '').trim();
-  const safeTitle = (title || '').trim();
-
-  // 1. Kiểm tra mã trực tiếp với endpoint /api/home/books/{bookId}
-  if (safeId) {
-    for (const baseUrl of CANDIDATE_API_URLS) {
-      try {
-        const res = await axios.get(`${baseUrl}/api/home/books/${safeId}`, { timeout: 3000 });
-        const b = res.data;
-        if (b && (b.book_id || b.id)) {
-          return {
-            bookId: String(b.book_id || b.id),
-            rentPrice: b.rent_price,
-          };
-        }
-      } catch {
-        // Tiếp tục kiểm tra candidate khác
-      }
-    }
-  }
-
-  // 2. Tìm kiếm trong danh mục sách thật từ MySQL qua GET /api/home/books
-  for (const baseUrl of CANDIDATE_API_URLS) {
-    try {
-      const res = await axios.get(`${baseUrl}/api/home/books`, {
-        params: { page: 0, size: 50 },
-        timeout: 4000,
-      });
-      const raw = res.data;
-      const list = Array.isArray(raw)
-        ? raw
-        : Array.isArray(raw?.content)
-        ? raw.content
-        : Array.isArray(raw?.data)
-        ? raw.data
-        : [];
-
-      if (list.length > 0) {
-        if (safeTitle) {
-          const normTitle = normalizeVietnamese(safeTitle);
-          const matched = list.find((b: any) => {
-            const bTitle = String(b.bookName || b.title || '');
-            return (
-              bTitle.toLowerCase() === safeTitle.toLowerCase() ||
-              normalizeVietnamese(bTitle) === normTitle ||
-              bTitle.toLowerCase().includes(safeTitle.toLowerCase()) ||
-              safeTitle.toLowerCase().includes(bTitle.toLowerCase())
-            );
-          });
-          if (matched && (matched.book_id || matched.id)) {
-            return {
-              bookId: String(matched.book_id || matched.id),
-              rentPrice: matched.rent_price,
-            };
-          }
-        }
-
-        // Nếu safeId khớp với 1 cuốn trong list
-        if (safeId) {
-          const matchedById = list.find(
-            (b: any) => String(b.book_id || b.id).toUpperCase() === safeId.toUpperCase()
-          );
-          if (matchedById) {
-            return {
-              bookId: String(matchedById.book_id || matchedById.id),
-              rentPrice: matchedById.rent_price,
-            };
-          }
-        }
-
-        // Fallback: Sách đầu tiên có thật trong DB
-        const first = list[0];
-        if (first && (first.book_id || first.id)) {
-          return {
-            bookId: String(first.book_id || first.id),
-            rentPrice: first.rent_price,
-          };
-        }
-      }
-    } catch {
-      // Tiếp tục candidate khác
-    }
-  }
-
-  // Fallback an toàn tới cuốn sách kinh điển có sẵn trong MySQL: KD001 (AQ chính truyện)
-  return { bookId: 'KD001', rentPrice: 25 };
-};
-
-// Xác định giá Khoai cơ bản
-const resolveBaseKhoaiForBook = (bookId: string, rawRentPrice?: number | null): number => {
-  if (typeof rawRentPrice === 'number' && rawRentPrice > 0) {
-    return Math.round(rawRentPrice);
-  }
-  const upper = (bookId || '').toUpperCase();
-  if (upper.startsWith('KD')) return 25;
-  if (upper.startsWith('LS')) return 22;
-  if (upper.startsWith('VH')) return 20;
-  if (upper.startsWith('TT')) return 18;
-  return 15;
-};
 
 // Lấy thể loại thật của sách (không dùng dữ liệu ảo)
 const getStandardCategory = (book: any, dbBook?: any): string => {
@@ -497,6 +387,13 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
     isPersonalOrLocalBook(book) ? 'rented' : 'checking'
   );
   const [showRentModal, setShowRentModal] = useState(false);
+  const [rentSession, setRentSession] = useState(0);
+  const openRent = useCallback(() => {
+    setRentSession(value => value + 1);
+    setShowRentModal(true);
+  }, []);
+  const closeRent = useCallback(() => setShowRentModal(false), []);
+  const requireRentLogin = useCallback((message: string) => showLoginAlert(message, openRent), [showLoginAlert, openRent]);
   const [showTrialChoiceModal, setShowTrialChoiceModal] = useState(false);
   const [showInsufficientProgressModal, setShowInsufficientProgressModal] = useState(false);
   const [confirmedReviewProgress, setConfirmedReviewProgress] = useState<number | null>(null);
@@ -518,7 +415,9 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
   const [isRemovingFromCart, setIsRemovingFromCart] = useState(false);
   const [removeCartError, setRemoveCartError] = useState<string | null>(null);
   const [isAddingToCart, setIsAddingToCart] = useState(false);
-  const [realBookId, setRealBookId] = useState<string>(book.id || 'KD001');
+  const realBookId = String(book.id ?? '').trim();
+  const [pricePolicy, setPricePolicy] = useState<CommercePolicy | null>(null);
+  const [detailAttempt, setDetailAttempt] = useState(0);
   const [dbBookDetails, setDbBookDetails] = useState<any>(null);
   // Use the selected book ID, never the cart resolver's fallback to a different book.
   const favoriteBook = useMemo(() => ({
@@ -531,7 +430,10 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
     coverImage: book.coverImage || undefined,
   }), [book.id, book.title, book.author, book.chapter, book.category_name, book.img_url, book.coverImage]);
   const { isLiked, isBusy: isFavoriteBusy, message: favoriteMessage, toggle: toggleFavorite } = useBookFavorite(favoriteBook, isLoggedIn);
-  const [savedChapter, setSavedChapter] = useState<number | null>(null);
+  const readerAccount = useReaderAccount(isLoggedIn);
+  const [savedPreview, setSavedPreview] = useState<{ account: string; bookId: string; page: number } | null>(null);
+  const savedChapter = savedPreview && savedPreview.account === readerAccount && savedPreview.bookId === book.id
+    ? savedPreview.page : null;
   const [chapterRowHeight, setChapterRowHeight] = useState(0);
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(true);
@@ -539,6 +441,41 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
   const [reviewLoadAttempt, setReviewLoadAttempt] = useState(0);
   const [reviewStar, setReviewStar] = useState(0);
   const [reviewText, setReviewText] = useState('');
+  const [replyTo, setReplyTo] = useState<number | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const reviewPending = useRef(false);
+
+  const interactReview = async (id: number, action: 'like' | 'reply' | 'send') => {
+    if (reviewPending.current || !realBookId || isPersonalBook) return;
+    if (!isLoggedIn) { showLoginAlert('Đăng nhập để tương tác với đánh giá.'); return; }
+    if (action === 'reply') {
+      setReplyTo(replyTo === id ? null : id);
+      setReplyText('');
+      return;
+    }
+    const content = replyText.trim();
+    if (action === 'send' && (!content || id !== replyTo)) return;
+    reviewPending.current = true;
+    try {
+      const token = await AsyncStorage.getItem('userToken');
+      if (!token) { showLoginAlert('Vui lòng đăng nhập lại.'); return; }
+      const config = { method: 'POST', headers: { Authorization: 'Bearer ' + token } };
+      if (action === 'like') {
+        const { data } = await fetchApiWithFallback<{ likesCount: number }>('/api/home/evaluates/' + id + '/like', config);
+        setReviews(list => list.map(review => review.evaluateId === id ? { ...review, likesCount: data.likesCount } : review));
+      } else {
+        const { data } = await fetchApiWithFallback<ReviewItem>('/api/home/books/' + encodeURIComponent(realBookId) + '/evaluates', {
+          ...config, data: { bookId: realBookId, parentId: id, content },
+        });
+        setReviews(list => list.map(review => review.evaluateId === id
+          ? { ...review, replies: [...(review.replies ?? []), data] } : review));
+        setReplyTo(null);
+        setReplyText('');
+      }
+    } catch (error: any) {
+      Alert.alert('Đánh giá sách', error?.response?.data?.message || 'Chưa thể thực hiện. Vui lòng thử lại.');
+    } finally { reviewPending.current = false; }
+  };
   const scrollOffset = useRef(0);
 
   // Unified Top-Right Toast Notification System with 3s running progress bar & close button
@@ -669,8 +606,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
             const items = Array.isArray(cartRes.data) ? cartRes.data : [];
             const matchedItem = items.find(
               (item: any) =>
-                String(item.bookId || item.book_id || '').toUpperCase() === targetBookId.toUpperCase() ||
-                (item.title && item.title.toLowerCase() === book.title.toLowerCase())
+              String(item.bookId || item.book_id || '').toUpperCase() === targetBookId.toUpperCase()
             );
             if (matchedItem) {
               setIsInCart(true);
@@ -688,7 +624,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
         // Bỏ qua lỗi ngầm
       }
     },
-    [book.title]
+    []
   );
 
   // Xác định chính xác mã sách thật trong DB MySQL, kiểm tra quyền thuê thật & trạng thái giỏ hàng
@@ -698,36 +634,22 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
 
     const initializeRealBookAndCart = async () => {
       try {
-        if (!isPersonalBook) {
-          setRentalStatus('checking');
-        }
-        const resolved = await resolveDatabaseBookId(book.id, book.title);
-        const resolvedId = resolved.bookId;
+        if (isPersonalBook) return;
+        setRentalStatus('checking');
+        setDbBookDetails(null);
+        void fetchCommercePolicy(controller.signal).then(value => {
+          if (isMounted) setPricePolicy(value);
+        }).catch(() => {});
+        const detail = await fetchBookDetailFromApi(realBookId);
         if (!isMounted || controller.signal.aborted) return;
-        setRealBookId(resolvedId);
-
-        // Chạy song song: kiểm tra quyền thuê thật từ BE, tải chi tiết sách thật và trạng thái giỏ hàng
-        const fetchDetailPromise = (async () => {
-          for (const baseUrl of CANDIDATE_API_URLS) {
-            try {
-              const detailRes = await axios.get(`${baseUrl}/api/home/books/${resolvedId}`, {
-                timeout: 3000,
-                signal: controller.signal,
-              });
-              if (detailRes.data && isMounted) {
-                setDbBookDetails(detailRes.data);
-                break;
-              }
-            } catch {
-              // Thử tiếp
-            }
-          }
-        })();
-
+        if (!detail) {
+          setRentalStatus('unknown');
+          return;
+        }
+        setDbBookDetails(detail);
         await Promise.all([
-          verifyRentalAccess(resolvedId, controller.signal),
-          fetchDetailPromise,
-          refreshCartMembership(resolvedId),
+          verifyRentalAccess(realBookId, controller.signal),
+          refreshCartMembership(realBookId),
         ]);
       } catch {
         if (isMounted && !isPersonalBook && !controller.signal.aborted) {
@@ -741,29 +663,36 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
       isMounted = false;
       controller.abort();
     };
-  }, [book.id, book.title, isLoggedIn, isPersonalBook, verifyRentalAccess, refreshCartMembership]);
+  }, [realBookId, detailAttempt, isLoggedIn, isPersonalBook, verifyRentalAccess, refreshCartMembership]);
 
   // Kiểm tra lại quyền thuê khi ứng dụng quay lại foreground
   useEffect(() => {
-    if (isPersonalBook) return;
+    if (isPersonalBook || !dbBookDetails) return;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         void verifyRentalAccess(realBookId || book.id);
       }
     });
     return () => subscription.remove();
-  }, [book.id, isPersonalBook, realBookId, verifyRentalAccess]);
+  }, [book.id, dbBookDetails, isPersonalBook, realBookId, verifyRentalAccess]);
+
+  const pendingNoteRental = useRef(book.openNoteRental);
+  useEffect(() => {
+    if (!pendingNoteRental.current || !isLoggedIn || isPersonalBook || !dbBookDetails || rentalStatus !== 'unrented') return;
+    pendingNoteRental.current = false;
+    openRent();
+  }, [isLoggedIn, isPersonalBook, dbBookDetails, rentalStatus, openRent]);
 
   // Mốc đọc thử dùng để mở hộp thoại tiếp tục đọc.
   useEffect(() => {
+    if (!readerAccount) return;
     let active = true;
-    void (async () => {
-      const account = isLoggedIn ? await getCurrentUsername() : 'guest';
-      const saved = await readReaderPosition(account, 'preview', book.id);
-      if (active) setSavedChapter(saved && Number.isInteger(saved.unitIndex) ? saved.unitIndex + 1 : null);
-    })();
+    void readReaderPosition(readerAccount, 'preview', book.id).then(saved => {
+      if (active) setSavedPreview(saved && Number.isInteger(saved.unitIndex) && saved.unitIndex >= 0 && saved.unitIndex < TRIAL_PAGE_LIMIT
+        ? { account: readerAccount, bookId: book.id, page: saved.unitIndex + 1 } : null);
+    });
     return () => { active = false; };
-  }, [book.id, isLoggedIn]);
+  }, [book.id, readerAccount]);
 
   const categoryName = useMemo(() => getStandardCategory(book, dbBookDetails), [book, dbBookDetails]);
   const authorName = useMemo(() => getBookAuthor(book, dbBookDetails), [book, dbBookDetails]);
@@ -1016,11 +945,11 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
   };
 
   const displayPrice = useMemo(() => {
-    return resolveBaseKhoaiForBook(
-      realBookId || book.id,
-      dbBookDetails?.rent_price || book.rent_price || book.price
-    );
-  }, [realBookId, book.id, dbBookDetails, book.rent_price, book.price]);
+    const plans = pricePolicy?.plans.filter(plan => plan.active);
+    const plan = plans?.find(p => p.key === '7') ?? plans?.[0];
+    if (!plan) return '—';
+    return rentalPlanPrice(plan, dbBookDetails?.rent_price ?? book.rent_price) + ' Khoai / ' + plan.label;
+  }, [pricePolicy, dbBookDetails, book.rent_price]);
 
   const handleRentedContinueReading = () => {
     onStartReading(undefined, { isTrialMode: false });
@@ -1031,7 +960,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
   };
 
   const handleOpenRentModal = async () => {
-    if (rentalStatus === 'rented') return;
+    if (!dbBookDetails || rentalStatus !== 'unrented') return;
     const token = await AsyncStorage.getItem('userToken');
     if (!isLoggedIn && !token) {
       showLoginAlert('Đăng nhập để thuê sách bằng Khoai.', () => {
@@ -1039,13 +968,13 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
           const targetId = realBookId || book.id;
           const latest = await verifyRentalAccess(targetId);
           if (latest && latest.checkedFromServer && !latest.hasAccess) {
-            setShowRentModal(true);
+            openRent();
           }
         })();
       });
       return;
     }
-    setShowRentModal(true);
+    openRent();
   };
 
   const handleRentSuccess = async (result: RentSuccessPayload) => {
@@ -1106,9 +1035,11 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
     try {
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
-      // Đảm bảo lấy đúng mã sách có sẵn trong Database
-      const resolved = await resolveDatabaseBookId(realBookId || book.id, book.title);
-      const targetBookId = resolved.bookId;
+      if (!dbBookDetails || !await fetchBookDetailFromApi(realBookId)) {
+        setRentalStatus('unknown');
+        return;
+      }
+      const targetBookId = realBookId;
 
       let success = false;
       let lastErrorMessage = '';
@@ -1150,8 +1081,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
                 const freshItems = Array.isArray(freshCartRes.data) ? freshCartRes.data : [];
                 const matched = freshItems.find(
                   (item: any) =>
-                    String(item.bookId || item.book_id || '').toUpperCase() === targetBookId.toUpperCase() ||
-                    (item.title && item.title.toLowerCase() === book.title.toLowerCase())
+                  String(item.bookId || item.book_id || '').toUpperCase() === targetBookId.toUpperCase()
                 );
                 if (matched) {
                   setCartItemId(matched.cartItemId ?? matched.id ?? null);
@@ -1206,8 +1136,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
             const items = Array.isArray(cartRes.data) ? cartRes.data : [];
             const matched = items.find(
               (item: any) =>
-                String(item.bookId || item.book_id || '').toUpperCase() === targetBookId ||
-                (item.title && item.title.toLowerCase() === book.title.toLowerCase())
+                  String(item.bookId || item.book_id || '').toUpperCase() === targetBookId
             );
             if (matched) {
               targetItemId = matched.cartItemId ?? matched.id ?? null;
@@ -1472,7 +1401,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
             </View>
 
             {rentalStatus === 'unrented' && (
-              <Text style={themeStyles.priceText} numberOfLines={1} accessibilityLabel={`${displayPrice} Khoai`}>{displayPrice} Khoai 🥔</Text>
+                    <Text style={themeStyles.priceText} numberOfLines={1} adjustsFontSizeToFit accessibilityLabel={displayPrice}>{displayPrice} 🥔</Text>
             )}
           </View>
         </View>
@@ -1498,7 +1427,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
               </Text>
               <TouchableOpacity
                 style={themeStyles.actionRetryBtn}
-                onPress={() => void verifyRentalAccess(realBookId || book.id)}
+                    onPress={() => setDetailAttempt(n => n + 1)}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel="Kiểm tra lại trạng thái thuê sách"
@@ -1789,9 +1718,25 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
                   </View>
                   <Text style={themeStyles.reviewContent}>{review.content}</Text>
                   <View style={themeStyles.reviewLike}>
-                    <Ionicons name="thumbs-up-outline" size={15} color={isDarkMode ? '#D8B36A' : '#8B4A3C'} />
-                    <Text style={themeStyles.reviewLikeText}>{review.likesCount || 0}</Text>
-                  </View>
+                        <TouchableOpacity accessibilityLabel="Thích đánh giá" hitSlop={6}
+                          style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                          onPress={() => void interactReview(review.evaluateId, 'like')}>
+                          <Ionicons name="thumbs-up-outline" size={15} color={isDarkMode ? '#D8B36A' : '#8B4A3C'} />
+                          <Text style={themeStyles.reviewLikeText}>{review.likesCount || 0}</Text>
+                        </TouchableOpacity>
+                        <Text style={[themeStyles.reviewLikeText, { marginLeft: 12 }]}
+                          onPress={() => void interactReview(review.evaluateId, 'reply')}>
+                          {replyTo === review.evaluateId ? 'Hủy' : 'Trả lời'}
+                        </Text>
+                      </View>
+                      {replyTo === review.evaluateId && <View>
+                        <TextInput style={themeStyles.reviewInput} value={replyText} onChangeText={setReplyText}
+                          autoFocus multiline maxLength={2000} placeholder="Viết phản hồi..." />
+                        <TouchableOpacity style={themeStyles.reviewSubmit} disabled={!replyText.trim()}
+                          onPress={() => void interactReview(review.evaluateId, 'send')}>
+                          <Text style={themeStyles.reviewSubmitText}>Gửi phản hồi</Text>
+                        </TouchableOpacity>
+                      </View>}
                   {review.replies?.map((reply) => (
                     <View key={reply.evaluateId} style={themeStyles.reviewReply}>
                       <Text style={themeStyles.reviewerName}>{reply.customerName || 'Độc giả HALM'}</Text>
@@ -1874,7 +1819,8 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
           </View>
         </View>
 
-        {/* Khoảng cách đáy */}
+          {!isPersonalBook && dbBookDetails && <RelatedBooks key={realBookId} authorBookId={realBookId} />}
+          {/* Khoảng cách đáy */}
         <View style={{ height: 40 }} />
       </ScrollView>
 
@@ -2029,7 +1975,7 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
 
             <Text style={themeStyles.cartModalMessage}>
               Bạn đã từng đọc tác phẩm <Text style={themeStyles.cartModalBookTitle}>“{book.title}”</Text>
-              {savedChapter ? ` (đang ở Chương ${savedChapter})` : ''}. Bạn muốn tiếp tục vị trí đã đọc hay đọc lại từ đầu?
+              {savedChapter ? ` (đang ở trang ${savedChapter})` : ''}. Bạn muốn tiếp tục vị trí đã đọc hay đọc lại từ đầu?
             </Text>
 
             <View style={themeStyles.cartModalButtonRow}>
@@ -2058,8 +2004,9 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
       </Modal>
 
       {/* POPUP THUÊ SÁCH (SÁCH HIỆN TẠI + SÁCH TRONG GIỎ + CHỌN THỜI HẠN + TỔNG KẾT CỐ ĐỊNH) */}
-      <RentBookModal
-        visible={showRentModal}
+        <RentBookModal
+          key={rentSession}
+          visible={showRentModal}
         isDarkMode={isDarkMode}
         currentBook={{
           bookId: realBookId || book.id,
@@ -2075,9 +2022,9 @@ export default function BookDetailScreen({ book, onBack, onStartReading }: BookD
               ? book.price
               : null,
         }}
-        onClose={() => setShowRentModal(false)}
+          onClose={closeRent}
         onRentSuccess={handleRentSuccess}
-        onRequireLogin={(msg) => showLoginAlert(msg, () => setShowRentModal(true))}
+          onRequireLogin={requireRentLogin}
         onTopUpKhoai={() => navigateTab('offers')}
       />
 
