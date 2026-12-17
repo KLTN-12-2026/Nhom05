@@ -3,6 +3,7 @@ import { CartQuote, getCartQuote, clearCartCoupon } from './offersService';
 import { comboCheckoutChanges, groupCartItems } from './cartCombos';
 import { CommercePolicy, fetchCommercePolicy, rentalPlanPrice } from './commercePolicy';
 import { API_BASE_URL, CANDIDATE_API_URLS as CANDIDATE_URLS } from './apiService';
+import RelatedBooks from './home/RelatedBooks';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import {
   StyleSheet,
@@ -33,7 +34,7 @@ import {
   normalizeRentalDays,
   resolveBaseKhoaiForBook,
 } from './rentalService';
-import { getUserItem, KEY_POTATO_BALANCE, setUserItem } from './userStorage';
+import { KEY_POTATO_BALANCE, setUserItem } from './userStorage';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DarkModeBackgroundEffects } from './trangchu';
@@ -46,9 +47,6 @@ const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 
 
-
-
-const CART_DB_SEEDED_KEY = '@halm_cart_db_seeded_v2';
 
 export type { RentalDurationDays };
 export { calculateDynamicKhoai, normalizeRentalDays };
@@ -249,6 +247,7 @@ export default function GioHang() {
   const [cartItems, setCartItems] = useState<CartItemModel[]>([]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [cartUnavailable, setCartUnavailable] = useState(false);
   const [policy, setPolicy] = useState<CommercePolicy | null>(null);
   const [quotedSelection, setServerQuote] = useState<(CartQuote & { selectionIdentity: string }) | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
@@ -323,8 +322,8 @@ export default function GioHang() {
   // CHUYỂN ĐỔI DỮ LIỆU TỪ API SANG CART ITEM MODEL
   // ==============================================================
   const mapRawCartDtoToModel = useCallback(
-    (raw: any, index: number, baseHost: string, catalogMap?: Record<string, any>): CartItemModel => {
-      const bookId = String(raw.bookId || raw.book_id || raw.id || `B${index + 1}`);
+    (raw: any, baseHost: string, catalogMap?: Record<string, any>): CartItemModel => {
+      const bookId = String(raw.bookId || raw.book_id).trim();
       const catalogBook = catalogMap?.[bookId] || {};
       const title = String(
         raw.title || raw.bookName || catalogBook.bookName || catalogBook.title || 'Tác phẩm văn học'
@@ -370,12 +369,12 @@ export default function GioHang() {
         author,
         chapter,
         tag: catalogBook.category_name || 'Văn học kinh điển',
-        rating: '5.0',
-        reads: catalogBook.readCount ? String(catalogBook.readCount) : '1.5K',
+        rating: catalogBook.rating != null ? String(catalogBook.rating) : undefined,
+        reads: catalogBook.readCount != null ? String(catalogBook.readCount) : undefined,
       };
 
       return {
-        cartItemId: Number(raw.cartItemId || raw.cart_item_id || raw.id || index + 1),
+        cartItemId: Number(raw.cartItemId || raw.cart_item_id || raw.id),
         bookId, offerId: raw.offerId || undefined, offerName: raw.offerName || undefined,
         title: raw.offerName ? raw.offerName + ' · ' + title : title,
         author,
@@ -493,78 +492,14 @@ export default function GioHang() {
         }
       }
 
-      // 3. Nếu user đã đăng nhập và giỏ hàng trong DB chưa từng được seed mẫu lần đầu tiên,
-      //    tự động khởi tạo 4 cuốn sách thật từ bảng `book` vào bảng `cart_item` trong MySQL
-      const alreadySeeded = await getUserItem(CART_DB_SEEDED_KEY);
-      const realBooksList = Object.values(catalogMap).filter(
-        (b: any) => b && b.status !== 'DELETED'
-      );
-
-      if (
-        rawCartItems !== null &&
-        rawCartItems.length === 0 &&
-        !alreadySeeded &&
-        realBooksList.length > 0 &&
-        headers.Authorization
-      ) {
-        const sampleBooks = realBooksList.slice(0, 4);
-        const sampleDays: RentalDurationDays[] = [7, 14, 30, 7];
-        for (let i = 0; i < sampleBooks.length; i++) {
-          const b: any = sampleBooks[i];
-          const days = sampleDays[i % sampleDays.length];
-          const baseKhoai = resolveBaseKhoaiForBook(b.book_id, b.rent_price);
-          const price = calculateDynamicKhoai(baseKhoai, days);
-          try {
-            await axios.post(
-              `${workingBaseUrl}/api/cart/add`,
-              { bookId: b.book_id, planKey: String(days), price },
-              { headers, timeout: 5000 }
-            );
-          } catch {
-            try {
-              await axios.post(
-                `${workingBaseUrl}/api/home/cart/add`,
-                { bookId: b.book_id, planKey: String(days), price },
-                { headers, timeout: 5000 }
-              );
-            } catch {
-              // Bỏ qua nếu không thể thêm
-            }
-          }
-        }
-        await setUserItem(CART_DB_SEEDED_KEY, 'true');
-
-        // Đọc lại danh sách từ MySQL sau khi seed
-        try {
-          const reloadRes = await axios.get(`${workingBaseUrl}/api/cart`, {
-            headers,
-            timeout: 6000,
-          });
-          if (Array.isArray(reloadRes.data)) {
-            rawCartItems = reloadRes.data;
-          }
-        } catch {
-          try {
-            const reloadFallback = await axios.get(`${workingBaseUrl}/api/home/cart/items`, {
-              headers,
-              timeout: 6000,
-            });
-            if (Array.isArray(reloadFallback.data)) {
-              rawCartItems = reloadFallback.data;
-            }
-          } catch {
-            // Giữ nguyên
-          }
-        }
-      }
-
-      // 4. Nếu tài khoản đã có dữ liệu thật trong bảng cart_item MySQL
-      if (rawCartItems !== null) {
-        if (rawCartItems.length > 0) {
-          await setUserItem(CART_DB_SEEDED_KEY, 'true');
-        }
-        const mapped = rawCartItems.map((item, idx) =>
-          mapRawCartDtoToModel(item, idx, workingBaseUrl, catalogMap)
+      // Opening the cart is read-only, including for new accounts.
+      if (rawCartItems && rawCartItems.every(row => {
+        const id = Number(row?.cartItemId ?? row?.cart_item_id ?? row?.id);
+        return String(row?.bookId ?? row?.book_id ?? '').trim() && Number.isSafeInteger(id) && id > 0;
+      })) {
+        setCartUnavailable(false);
+        const mapped = rawCartItems.map(item =>
+          mapRawCartDtoToModel(item, workingBaseUrl, catalogMap)
         );
         setCartItems(mapped);
         if (preserveSelection) {
@@ -577,30 +512,9 @@ export default function GioHang() {
         return;
       }
 
-      // 5. Trường hợp người dùng chưa đăng nhập JWT (khách xem giỏ hàng):
-      //    Hiển thị các sách thật lấy trực tiếp từ bảng `book` trong MySQL
-      if (realBooksList.length > 0 && !alreadySeeded) {
-        const guestItems = realBooksList.slice(0, 5).map((b: any, idx: number) =>
-          mapRawCartDtoToModel(
-            {
-              cartItemId: idx + 1,
-              bookId: b.book_id,
-              title: b.bookName,
-              author: b.author,
-              coverUrl: b.img_url,
-              description: b.description,
-              rentPrice: b.rent_price,
-              rentalDays: 7,
-            },
-            idx,
-            workingBaseUrl,
-            catalogMap
-          )
-        );
-        setCartItems(guestItems);
-      } else {
-        setCartItems([]);
-      }
+      setCartUnavailable(true);
+      setCartItems([]);
+      setSelectedIds([]);
       setLoading(false);
     },
     [activeBaseUrl, fetchWalletBalance, getAuthHeaders, mapRawCartDtoToModel]
@@ -1149,19 +1063,19 @@ export default function GioHang() {
             />
           </View>
           <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-            Giỏ hàng của bạn đang trống
+                {cartUnavailable ? 'Chưa tải được giỏ hàng' : 'Giỏ hàng của bạn đang trống'}
           </Text>
           <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-            Hãy thêm những cuốn sách yêu thích vào giỏ để lựa chọn kỳ hạn thuê phù hợp.
+                {cartUnavailable ? 'Kiểm tra kết nối và thử lại.' : 'Hãy thêm những cuốn sách yêu thích vào giỏ để lựa chọn kỳ hạn thuê phù hợp.'}
           </Text>
           <TouchableOpacity
             style={[styles.exploreBtn, { backgroundColor: theme.accentFill }]}
             activeOpacity={0.85}
-            onPress={() => navigateTab('home')}
+                onPress={() => cartUnavailable ? void fetchCartFromDatabase(false) : navigateTab('home')}
           >
             <Ionicons name="compass-outline" size={18} color={colors.accentText} />
             <Text style={[styles.exploreBtnText, { color: colors.accentText }]}>
-              Khám phá sách
+                  {cartUnavailable ? 'Thử lại' : 'Khám phá sách'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1203,7 +1117,9 @@ export default function GioHang() {
               </View>
             );
           }}
-          contentContainerStyle={styles.listContentContainer}
+            ListFooterComponent={<RelatedBooks key={JSON.stringify(cartItems.map(item => item.bookId))}
+              cartIds={cartItems.map(item => item.bookId)} />}
+            contentContainerStyle={styles.listContentContainer}
           showsVerticalScrollIndicator={false}
           onScroll={onScroll}
           scrollEventThrottle={16}

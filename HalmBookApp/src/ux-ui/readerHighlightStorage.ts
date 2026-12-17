@@ -10,11 +10,13 @@ export async function readHighlightData(key: string) {
 
 export function writeHighlightData(key: string, highlights: HighlightItem[]) {
   const data = JSON.stringify(highlights);
-  const pending = (pendingWrites.get(key) ?? Promise.resolve())
-    .then(() => AsyncStorage.setItem(key, data))
-    .catch(() => {})
+  const write = (pendingWrites.get(key) ?? Promise.resolve())
+    .then(() => AsyncStorage.setItem(key, data));
+  // A failed save must reach its caller, but must not block later reads or retries.
+  const pending = write.catch(() => {})
     .finally(() => {
       if (pendingWrites.get(key) === pending) pendingWrites.delete(key);
     });
   pendingWrites.set(key, pending);
+  return write;
 }

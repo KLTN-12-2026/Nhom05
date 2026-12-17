@@ -20,9 +20,12 @@ public class Account {
     @Column(name = "account_id")
     private int account_id;
     private String username;
+    @JsonIgnore
     private String password;
+    @JsonIgnore
     private String otpCode;
     private String provider;
+    @JsonIgnore
     private LocalDateTime otpExpiration;
 
     @Column(name = "status")

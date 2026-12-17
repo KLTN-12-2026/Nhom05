@@ -952,14 +952,14 @@ export default function QuanLySach() {
                 </label>
 
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-200 sm:col-span-2">
-                  Giá thuê (VNĐ hoặc Khoai)
+                    Giá riêng của sách (Khoai, dùng khi gói mua đứt áp dụng giá riêng)
                   <input
                     name="rent_price"
                     type="number"
                     step="0.01"
                     value={form.rent_price}
                     onChange={updateForm}
-                    placeholder="Ví dụ: 15000"
+                      placeholder="Ví dụ: 15"
                     className="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700/80 dark:text-white text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </label>

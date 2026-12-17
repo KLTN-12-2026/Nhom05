@@ -6,6 +6,7 @@ import com.example.demochatbot.model.Account;
 import com.example.demochatbot.repository.AccountRepository;
 import com.example.demochatbot.service.account.CustomUserDetails;
 import com.example.demochatbot.service.auth.AuthServiceImpl;
+import com.example.demochatbot.service.auth.SocialAuthException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -173,7 +174,10 @@ public class AuthController {
     public ResponseEntity<?> register(@RequestBody RegisterRequest registerRequest) {
         try {
             authService.register(registerRequest);
-            return new ResponseEntity<>("Dang ki thanh cong", HttpStatus.CREATED);
+            return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
+                    "message", "Đăng ký thành công! Bạn đã được tặng +" + AuthServiceImpl.REGISTRATION_BONUS_KHOAI + " Khoai vào ví.",
+                    "bonusPotato", AuthServiceImpl.REGISTRATION_BONUS_KHOAI
+            ));
         } catch (RuntimeException e) {
             return new ResponseEntity<>(e.getMessage(), HttpStatus.BAD_REQUEST);
         }
@@ -181,33 +185,39 @@ public class AuthController {
 
     @PostMapping("/facebook")
     public ResponseEntity<?> authenticateFacebook(@RequestBody SocialLoginRequest request) {
+        boolean access = StringUtils.hasText(request.getToken());
+        boolean limited = StringUtils.hasText(request.getAuthenticationToken());
+        if (access == limited || StringUtils.hasText(request.getIdToken()) || (limited && !StringUtils.hasText(request.getNonce()))) return missingSocialToken();
         try {
-            AuthResponse response = authService.processFacebookLogin(request.getToken());
+            AuthResponse response = limited
+                    ? authService.processFacebookLimitedLogin(request.getAuthenticationToken(), request.getNonce())
+                    : authService.processFacebookLogin(request.getToken());
             return ResponseEntity.ok(response);
-        } catch (Exception e) {
-            e.printStackTrace();
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
-                    "error", "ACCOUNT_LOCKED",
-                    "message", e.getMessage()
-            ));
+        } catch (SocialAuthException e) {
+            return socialFailure(e);
         }
     }
 
     @PostMapping("/google")
     public ResponseEntity<?> authenticateGoogle(@RequestBody SocialLoginRequest request) {
-        if (request.getToken() == null || request.getToken().isEmpty()) {
-            return ResponseEntity.badRequest().body("Token không được để trống");
-        }
-
+        boolean access = StringUtils.hasText(request.getToken());
+        boolean identity = StringUtils.hasText(request.getIdToken());
+        if (access == identity || StringUtils.hasText(request.getAuthenticationToken())) return missingSocialToken();
         try {
-            AuthResponse response = authService.processGoogleLogin(request.getToken());
+            AuthResponse response = identity ? authService.processGoogleIdToken(request.getIdToken())
+                    : authService.processGoogleLogin(request.getToken());
             return ResponseEntity.ok(response);
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
-                    "error", "ACCOUNT_LOCKED",
-                    "message", e.getMessage()
-            ));
+        } catch (SocialAuthException e) {
+            return socialFailure(e);
         }
+    }
+
+    private ResponseEntity<?> missingSocialToken() {
+        return ResponseEntity.badRequest().body(Map.of("error", "INVALID_SOCIAL_REQUEST", "message", "Cần cung cấp đúng một loại mã đăng nhập hợp lệ."));
+    }
+
+    private ResponseEntity<?> socialFailure(SocialAuthException e) {
+        return ResponseEntity.status(e.getStatus()).body(Map.of("error", e.getCode(), "message", e.getMessage()));
     }
 
     /**

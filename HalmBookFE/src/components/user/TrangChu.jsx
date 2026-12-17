@@ -1,7 +1,8 @@
 import { useRealtimeRevision } from '@/hooks/useRealtime';
 import { PAGE_STYLES } from './styles/TrangChu.styles.js';
-import { useEffect, useState, useMemo } from "react";
+import { memo, useDeferredValue, useEffect, useState, useMemo } from "react";
 import axiosInstance from "@/services/axiosClient";
+import { getCommercePolicy, rentalPriceLabel, weeklyRentalPrice } from "@/services/commercePolicyService";
 import UserLayout from "./layout/UserLayout";
 import { getBanners, fetchBanners } from "@/services/bannerService";
 
@@ -49,7 +50,7 @@ const PAGE_SCRIPT = [
   "            const bookCover = book.img || book.img_url || '/logo.png';",
   "            const bookAuthor = book.author || 'HALM BOOK';",
   "            const bookRating = book.rating || '5.0';",
-  "            const priceKhoai = (book.price !== undefined && book.price > 0) ? `${book.price} Khoai` : 'Miễn phí';",
+  "            const priceKhoai = book.weeklyPriceLabel + ' / tuần';",
   "            return `",
   "                <div class=\"book-card-item w-40 sm:w-48 lg:w-[210px] xl:w-[220px] shrink-0 snap-start p-3 rounded-xl bg-paper dark:bg-night-card border border-paper-border dark:border-night-border group flex flex-col justify-between hover:-translate-y-1.5 transition-all duration-300 shadow-sm cursor-pointer\" data-book-id=\"${encodeURIComponent(bookId)}\" data-book-title=\"${encodeURIComponent(bookTitle)}\" data-book-author=\"${encodeURIComponent(bookAuthor)}\" data-book-rating=\"${encodeURIComponent(bookRating)}\" data-book-price=\"${encodeURIComponent(priceKhoai)}\" data-book-description=\"${encodeURIComponent(book.desc || 'Chưa có mô tả cho tác phẩm này.')}\" onclick=\"window.location.href='/chitietsach/${bookId}'\">",
   "                    <a href=\"/chitietsach/${bookId}\" class=\"block relative w-full aspect-[2/3] rounded-lg overflow-hidden bg-night-card shadow-md mb-3 cursor-pointer\" onclick=\"event.stopPropagation();\">",
@@ -168,6 +169,7 @@ const PAGE_SCRIPT = [
   "            const cardWidth = firstCard ? (firstCard.offsetWidth + gap) : 230;",
   "            el.scrollBy({ left: direction * cardWidth, behavior: 'smooth' });",
   "        }",
+  "        window.scrollShelfByCard = scrollShelfByBook;",
   "",
   "        // Category filter / Gateway to category page",
   "        function filterTopic(topicKey) {",
@@ -220,7 +222,6 @@ const PAGE_SCRIPT = [
   "",
   "            // 1. Render Catalog Shelves",
   "            const trendingContainer = document.getElementById('trending-shelf');",
-  "            const trendingCatNav = document.getElementById('trending-cat-nav');",
   "            const trendingCatMatch = {",
   "                all: () => true,",
   "                'van-hoc': (book) => book.category_id === 1 || /văn học|tiểu thuyết|truyện|nhật ánh|hoa nở|chuyện tình/i.test((book.title || '') + ' ' + (book.author || '') + ' ' + (book.desc || '')),",
@@ -235,7 +236,7 @@ const PAGE_SCRIPT = [
   "                const bookCover = book.img || book.img_url || '/logo.png';",
   "                const bookAuthor = book.author || 'HALM BOOK';",
   "                const bookRating = book.rating || '5.0';",
-  "                const priceKhoai = (book.price !== undefined && book.price > 0) ? `${book.price} Khoai` : 'Miễn phí';",
+  "                const priceKhoai = book.weeklyPriceLabel;",
   "                const weeklyReads = (1.9 - (idx % 8) * 0.18).toFixed(1);",
   "",
   "                let rankBadge = '';",
@@ -284,7 +285,7 @@ const PAGE_SCRIPT = [
   "                                    <span>🥔</span> ${priceKhoai}",
   "                                </span>",
   "                                <span class=\"text-[9px] text-ink-muted dark:text-night-muted block leading-none\">",
-  "                                    ${book.price > 0 ? '/ tuần' : 'Trọn đời'}",
+  "                                    / tuần",
   "                                </span>",
   "                            </div>",
   "                            <span class=\"w-6 h-6 rounded-full bg-paper-200 dark:bg-night-border hover:bg-wine hover:text-white dark:hover:bg-gold dark:hover:text-ink flex items-center justify-center text-[10px] text-ink dark:text-night-text transition-colors\">",
@@ -308,21 +309,8 @@ const PAGE_SCRIPT = [
   "                }",
   "            }",
   "            window.renderTrendingShelf = renderTrendingShelf;",
-  "            renderTrendingShelf('all');",
   "            isTrendingInitialRender = false;",
-  "            if (trendingCatNav) {",
-  "                trendingCatNav.querySelectorAll('.trending-cat-btn').forEach((btn) => {",
-  "                    btn.addEventListener('click', () => {",
-  "                        trendingCatNav.querySelectorAll('.trending-cat-btn').forEach((el) => el.classList.remove('is-active'));",
-  "                        btn.classList.add('is-active');",
-  "                        renderTrendingShelf(btn.getAttribute('data-cat') || 'all');",
-  "                    });",
-  "                });",
-  "            }",
   "            function renderAllShelves() {",
-  "                if (typeof window.renderTrendingShelf === 'function') {",
-  "                    window.renderTrendingShelf('all');",
-  "                }",
   "                const childrenContainer = document.getElementById('children-shelf');",
   "                if (childrenContainer && libraryCatalog.children && libraryCatalog.children.length) {",
   "                    childrenContainer.innerHTML = libraryCatalog.children.slice(0, 8).map(renderBookCard).join('') + renderDiscoveryCard('Kho Sách Thiếu Nhi', 'thieu-nhi', 'ph-balloon');",
@@ -418,7 +406,6 @@ const PAGE_SCRIPT = [
   "            if (window.__HALM_BOOKS__ && window.__HALM_BOOKS__.length) {",
   "                categorizeAndPopulateShelves(window.__HALM_BOOKS__);",
   "            }",
-  "            renderAllShelves();",
   "",
   "            // 2. Starry Sky for Dark Mode",
   "            const starryBg = document.getElementById('starry-background');",
@@ -1552,7 +1539,27 @@ const PAGE_SCRIPT = [
   "",
   "                if (!isReducedMotion) {",
   "                    // Helper to animate book shelves with prominent alternating styles (Type A vs Type B)",
+  "                    // Measure and animate only shelves near the viewport. The original GSAP",
+  "                    // trigger positions, stagger and duration stay the same.",
+  "                    const pendingShelves = new Map();",
+  "                    const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {",
+  "                        for (const entry of entries) {",
+  "                            if (!entry.isIntersecting) continue;",
+  "                            const mount = pendingShelves.get(entry.target);",
+  "                            observer.unobserve(entry.target);",
+  "                            pendingShelves.delete(entry.target);",
+  "                            mount?.();",
+  "                        }",
+  "                    }, { rootMargin: '900px 0px' }) : null;",
   "                    function initShelfEntrance(sectionId, headerId, contentId, type) {",
+  "                        const section = document.querySelector(sectionId);",
+  "                        if (!section) return;",
+  "                        const mount = () => animateShelf(sectionId, headerId, contentId, type);",
+  "                        if (!observer || sectionId === '#trending-section') return mount();",
+  "                        pendingShelves.set(section, mount);",
+  "                        observer.observe(section);",
+  "                    }",
+  "                    function animateShelf(sectionId, headerId, contentId, type) {",
   "                        const section = document.querySelector(sectionId);",
   "                        const header = document.querySelector(headerId);",
   "                        const content = document.querySelector(contentId);",
@@ -2078,9 +2085,252 @@ const PAGE_SCRIPT = [
   "        })();"
 ].join("\n");
 const TAILWIND_CDN = "https://cdn.tailwindcss.com";
-const PAGE_SCRIPTS = ["https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js", "https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js", "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"];
+const PAGE_SCRIPTS = ["https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js", "https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"];
 
-export default function Test() {
+const TrendingShelf = memo(function TrendingShelf({ books }) {
+  const [trendingCategory, setTrendingCategory] = useState("all");
+  const filteredTrendingBooks = useMemo(() => {
+    if (!Array.isArray(books) || books.length === 0) return [];
+    const matchCategory = (book, catKey) => {
+      if (catKey === "all") return true;
+      const text = `${book.title || ""} ${book.author || ""} ${book.desc || ""}`.toLowerCase();
+      const cId = Number(book.category_id);
+      if (catKey === "van-hoc") {
+        return cId === 1 || /văn học|tiểu thuyết|truyện|nhật ánh|hoa nở|chuyện tình/i.test(text);
+      }
+      if (catKey === "thieu-nhi") {
+        return cId === 2 || /thiếu nhi|tuổi thơ|dế mèn|hoàng tử|alice|cổ tích|tô hoài/i.test(text);
+      }
+      if (catKey === "ky-nang") {
+        return cId === 3 || /kỹ năng|phát triển|sống|thói quen|đắc nhân|carnegie|tư duy/i.test(text);
+      }
+      if (catKey === "kinh-dien") {
+        return cId === 1 || /kinh điển|hoàng tử|đắc nhân|epictetus|exupéry/i.test(text);
+      }
+      return true;
+    };
+    const list = books.filter((b) => matchCategory(b, trendingCategory));
+    return list.length > 0 ? list.slice(0, 16) : books.slice(0, 16);
+  }, [books, trendingCategory]);
+
+  useEffect(() => {
+    window.__setTrendingCat = (catKey) => {
+      setTrendingCategory(catKey);
+    };
+    return () => {
+      window.__setTrendingCat = null;
+    };
+  }, []);
+
+  const selectCategory = (category) => {
+    // Reset before React replaces the cards to avoid synchronous layout after a render.
+    document.getElementById("trending-shelf")?.scrollTo({ left: 0, behavior: "instant" });
+    setTrendingCategory(category);
+  };
+
+  const handleScrollTrending = (direction) => {
+    const shelf = document.getElementById("trending-shelf");
+    if (shelf) {
+      shelf.scrollBy({ left: direction * 320, behavior: "smooth" });
+    }
+  };
+
+  return (
+    <section id="trending-section" className="chapter-ambient-wrapper ambient-glow-a chapter-divider pt-8 pb-6 lg:pt-10 lg:pb-7 bg-paper dark:bg-night-bg transition-colors overflow-hidden">
+      <div className="ch4-page-stage">
+        <div id="ch4-page-leaf" className="ch4-page-leaf">
+          <div className="w-[96%] max-w-[96vw] mx-auto relative z-10">
+
+            <div id="trending-header" className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-6">
+              <div>
+                <span className="font-metadata-spec text-xs sm:text-sm font-extrabold tracking-[0.28em] text-wine dark:text-gold uppercase block mb-1">
+                  SÁCH THỊNH HÀNH
+                </span>
+                <h2 className="font-display-hero text-2xl sm:text-3xl lg:text-4xl font-black text-ink dark:text-night-text leading-tight">
+                  NHỮNG CUỐN SÁCH ĐANG ĐƯỢC QUAN TÂM
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button onClick={() => handleScrollTrending(-1)} className="w-9 h-9 rounded-full border border-paper-border dark:border-night-border hover:bg-paper-200 dark:hover:bg-night-card flex items-center justify-center text-ink dark:text-night-text transition-colors cursor-pointer" aria-label="Cuộn lùi 1 sách" title="Lùi 1 sách">
+                  <i className="ph-bold ph-caret-left"></i>
+                </button>
+                <button onClick={() => handleScrollTrending(1)} className="w-9 h-9 rounded-full border border-paper-border dark:border-night-border hover:bg-paper-200 dark:hover:bg-night-card flex items-center justify-center text-ink dark:text-night-text transition-colors cursor-pointer" aria-label="Cuộn tiến 1 sách" title="Tiến 1 sách">
+                  <i className="ph-bold ph-caret-right"></i>
+                </button>
+              </div>
+            </div>
+
+            <nav id="trending-cat-nav" className="flex items-center gap-2.5 overflow-x-auto pb-1 mb-6" aria-label="Danh mục sách thịnh hành">
+              {[
+                { key: 'all', label: 'Tất cả' },
+                { key: 'van-hoc', label: 'Văn học' },
+                { key: 'thieu-nhi', label: 'Thiếu nhi' },
+                { key: 'ky-nang', label: 'Kỹ năng' },
+                { key: 'kinh-dien', label: 'Kinh điển' }
+              ].map(cat => (
+                <button
+                  key={cat.key}
+                  type="button"
+                  onClick={() => selectCategory(cat.key)}
+                  className={`trending-cat-btn shrink-0 px-4 py-2 rounded-full border border-paper-border dark:border-night-border text-xs font-metadata-spec font-semibold transition-all cursor-pointer ${
+                    trendingCategory === cat.key
+                      ? 'bg-wine text-white border-wine dark:bg-gold dark:text-night-bg dark:border-gold shadow-sm'
+                      : 'bg-paper dark:bg-night-card text-ink dark:text-night-text hover:border-wine/50 dark:hover:border-gold/50'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </nav>
+
+            {/* Spotlight + Horizontal Shelf Combo */}
+            <div id="trending-shelf-combo" className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch mb-2">
+              <div className="lg:col-span-12 relative min-w-0 flex items-center">
+                <div id="trending-shelf" className="shelf-scroll-row flex gap-4 sm:gap-5 overflow-x-auto pt-6 pb-6 pl-4 pr-6 w-full">
+                  {filteredTrendingBooks.slice(0, 10).map((book, idx) => {
+                    const priceKhoai = book.weeklyPriceLabel;
+                    const weeklyReads = (1.9 - (idx % 8) * 0.18).toFixed(1);
+                    const isTop1 = idx === 0;
+                    const isTop2 = idx === 1;
+                    const isTop3 = idx === 2;
+                    return (
+                      <div
+                        key={book.id || idx}
+                        onClick={() => { window.location.href = `/chitietsach/${book.id}`; }}
+                        className={`book-card-item trending-card-custom relative shrink-0 p-2.5 sm:p-3 rounded-2xl bg-paper-surface dark:bg-night-card border transition-all duration-300 group flex flex-col justify-between hover:-translate-y-2 hover:shadow-xl cursor-pointer ${
+                          isTop1
+                            ? "border-amber-400/80 ring-1 ring-amber-400/30 shadow-[0_4px_20px_rgba(245,158,11,0.18)]"
+                            : isTop2
+                            ? "border-slate-300 dark:border-slate-400/60 ring-1 ring-slate-300/30"
+                            : isTop3
+                            ? "border-amber-600/60 ring-1 ring-amber-600/30"
+                            : "border-paper-border dark:border-night-border"
+                        }`}
+                      >
+                        {/* Huy hiệu Top Xếp Hạng Độc Quyền */}
+                        {isTop1 && (
+                          <div className="absolute -top-2.5 -left-2 z-20 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-outfit font-black text-[10px] tracking-wider shadow-lg shadow-amber-500/40 border border-yellow-100">
+                            <span>👑</span><span>TOP 1</span>
+                          </div>
+                        )}
+                        {isTop2 && (
+                          <div className="absolute -top-2.5 -left-2 z-20 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-slate-200 via-gray-100 to-slate-300 text-slate-900 font-outfit font-black text-[10px] tracking-wider shadow-lg shadow-slate-400/30 border border-white">
+                            <span>🥈</span><span>TOP 2</span>
+                          </div>
+                        )}
+                        {isTop3 && (
+                          <div className="absolute -top-2.5 -left-2 z-20 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-700 via-amber-600 to-orange-700 text-white font-outfit font-black text-[10px] tracking-wider shadow-lg shadow-orange-900/30 border border-amber-300/50">
+                            <span>🥉</span><span>TOP 3</span>
+                          </div>
+                        )}
+                        {!isTop1 && !isTop2 && !isTop3 && (
+                          <div className="absolute -top-2 -left-1.5 z-20 flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-black/80 dark:bg-black/90 backdrop-blur-md text-amber-300 font-outfit font-black text-[9px] border border-amber-500/40 shadow">
+                            <span>🔥</span><span>#{idx + 1}</span>
+                          </div>
+                        )}
+
+                        <div>
+                          <div className="relative w-full aspect-[2/3] rounded-xl overflow-hidden bg-night-card shadow-md mb-2.5">
+                            <img
+                              src={book.img || "/logo.png"}
+                              alt={book.title}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                              loading="lazy" decoding="async"
+                              onError={(e) => {
+                                e.currentTarget.onerror = null;
+                                e.currentTarget.src = "/logo.png";
+                              }}
+                            />
+                            <div className="font-metadata-spec absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-black/70 backdrop-blur-sm text-[9px] text-amber-300 font-bold flex items-center gap-0.5 shadow">
+                              <i className="ph-fill ph-star text-amber-400"></i> {book.rating || "5.0"}
+                            </div>
+                            <div className="font-metadata-spec absolute bottom-1.5 inset-x-1.5 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-[9px] text-emerald-300 font-medium flex items-center justify-between">
+                              <span className="flex items-center gap-1">🔥 {weeklyReads}k đọc</span>
+                              <span className="text-[8px] text-gray-300 uppercase">Tuần</span>
+                            </div>
+                          </div>
+
+                          <div className="space-y-0.5">
+                            <h4
+                              className="font-display font-bold text-xs sm:text-[13px] text-ink dark:text-night-text line-clamp-1 group-hover:text-wine dark:group-hover:text-gold transition-colors"
+                              title={book.title}
+                            >
+                              {book.title}
+                            </h4>
+                            <p className="font-metadata-spec text-[11px] text-ink-muted dark:text-night-muted line-clamp-1">
+                              {book.author}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="pt-2 mt-2 border-t border-paper-border/70 dark:border-night-border/70 flex items-center justify-between">
+                          <div>
+                            <span className="font-display font-black text-[11px] sm:text-xs text-wine dark:text-gold flex items-center gap-0.5">
+                              <span>🥔</span> {priceKhoai}
+                            </span>
+                            <span className="text-[9px] text-ink-muted dark:text-night-muted block leading-none">
+                              / tuần
+                            </span>
+                          </div>
+                          <span className="w-6 h-6 rounded-full bg-paper-200 dark:bg-night-border hover:bg-wine hover:text-white dark:hover:bg-gold dark:hover:text-ink flex items-center justify-center text-[10px] text-ink dark:text-night-text transition-colors">
+                            <i className="ph-bold ph-caret-right"></i>
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Thẻ card Khám phá toàn bộ bảng xếp hạng */}
+                  <div
+                    onClick={() => {
+                      window.location.href = "/danhmuc/trending";
+                    }}
+                    className="shelf-discovery-card relative shrink-0 p-4 sm:p-5 rounded-2xl border border-paper-border dark:border-night-border bg-[#FAF7F2] dark:bg-night-card hover:border-wine dark:hover:border-gold hover:shadow-xl hover:-translate-y-1.5 group flex flex-col items-center justify-between text-center transition-all duration-300 shadow-sm cursor-pointer w-40 sm:w-48 lg:w-[210px] xl:w-[220px]"
+                    role="button"
+                    aria-label="Khám phá toàn bộ Sách Thịnh Hành"
+                  >
+                    <div className="w-full flex justify-end">
+                      <span className="font-metadata-spec text-[9px] font-black text-wine dark:text-gold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-wine/10 dark:bg-gold/15 border border-wine/20 dark:border-gold/30">
+                        TRỌN BỘ
+                      </span>
+                    </div>
+                    <div className="my-auto py-3 sm:py-4 flex flex-col items-center">
+                      <div className="w-14 h-14 rounded-full bg-[#F3E8E6] dark:bg-gold/15 text-wine dark:text-gold flex items-center justify-center mb-3 group-hover:scale-110 transition-transform duration-300 shadow-sm">
+                        <i className="ph-bold ph-fire text-2xl"></i>
+                      </div>
+                      <h4 className="font-display font-black text-sm sm:text-base text-ink dark:text-night-text group-hover:text-wine dark:group-hover:text-gold transition-colors leading-tight mb-1.5">
+                        Sách Thịnh Hành
+                      </h4>
+                      <p className="font-metadata-spec text-[11px] text-ink-muted dark:text-night-muted">
+                        Xem trọn bộ tác phẩm
+                      </p>
+                    </div>
+                    <div className="pt-3 w-full border-t border-paper-border dark:border-night-border flex items-center justify-center gap-1.5 text-xs font-bold text-wine dark:text-gold font-metadata-spec">
+                      <span>Khám phá ngay</span>
+                      <i className="ph-bold ph-arrow-right group-hover:translate-x-1.5 transition-transform duration-300"></i>
+                    </div>
+                  </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+    </section>
+  );
+});
+
+function isImageBanner(slide, mode) {
+  return (slide.layoutType === 'custom_image' || !slide.layoutType)
+    && slide.imageMode === mode && Boolean(slide.imageUrl);
+}
+
+export default function TrangChu() {
+  // Anchor links need the target section on the first commit.
+  const sectionsReady = useDeferredValue(true, Boolean(window.location.hash));
+
   useEffect(() => {
     document.getElementById("book-hover-popup")?.remove();
 
@@ -2090,15 +2340,8 @@ export default function Test() {
   }, []);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      if (typeof window.initBroadcastCarousel === "function") {
-        window.initBroadcastCarousel();
-      }
-    }, 150);
-    return () => clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
+    if (!sectionsReady) return;
+    let active = true;
     document.title = "HALM BOOK \u2014 Kh\u00f4ng Gian \u0110\u1ecdc S\u00e1ch Tr\u1ef1c Tuy\u1ebfn & Tr\u1ee3 L\u00fd AI";
     document.documentElement.lang = "vi";
     document.documentElement.classList.add("scroll-smooth");
@@ -2191,7 +2434,7 @@ export default function Test() {
         await loadScript(TAILWIND_CDN);
       }
       await Promise.all(PAGE_SCRIPTS.map(loadScript));
-      if (!window.__HALM_BOOK_APP_INITIALIZED__) {
+      if (active && !window.__HALM_BOOK_APP_INITIALIZED__) {
         const pageScript = document.createElement("script");
         pageScript.textContent = PAGE_SCRIPT;
         document.body.appendChild(pageScript);
@@ -2202,7 +2445,8 @@ export default function Test() {
     initializePage().catch((error) => {
       console.error("Unable to initialize HALM BOOK page:", error);
     });
-  }, []);
+    return () => { active = false; };
+  }, [sectionsReady]);
 
   const bannerRevision = useRealtimeRevision('BANNERS');
   const catalogRevision = useRealtimeRevision('CATALOG POLICY');
@@ -2211,7 +2455,6 @@ export default function Test() {
   const [banners, setBanners] = useState(() => getBanners());
   const [realPromotions, setRealPromotions] = useState([]);
   const [copiedCode, setCopiedCode] = useState("");
-  const [trendingCategory, setTrendingCategory] = useState("all");
   const [books, setBooks] = useState([]);
   const [isBooksLoading, setIsBooksLoading] = useState(true);
   const [booksError, setBooksError] = useState("");
@@ -2238,15 +2481,14 @@ export default function Test() {
         setBooksError("");
 
         // Truyền pageNumber/page để BE lấy đúng dữ liệu theo trang
-        const response = await axiosInstance.get("/api/home/books", {
-          params: {
-            pageNumber: 0,
-            page: 0,
-            pageSize: 50,
-            size: 50,
-          },
-          signal: controller.signal,
-        });
+        const [response, policy] = await Promise.all([
+          axiosInstance.get("/api/home/books", {
+            params: { pageNumber: 0, page: 0, pageSize: 50, size: 50 },
+            signal: controller.signal,
+          }),
+          getCommercePolicy(controller.signal).catch(() => null),
+        ]);
+        if (controller.signal.aborted) return;
         const payload = response.data;
 
         // Bóc tách dữ liệu mảng sách từ Spring Data Page (payload.content) hoặc mảng thông thường
@@ -2268,17 +2510,13 @@ export default function Test() {
           author: item.author || "HALM BOOK",
           img: item.img_url || item.img || "/logo.png",
           desc: item.description || item.desc || "",
-          price: item.rent_price !== undefined ? item.rent_price : (item.price || 0),
+          weeklyPriceLabel: rentalPriceLabel(weeklyRentalPrice(policy?.plans, item.rent_price)),
           category_id: item.category_id,
           rating: item.rating || "5.0",
         }));
 
         setBooks(normalizedBooks);
 
-        // Kích hoạt ngay hàm render đổ sách lên kệ nếu script DOM đã sẵn sàng
-        if (typeof window.populateShelvesWithBooks === "function") {
-          window.populateShelvesWithBooks(normalizedBooks);
-        }
       } catch (error) {
         if (controller.signal.aborted) return;
 
@@ -2301,14 +2539,15 @@ export default function Test() {
   }, [catalogRevision]);
 
   useEffect(() => {
+    // The script reads this snapshot on startup. Once ready, it listens for
+    // the event instead, so either load order populates each shelf just once.
+    if (!sectionsReady) return;
     window.__HALM_BOOKS__ = books;
+    if (!books.length) return;
     window.dispatchEvent(new CustomEvent("halm-books-loaded", {
       detail: books,
     }));
-    if (typeof window.populateShelvesWithBooks === "function") {
-      window.populateShelvesWithBooks(books);
-    }
-  }, [books]);
+  }, [books, sectionsReady]);
 
   // Đồng bộ Banner động thời gian thực từ Admin (QLGiaoDien)
   useEffect(() => {
@@ -2325,11 +2564,6 @@ export default function Test() {
       } else {
         setBanners(getBanners());
       }
-      setTimeout(() => {
-        if (typeof window.initBroadcastCarousel === "function") {
-          window.initBroadcastCarousel();
-        }
-      }, 100);
     };
     window.addEventListener("halm-banners-updated", handleBannersUpdated);
     return () => {
@@ -2369,63 +2603,6 @@ export default function Test() {
     return () => window.removeEventListener("halm-theme-change", handleThemeChange);
   }, []);
 
-  // Lọc sách cho Line "Sách đang được quan tâm" theo danh mục
-  const filteredTrendingBooks = useMemo(() => {
-    if (!Array.isArray(books) || books.length === 0) return [];
-    const matchCategory = (book, catKey) => {
-      if (catKey === "all") return true;
-      const text = `${book.title || ""} ${book.author || ""} ${book.desc || ""}`.toLowerCase();
-      const cId = Number(book.category_id);
-      if (catKey === "van-hoc") {
-        return cId === 1 || /văn học|tiểu thuyết|truyện|nhật ánh|hoa nở|chuyện tình/i.test(text);
-      }
-      if (catKey === "thieu-nhi") {
-        return cId === 2 || /thiếu nhi|tuổi thơ|dế mèn|hoàng tử|alice|cổ tích|tô hoài/i.test(text);
-      }
-      if (catKey === "ky-nang") {
-        return cId === 3 || /kỹ năng|phát triển|sống|thói quen|đắc nhân|carnegie|tư duy/i.test(text);
-      }
-      if (catKey === "kinh-dien") {
-        return cId === 1 || /kinh điển|hoàng tử|đắc nhân|epictetus|exupéry/i.test(text);
-      }
-      return true;
-    };
-    const list = books.filter((b) => matchCategory(b, trendingCategory));
-    return list.length > 0 ? list.slice(0, 16) : books.slice(0, 16);
-  }, [books, trendingCategory]);
-
-  // Đăng ký setter danh mục trending cho script ngoài gọi đồng bộ
-  useEffect(() => {
-    window.__setTrendingCat = (catKey) => {
-      setTrendingCategory(catKey);
-    };
-    return () => {
-      window.__setTrendingCat = null;
-    };
-  }, []);
-
-  // Đảm bảo Line sách đang được quan tâm luôn bắt đầu từ Top 1 (scrollLeft = 0)
-  useEffect(() => {
-    const resetTrendingShelf = () => {
-      const shelf = document.getElementById("trending-shelf");
-      if (shelf) {
-        shelf.scrollLeft = 0;
-        if (typeof shelf.scrollTo === "function") {
-          shelf.scrollTo({ left: 0, behavior: "instant" });
-        }
-      }
-    };
-    resetTrendingShelf();
-    const t1 = setTimeout(resetTrendingShelf, 60);
-    const t2 = setTimeout(resetTrendingShelf, 250);
-    const t3 = setTimeout(resetTrendingShelf, 600);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      clearTimeout(t3);
-    };
-  }, [books, trendingCategory]);
-
   // Chặn cử chỉ history back của trình duyệt khi vuốt trackpad / chuột ngang ở mép kệ
   useEffect(() => {
     const handleWheelOverscroll = (e) => {
@@ -2445,13 +2622,6 @@ export default function Test() {
     };
   }, []);
 
-  const handleScrollTrending = (direction) => {
-    const shelf = document.getElementById("trending-shelf");
-    if (shelf) {
-      shelf.scrollBy({ left: direction * 320, behavior: "smooth" });
-    }
-  };
-
   const handleCopyVoucher = (code) => {
     if (!code) return;
     navigator.clipboard?.writeText(code);
@@ -2467,9 +2637,11 @@ export default function Test() {
       })
     );
   };
+  const visibleBanners = banners.filter(b => b.isActive !== false);
+  const imagesOnly = visibleBanners.length > 0 && visibleBanners.every(slide => isImageBanner(slide, 'pure'));
   return (
     <>
-      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Nunito:wght@400;600;700;800;900&family=Open+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400;1,600&family=Roboto:wght@300;400;500;700;900&display=swap" rel="stylesheet" />
+      <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400..900&family=Open+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400;1,600&family=Roboto:wght@300..900&display=swap" rel="stylesheet" />
       <style>{PAGE_STYLES}</style>
       <UserLayout className="selection:bg-wine selection:text-white" onOpenChatbot={openChatbot}>
 
@@ -2495,17 +2667,15 @@ export default function Test() {
           )}
 
           <section id="chapter-0-broadcast" className="chapter-ambient-wrapper ambient-glow-a bg-paper dark:bg-night-bg transition-colors">
-            <div id="hero-broadcast" className="hero-broadcast pt-[76px]">
+            <div id="hero-broadcast" className="hero-broadcast pt-[76px]"
+                 style={imagesOnly ? { minHeight: 'min(100vh, calc(115vw + 140px))' } : undefined}>
               <div className="hero-broadcast-viewport">
-                {banners.filter(b => b.isActive !== false).map((slide, index) => {
-                  const isCustomImage = slide.layoutType === 'custom_image' || (slide.imageUrl && !slide.layoutType);
-                  const isPureImage = isCustomImage && slide.imageMode === 'pure' && slide.imageUrl;
-
-                  if (isPureImage) {
+                {visibleBanners.map((slide, index) => {
+                  if (isImageBanner(slide, 'pure')) {
                     return (
-                      <article key={slide.id || index} className={`hero-broadcast-slide relative overflow-hidden rounded-2xl ${index === 0 ? "is-active" : ""}`}>
-                        <a href={slide.actionLink || "#trending-section"} className="block w-full h-full min-h-[380px] lg:min-h-[440px]">
-                          <img src={slide.imageUrl} alt={slide.title || "Banner"} className="w-full h-full object-cover rounded-2xl transition-transform duration-700 hover:scale-[1.02]" />
+                      <article key={slide.id || index} className={`hero-broadcast-slide relative grid-rows-1 overflow-hidden rounded-2xl [container-type:size] ${index === 0 ? "is-active" : ""}`}>
+                        <a href={slide.actionLink || "#trending-section"} className="hero-broadcast-image-frame relative col-span-full block h-full w-full max-h-[115cqw] max-w-[225cqh] justify-self-center overflow-hidden rounded-2xl">
+                          <img src={slide.imageUrl} alt={slide.title || "Banner"} className="w-full h-full object-cover object-[50%_70%] rounded-2xl transition-transform duration-700 hover:scale-[1.02]" />
                         </a>
                       </article>
                     );
@@ -2514,7 +2684,7 @@ export default function Test() {
                   return (
                     <article
                       key={slide.id || index}
-                      className={`hero-broadcast-slide relative overflow-hidden rounded-2xl ${index === 0 ? "is-active" : ""}`}
+                      className={`hero-broadcast-slide relative overflow-hidden rounded-2xl ${isImageBanner(slide, 'overlay') ? 'hero-broadcast-image-frame' : ''} ${index === 0 ? "is-active" : ""}`}
                       style={slide.imageUrl && slide.imageMode === 'overlay' ? {
                         backgroundImage: `linear-gradient(rgba(17, 18, 16, 0.78), rgba(17, 18, 16, 0.88)), url(${slide.imageUrl})`,
                         backgroundSize: 'cover',
@@ -2794,6 +2964,68 @@ export default function Test() {
              Theme: “Không chỉ là đọc sách. Là mở ra một thế giới mới.”
              Visual Hook: FULL-VIEWPORT BOOK CONVERGENCE & SPREAD
              ======================================================== */}
+          {sectionsReady && <HomeSections books={books} />}
+
+        </main>
+
+        {/* ======================================================= */}
+        {/* 2. PHẦN FOOTER (CHÂN TRANG) - VERSION 2                 */}
+        {/* ======================================================= */}
+
+
+
+        {/* ========================================================
+         MODAL: CÀI ĐẶT TRẢI NGHIỆM ĐỘC GIẢ (EDITORIAL SETTINGS)
+         ======================================================== */}
+        <div id="settings-modal" className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm hidden items-center justify-center p-4">
+          <div className="bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-paper-border dark:border-night-border">
+              <div className="flex items-center gap-2 text-wine dark:text-gold font-display font-black text-base">
+                <i className="ph-bold ph-gear text-xl"></i>
+                <span>Cài Đặt Trải Nghiệm</span>
+              </div>
+              <button type="button" onClick={() => { window.closeSettingsModal() }} className="text-ink-muted hover:text-ink dark:hover:text-white transition-colors" aria-label="Đóng cài đặt">
+                <i className="ph-bold ph-x text-lg"></i>
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border space-y-2">
+                <div className="flex items-center gap-2 text-wine dark:text-gold font-bold text-sm">
+                  <i className="ph-bold ph-arrows-down-up text-base"></i>
+                  <span>Chế độ cuộn trang</span>
+                </div>
+                <p className="font-editorial-body text-xs text-ink-muted dark:text-night-muted leading-relaxed">
+                  Trang web hỗ trợ cuộn dọc tự do, mượt mà và tự nhiên theo tốc độ cuộn chuột / cảm ứng của bạn.
+                </p>
+                <div className="pt-2 border-t border-paper-border/60 dark:border-night-border/60 flex items-center justify-between text-[11px] font-metadata-spec">
+                  <span className="text-ink-muted dark:text-night-muted">Trạng thái:</span>
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">Cuộn tự do (Mặc định)</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-paper-border dark:border-night-border">
+              <a href="/canhan" className="text-xs font-metadata-spec font-bold text-wine dark:text-gold hover:underline flex items-center gap-1">
+                <span>Xem trang Cài đặt tài khoản</span>
+                <i className="ph-bold ph-arrow-up-right text-[11px]"></i>
+              </a>
+              <button type="button" onClick={() => { window.closeSettingsModal() }} className="px-5 py-2 rounded-full bg-wine hover:bg-wine-dark text-white font-metadata-spec text-xs font-bold transition-colors shadow-sm">
+                Xong
+              </button>
+            </div>
+          </div>
+        </div>
+      </UserLayout>
+    </>
+  );
+}
+
+// The full-height banner can paint before the sections below it. Keep the same
+// section nodes across banner and voucher updates so the animation targets stay attached.
+const HomeSections = memo(function HomeSections({ books }) {
+  return (
+    <>
           <section id="about-section" className="chapter-ambient-wrapper ambient-glow-b chapter-divider pt-6 pb-8 lg:pt-8 lg:pb-10 relative bg-paper dark:bg-night-bg overflow-x-clip transition-colors">
 
             <br />
@@ -2869,7 +3101,7 @@ export default function Test() {
 
                       {/* Editorial Imagery Window */}
                       <div className="relative rounded-2xl overflow-hidden aspect-[16/10] shadow-xl border border-paper-border dark:border-night-border bg-night-card">
-                        <img src="https://images.unsplash.com/photo-1507842229451-7f01be7fe7ab?q=80&w=800&auto=format&fit=crop" alt="Trải nghiệm đọc HALM BOOK" className="w-full h-full object-cover transition-transform duration-700 hover:scale-105" onError={(event) => applyImageFallback(event, '/logo.png')} />
+                        <img src="/logo.png" loading="lazy" decoding="async" alt="Trải nghiệm đọc HALM BOOK" className="w-full h-full object-cover transition-transform duration-700 hover:scale-105" />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent"></div>
                         <div className="absolute bottom-4 inset-x-5 text-white">
                           <span className="font-metadata-spec text-[10px] tracking-widest uppercase font-bold text-gold">KHÔNG GIAN TĨNH LẶNG</span>
@@ -2902,189 +3134,7 @@ export default function Test() {
              Theme: “Những cuốn sách đang được quan tâm.”
              Visual Hook: GIANT BOOKSHELF ASSEMBLY (Hội tụ kệ sách từ hai bên)
              ======================================================== */}
-          <section id="trending-section" className="chapter-ambient-wrapper ambient-glow-a chapter-divider pt-8 pb-6 lg:pt-10 lg:pb-7 bg-paper dark:bg-night-bg transition-colors overflow-hidden">
-            <div className="ch4-page-stage">
-              <div id="ch4-page-leaf" className="ch4-page-leaf">
-                <div className="w-[96%] max-w-[96vw] mx-auto relative z-10">
-
-                  <div id="trending-header" className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-6">
-                    <div>
-                      <span className="font-metadata-spec text-xs sm:text-sm font-extrabold tracking-[0.28em] text-wine dark:text-gold uppercase block mb-1">
-                        SÁCH THỊNH HÀNH
-                      </span>
-                      <h2 className="font-display-hero text-2xl sm:text-3xl lg:text-4xl font-black text-ink dark:text-night-text leading-tight">
-                        NHỮNG CUỐN SÁCH ĐANG ĐƯỢC QUAN TÂM
-                      </h2>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button onClick={() => handleScrollTrending(-1)} className="w-9 h-9 rounded-full border border-paper-border dark:border-night-border hover:bg-paper-200 dark:hover:bg-night-card flex items-center justify-center text-ink dark:text-night-text transition-colors cursor-pointer" aria-label="Cuộn lùi 1 sách" title="Lùi 1 sách">
-                        <i className="ph-bold ph-caret-left"></i>
-                      </button>
-                      <button onClick={() => handleScrollTrending(1)} className="w-9 h-9 rounded-full border border-paper-border dark:border-night-border hover:bg-paper-200 dark:hover:bg-night-card flex items-center justify-center text-ink dark:text-night-text transition-colors cursor-pointer" aria-label="Cuộn tiến 1 sách" title="Tiến 1 sách">
-                        <i className="ph-bold ph-caret-right"></i>
-                      </button>
-                    </div>
-                  </div>
-
-                  <nav id="trending-cat-nav" className="flex items-center gap-2.5 overflow-x-auto pb-1 mb-6" aria-label="Danh mục sách thịnh hành">
-                    {[
-                      { key: 'all', label: 'Tất cả' },
-                      { key: 'van-hoc', label: 'Văn học' },
-                      { key: 'thieu-nhi', label: 'Thiếu nhi' },
-                      { key: 'ky-nang', label: 'Kỹ năng' },
-                      { key: 'kinh-dien', label: 'Kinh điển' }
-                    ].map(cat => (
-                      <button
-                        key={cat.key}
-                        type="button"
-                        onClick={() => setTrendingCategory(cat.key)}
-                        className={`trending-cat-btn shrink-0 px-4 py-2 rounded-full border border-paper-border dark:border-night-border text-xs font-metadata-spec font-semibold transition-all cursor-pointer ${
-                          trendingCategory === cat.key
-                            ? 'bg-wine text-white border-wine dark:bg-gold dark:text-night-bg dark:border-gold shadow-sm'
-                            : 'bg-paper dark:bg-night-card text-ink dark:text-night-text hover:border-wine/50 dark:hover:border-gold/50'
-                        }`}
-                      >
-                        {cat.label}
-                      </button>
-                    ))}
-                  </nav>
-
-                  {/* Spotlight + Horizontal Shelf Combo */}
-                  <div id="trending-shelf-combo" className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch mb-2">
-                    <div className="lg:col-span-12 relative min-w-0 flex items-center">
-                      <div id="trending-shelf" className="shelf-scroll-row flex gap-4 sm:gap-5 overflow-x-auto pt-6 pb-6 pl-4 pr-6 w-full">
-                        {filteredTrendingBooks.slice(0, 10).map((book, idx) => {
-                          const priceKhoai = (book.price !== undefined && book.price > 0) ? `${book.price} Khoai` : "Miễn phí";
-                          const weeklyReads = (1.9 - (idx % 8) * 0.18).toFixed(1);
-                          const isTop1 = idx === 0;
-                          const isTop2 = idx === 1;
-                          const isTop3 = idx === 2;
-                          return (
-                            <div
-                              key={book.id || idx}
-                              onClick={() => { window.location.href = `/chitietsach/${book.id}`; }}
-                              className={`book-card-item trending-card-custom relative shrink-0 p-2.5 sm:p-3 rounded-2xl bg-paper-surface dark:bg-night-card border transition-all duration-300 group flex flex-col justify-between hover:-translate-y-2 hover:shadow-xl cursor-pointer ${
-                                isTop1
-                                  ? "border-amber-400/80 ring-1 ring-amber-400/30 shadow-[0_4px_20px_rgba(245,158,11,0.18)]"
-                                  : isTop2
-                                  ? "border-slate-300 dark:border-slate-400/60 ring-1 ring-slate-300/30"
-                                  : isTop3
-                                  ? "border-amber-600/60 ring-1 ring-amber-600/30"
-                                  : "border-paper-border dark:border-night-border"
-                              }`}
-                            >
-                              {/* Huy hiệu Top Xếp Hạng Độc Quyền */}
-                              {isTop1 && (
-                                <div className="absolute -top-2.5 -left-2 z-20 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-outfit font-black text-[10px] tracking-wider shadow-lg shadow-amber-500/40 border border-yellow-100">
-                                  <span>👑</span><span>TOP 1</span>
-                                </div>
-                              )}
-                              {isTop2 && (
-                                <div className="absolute -top-2.5 -left-2 z-20 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-slate-200 via-gray-100 to-slate-300 text-slate-900 font-outfit font-black text-[10px] tracking-wider shadow-lg shadow-slate-400/30 border border-white">
-                                  <span>🥈</span><span>TOP 2</span>
-                                </div>
-                              )}
-                              {isTop3 && (
-                                <div className="absolute -top-2.5 -left-2 z-20 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-700 via-amber-600 to-orange-700 text-white font-outfit font-black text-[10px] tracking-wider shadow-lg shadow-orange-900/30 border border-amber-300/50">
-                                  <span>🥉</span><span>TOP 3</span>
-                                </div>
-                              )}
-                              {!isTop1 && !isTop2 && !isTop3 && (
-                                <div className="absolute -top-2 -left-1.5 z-20 flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-black/80 dark:bg-black/90 backdrop-blur-md text-amber-300 font-outfit font-black text-[9px] border border-amber-500/40 shadow">
-                                  <span>🔥</span><span>#{idx + 1}</span>
-                                </div>
-                              )}
-
-                              <div>
-                                <div className="relative w-full aspect-[2/3] rounded-xl overflow-hidden bg-night-card shadow-md mb-2.5">
-                                  <img
-                                    src={book.img || "/logo.png"}
-                                    alt={book.title}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                                    loading="lazy" decoding="async"
-                                    onError={(e) => {
-                                      e.currentTarget.onerror = null;
-                                      e.currentTarget.src = "/logo.png";
-                                    }}
-                                  />
-                                  <div className="font-metadata-spec absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-black/70 backdrop-blur-sm text-[9px] text-amber-300 font-bold flex items-center gap-0.5 shadow">
-                                    <i className="ph-fill ph-star text-amber-400"></i> {book.rating || "5.0"}
-                                  </div>
-                                  <div className="font-metadata-spec absolute bottom-1.5 inset-x-1.5 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-[9px] text-emerald-300 font-medium flex items-center justify-between">
-                                    <span className="flex items-center gap-1">🔥 {weeklyReads}k đọc</span>
-                                    <span className="text-[8px] text-gray-300 uppercase">Tuần</span>
-                                  </div>
-                                </div>
-
-                                <div className="space-y-0.5">
-                                  <h4
-                                    className="font-display font-bold text-xs sm:text-[13px] text-ink dark:text-night-text line-clamp-1 group-hover:text-wine dark:group-hover:text-gold transition-colors"
-                                    title={book.title}
-                                  >
-                                    {book.title}
-                                  </h4>
-                                  <p className="font-metadata-spec text-[11px] text-ink-muted dark:text-night-muted line-clamp-1">
-                                    {book.author}
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="pt-2 mt-2 border-t border-paper-border/70 dark:border-night-border/70 flex items-center justify-between">
-                                <div>
-                                  <span className="font-display font-black text-[11px] sm:text-xs text-wine dark:text-gold flex items-center gap-0.5">
-                                    <span>🥔</span> {priceKhoai}
-                                  </span>
-                                  <span className="text-[9px] text-ink-muted dark:text-night-muted block leading-none">
-                                    {book.price > 0 ? "/ tuần" : "Trọn đời"}
-                                  </span>
-                                </div>
-                                <span className="w-6 h-6 rounded-full bg-paper-200 dark:bg-night-border hover:bg-wine hover:text-white dark:hover:bg-gold dark:hover:text-ink flex items-center justify-center text-[10px] text-ink dark:text-night-text transition-colors">
-                                  <i className="ph-bold ph-caret-right"></i>
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-
-                        {/* Thẻ card Khám phá toàn bộ bảng xếp hạng */}
-                        <div
-                          onClick={() => {
-                            window.location.href = "/danhmuc/trending";
-                          }}
-                          className="shelf-discovery-card relative shrink-0 p-4 sm:p-5 rounded-2xl border border-paper-border dark:border-night-border bg-[#FAF7F2] dark:bg-night-card hover:border-wine dark:hover:border-gold hover:shadow-xl hover:-translate-y-1.5 group flex flex-col items-center justify-between text-center transition-all duration-300 shadow-sm cursor-pointer w-40 sm:w-48 lg:w-[210px] xl:w-[220px]"
-                          role="button"
-                          aria-label="Khám phá toàn bộ Sách Thịnh Hành"
-                        >
-                          <div className="w-full flex justify-end">
-                            <span className="font-metadata-spec text-[9px] font-black text-wine dark:text-gold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-wine/10 dark:bg-gold/15 border border-wine/20 dark:border-gold/30">
-                              TRỌN BỘ
-                            </span>
-                          </div>
-                          <div className="my-auto py-3 sm:py-4 flex flex-col items-center">
-                            <div className="w-14 h-14 rounded-full bg-[#F3E8E6] dark:bg-gold/15 text-wine dark:text-gold flex items-center justify-center mb-3 group-hover:scale-110 transition-transform duration-300 shadow-sm">
-                              <i className="ph-bold ph-fire text-2xl"></i>
-                            </div>
-                            <h4 className="font-display font-black text-sm sm:text-base text-ink dark:text-night-text group-hover:text-wine dark:group-hover:text-gold transition-colors leading-tight mb-1.5">
-                              Sách Thịnh Hành
-                            </h4>
-                            <p className="font-metadata-spec text-[11px] text-ink-muted dark:text-night-muted">
-                              Xem trọn bộ tác phẩm
-                            </p>
-                          </div>
-                          <div className="pt-3 w-full border-t border-paper-border dark:border-night-border flex items-center justify-center gap-1.5 text-xs font-bold text-wine dark:text-gold font-metadata-spec">
-                            <span>Khám phá ngay</span>
-                            <i className="ph-bold ph-arrow-right group-hover:translate-x-1.5 transition-transform duration-300"></i>
-                          </div>
-                        </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                </div>
-              </div>
-          </section>
+          <TrendingShelf books={books} />
 
 
           {/* ========================================================
@@ -4154,58 +4204,6 @@ export default function Test() {
               </div>
             </div>
           </section>
-
-        </main>
-
-        {/* ======================================================= */}
-        {/* 2. PHẦN FOOTER (CHÂN TRANG) - VERSION 2                 */}
-        {/* ======================================================= */}
-
-
-
-        {/* ========================================================
-         MODAL: CÀI ĐẶT TRẢI NGHIỆM ĐỘC GIẢ (EDITORIAL SETTINGS)
-         ======================================================== */}
-        <div id="settings-modal" className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm hidden items-center justify-center p-4">
-          <div className="bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-paper-border dark:border-night-border">
-              <div className="flex items-center gap-2 text-wine dark:text-gold font-display font-black text-base">
-                <i className="ph-bold ph-gear text-xl"></i>
-                <span>Cài Đặt Trải Nghiệm</span>
-              </div>
-              <button type="button" onClick={() => { window.closeSettingsModal() }} className="text-ink-muted hover:text-ink dark:hover:text-white transition-colors" aria-label="Đóng cài đặt">
-                <i className="ph-bold ph-x text-lg"></i>
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border space-y-2">
-                <div className="flex items-center gap-2 text-wine dark:text-gold font-bold text-sm">
-                  <i className="ph-bold ph-arrows-down-up text-base"></i>
-                  <span>Chế độ cuộn trang</span>
-                </div>
-                <p className="font-editorial-body text-xs text-ink-muted dark:text-night-muted leading-relaxed">
-                  Trang web hỗ trợ cuộn dọc tự do, mượt mà và tự nhiên theo tốc độ cuộn chuột / cảm ứng của bạn.
-                </p>
-                <div className="pt-2 border-t border-paper-border/60 dark:border-night-border/60 flex items-center justify-between text-[11px] font-metadata-spec">
-                  <span className="text-ink-muted dark:text-night-muted">Trạng thái:</span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">Cuộn tự do (Mặc định)</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between pt-2 border-t border-paper-border dark:border-night-border">
-              <a href="/canhan" className="text-xs font-metadata-spec font-bold text-wine dark:text-gold hover:underline flex items-center gap-1">
-                <span>Xem trang Cài đặt tài khoản</span>
-                <i className="ph-bold ph-arrow-up-right text-[11px]"></i>
-              </a>
-              <button type="button" onClick={() => { window.closeSettingsModal() }} className="px-5 py-2 rounded-full bg-wine hover:bg-wine-dark text-white font-metadata-spec text-xs font-bold transition-colors shadow-sm">
-                Xong
-              </button>
-            </div>
-          </div>
-        </div>
-      </UserLayout>
     </>
   );
-}
+});

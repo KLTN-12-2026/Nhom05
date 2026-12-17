@@ -15,7 +15,20 @@ function load(name, mocks = {}, extraSource = '') {
     fileName: filename,
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  const dependencies = { 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, ...mocks };
+  const dependencies = {
+    './useReaderAccount': { useReaderAccount: () => 'alice' },
+    './readerSync': {
+      loadSharedNotes: async (_account, _document, local) => local,
+      saveSharedNotes: async (key, _account, _document, _previous, next) => {
+        await mocks['./readerHighlightStorage'].writeHighlightData(key, next);
+        return { items: next, pending: false };
+      },
+      readPdfPosition: async () => null, savePdfProgress: async () => {},
+    },
+    './readerAccount': { getAuthenticatedReaderAccount: async () => 'alice', annotationStorageKeys: (account, doc) => ({highlight: '@halm_reader_highlights_'+[account, doc.source, doc.id, doc.version].map(encodeURIComponent).join(':'), bookmark:'@halm_reader_bookmarks_'+[account,doc.source,doc.id,doc.version].map(encodeURIComponent).join(':')}) },
+    './personalLibrary': { readPersonalBooks: async () => [] },
+    './personalBookFile': { openPersonalBookFile: async book => ({uri:book.fileUri, release() {}}) },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, ...mocks };
   const context = { exports: {}, AbortController, setTimeout, clearTimeout, require: key => {
     if (!(key in dependencies)) throw Error('Unexpected dependency: ' + key);
     return dependencies[key];
@@ -206,6 +219,8 @@ test('icon, thanh công cụ, màu tô và dữ liệu lưu nhất quán khi h�
   assert.equal(segments.get(2)[0].showMarker, false);
   assert.equal(segments.get(3)[0].showMarker, true);
   let storageWrites = 0, scrolls = 0, saved = highlights, alertActions = [];
+  let saveBarrier = async () => {};
+  let loggedIn = true, currentAccount = 'alice', loginPrompts = 0;
   let viewportHeight;
   let finishAsset, musicCopies = 0;
   const { ReaderView } = load('manhinhdoc.tsx', {
@@ -222,7 +237,8 @@ test('icon, thanh công cụ, màu tô và dữ liệu lưu nhất quán khi h�
     'lucide-react-native': tags,
     './CatalogReader': {}, './useReadingAccess': {}, './rentalService': {},
     './bookContentService': { PREVIEW_CHAPTER_LIMIT: 3 },
-    './navigation': { useAppNavigation: () => ({ isLoggedIn: true }) },
+    './navigation': { useAppNavigation: () => ({ isLoggedIn: loggedIn, showLoginAlert: () => { loginPrompts++; } }) },
+    './readerAccount': { getAuthenticatedReaderAccount: async () => currentAccount, annotationStorageKeys: (account, doc) => ({highlight: '@halm_reader_highlights_'+[account,doc.source,doc.id,doc.version].map(encodeURIComponent).join(':'),bookmark:'@halm_reader_bookmarks_'+[account,doc.source,doc.id,doc.version].map(encodeURIComponent).join(':')}) },
     './readerDocument': {}, './readerPositionStore': { saveReaderPosition: async () => { storageWrites++; } },
     './useReaderCoverage': { useReaderCoverage: () => ({ retain() {}, move() {}, reset() {}, section() {}, lines() {}, viewport: height => { viewportHeight = height; } }) },
     './readerCoverage': load('readerCoverage.ts'),
@@ -245,8 +261,8 @@ test('icon, thanh công cụ, màu tô và dữ liệu lưu nhất quán khi h�
     './readerBrightness': { useReaderBrightness: () => ({ opacity: 0 }), ReaderBrightnessSlider: 'ReaderBrightnessSlider' },
     './readerHighlights': highlightIndex,
     './readerHighlightStorage': {
-      readHighlightData: async () => JSON.stringify(highlights),
-      writeHighlightData: (_key, items) => { storageWrites++; saved = items; },
+      readHighlightData: async key => key.endsWith(':damaged') ? '[{"id":"incomplete"' : JSON.stringify(highlights),
+      writeHighlightData: async (_key, items) => { await saveBarrier(); storageWrites++; saved = items; },
     },
   }, '\nexport { ReaderView };');
   const props = {
@@ -259,6 +275,8 @@ test('icon, thanh công cụ, màu tô và dữ liệu lưu nhất quán khi h�
   render();
   await tick();
   let tree = render();
+  await tick();
+  tree = render();
   const writesAfterMigration = storageWrites;
   const [reader] = collect(tree, node => node.type === 'ScrollView');
   reader.props.ref.current = { scrollTo: () => scrolls++ };
@@ -294,7 +312,8 @@ test('icon, thanh công cụ, màu tô và dữ liệu lưu nhất quán khi h�
     const [button] = collect(render(), node => node.type === 'TouchableOpacity'
       && (node.props.accessibilityLabel === label || childrenText(node) === label));
     assert.ok(button, label);
-    button.props.onPress();
+    const pending = button.props.onPress();
+    if (pending?.then) return pending.then(() => { render(); return tick(); });
   };
   const visibleMarkers = () => collect(render(), node => node.props.accessibilityLabel?.startsWith('Mở ghi chú:'));
   await t.test('Icon chỉ hiện với ghi chú và nằm cạnh dòng cuối của vùng tô', () => {
@@ -327,28 +346,89 @@ test('icon, thanh công cụ, màu tô và dữ liệu lưu nhất quán khi h�
   large.props.onPress();
 
   select(0, 0, paragraphs[0].length);
-  press('Tô sáng');
+  await press('Tô sáng');
   assert.equal(visibleMarkers().length, 3);
   assert.equal(saved.find(entry => entry.id === 'first').selectedText, paragraphs[0]);
   assert.ok(collect(render(), node =>
     node.type === 'Text' && node.props.style?.backgroundColor === '#6D4818' && childrenText(node) === paragraphs[0]).length);
 
   select(0, 0, paragraphs[0].length);
-  press('Bỏ tô');
+  await press('Bỏ tô');
   assert.equal(visibleMarkers().length, 2);
   assert.equal(saved.find(entry => entry.id === 'first').noteOnly, true);
   assert.equal(saved.find(entry => entry.id === 'first').notes[0].text, 'Ghi chú thứ nhất');
 
   select(0, 0, 2);
   press('Mở rộng vùng chọn tới hết đoạn sau');
-  press('Tô sáng');
+  await press('Tô sáng');
   assert.equal(visibleMarkers().length, 1);
   assert.ok(saved.some(entry => !entry.noteOnly && entry.selectedText.includes(paragraphs[0] + '\n' + paragraphs[1])));
 
   select(4, 0, paragraphs[4].length);
   press('Tùy chọn vùng tô sáng');
-  alertActions.find(action => action.text === 'Bỏ tô trong vùng chọn').onPress();
+  await alertActions.find(action => action.text === 'Bỏ tô trong vùng chọn').onPress();
+  render(); await tick();
   assert.equal(visibleMarkers().length, 1);
+  await t.test('Khách và thao tác cũ sau đổi tài khoản không thể tô sáng hay mở ghi chú', async () => {
+    const previous = JSON.stringify(saved), writes = storageWrites;
+    loggedIn = false; currentAccount = null;
+    select(0, 0, 2);
+    await press('Bỏ tô');
+    await press('Ghi chú');
+    assert.equal(loginPrompts, 2);
+    assert.equal(JSON.stringify(saved), previous);
+    assert.equal(storageWrites, writes);
+    loggedIn = true; currentAccount = 'bob';
+    await press('Bỏ tô');
+    assert.equal(loginPrompts, 3);
+    assert.equal(JSON.stringify(saved), previous);
+    assert.equal(storageWrites, writes);
+    loggedIn = true; currentAccount = 'alice';
+    render(); await tick(); render(); await tick();
+  });
+  await t.test('Ghi chú trống hoặc lưu lỗi giữ ô nhập mở, chỉ báo thành công sau khi ghi xong', async () => {
+    const before = JSON.stringify(saved);
+    select(0, 0, 2);
+    await press('Ghi chú');
+    const editor = () => collect(render(), node => node.type === 'TextInput'
+      && node.props.placeholder?.startsWith('Viết cảm nhận'))[0];
+    const modal = () => collect(render(), node => node.type === 'Modal' && node.props.visible)[0];
+    editor().props.onChangeText('   ');
+    await press('Lưu ghi chú');
+    assert.match(childrenText(modal()), /Vui lòng nhập nội dung/);
+    assert.equal(JSON.stringify(saved), before);
+    editor().props.onChangeText('Ghi chú thử lại');
+    saveBarrier = async () => { throw new Error('Storage full'); };
+    await press('Lưu ghi chú');
+    assert.match(childrenText(modal()), /Chưa lưu được ghi chú/);
+    assert.equal(editor().props.value, 'Ghi chú thử lại');
+    assert.equal(JSON.stringify(saved), before);
+    let release;
+    saveBarrier = () => new Promise(resolve => { release = resolve; });
+    const pending = press('Lưu ghi chú');
+    await tick();
+    assert.ok(modal());
+    assert.equal(JSON.stringify(saved), before);
+    assert.doesNotMatch(childrenText(render()), /Đã lưu ghi chú thành công/);
+    release();
+    await pending;
+    assert.equal(modal(), undefined);
+    assert.match(childrenText(render()), /Đã lưu ghi chú thành công/);
+    assert.ok(saved.flatMap(highlightIndex.getHighlightNotes).some(note => note.text === 'Ghi chú thử lại'));
+    saveBarrier = async () => {};
+  });
+  await t.test('Không ghi đè danh sách ghi chú cũ nếu không đọc được dữ liệu', async () => {
+    const before = JSON.stringify(saved);
+    props.document.version = 'damaged';
+    render(); await tick(); render();
+    select(0, 0, 2);
+    await press('Tô sáng');
+    await press('Ghi chú');
+    assert.match(childrenText(render()), /Chưa tải được ghi chú/);
+    assert.equal(JSON.stringify(saved), before);
+    delete props.document.version;
+    render(); await tick(); render();
+  });
   await t.test('Các cụm công cụ mới và thao tác đóng mục lục giữ nguyên trang', () => {
     press('Mở tùy chọn');
     assert.equal(collect(render(), node => node.props.accessibilityLabel === 'Tìm kiếm trong sách').length, 1);
@@ -490,4 +570,164 @@ test('Màu tô mặc định thích ứng với cả màu chữ tùy chỉnh sá
   }
   assert.equal(getReaderHighlightColors('#FFE600', true, '#F4D38A').color, '#F4D38A');
   assert.equal(getReaderHighlightColors('#99EEBB', true, '#1C1C1E').backgroundColor, '#99EEBB');
+});
+
+
+function trialReader({ source = 'preview', saved = null, currentPage = 1, percentage = 0 } = {}) {
+  const harness = renderHarness();
+  const decisions = [];
+  let owner = 'alice';
+  const document = {
+    id: 'book', version: source === 'preview' ? 'preview-v1' : 'rental-v1', source, format: 'PDF',
+    units: Array.from({ length: source === 'preview' ? 3 : 30 }, (_, i) => ({
+      sourcePage: i + 1, content: ['Actual content for page ' + (i + 1)],
+    })),
+    capabilities: { textTools: true },
+  };
+  const trialLogin = { current: {
+    account: 'alice', bookId: document.id, version: 'preview-v1', format: 'PDF', unitIndex: 2,
+    scrollY: 71, sourcePage: 3, previewPages: 3, finished: true,
+  } };
+  const { default: Loader } = catalog(harness, {
+    'react-native': { Alert: { alert: (_, __, actions) => decisions.push(actions) } },
+    './readerAccount': { getAuthenticatedReaderAccount: async () => owner },
+    './readerDocument': load('readerDocument.ts'),
+    './readerPositionStore': { readReaderPosition: async account => account === 'alice' ? saved : null },
+    './catalogContentService': { loadCatalogContent: async () => document, loadPreviewContent: async () => document },
+  });
+  const props = { trialLogin, book: { id: 'book', startFromBeginning: true }, source, isLoggedIn: true,
+    loginAccess: { currentPage, readingPercentage: percentage }, children: session => session };
+  const render = () => harness.render(() => Loader(props));
+  return { decisions, render, trialLogin, setOwner: account => { owner = account; }, close: harness.unmount };
+}
+
+test('reader login asks once, retains page and scroll only on explicit consent, and never reuses the guest snapshot', async () => {
+  for (const keep of [true, false]) {
+    const reader = trialReader();
+    reader.render(); await tick();
+    assert.equal(reader.decisions.length, 1);
+    const [restart, resume] = reader.decisions[0];
+    assert.equal(resume.text, 'Tiếp tục đọc');
+    assert.equal(restart.text, 'Đọc từ đầu');
+    (keep ? resume : restart).onPress(); await tick();
+    const {position} = reader.render();
+    assert.equal(position.unitIndex, keep ? 2 : 0);
+    assert.equal(position.scrollY, keep ? 71 : 0);
+    assert.equal(reader.trialLogin.current, null);
+    reader.close();
+  }
+});
+
+test('reader uses account progress before the guest page, with or without an active rental', async () => {
+  for (const [options, unit] of [
+    [{saved: {version:'preview-v1', unitIndex:1, scrollY:4}}, 1],
+    [{source:'rental', currentPage:25}, 24],
+    [{source:'rental', currentPage:1, percentage:1}, 0],
+    [{source:'rental', saved: {version:'rental-v1', unitIndex:11, scrollY:7}}, 11],
+  ]) {
+    const reader = trialReader(options);
+    reader.render(); await tick();
+    assert.equal(reader.decisions.length, 0);
+    assert.equal(reader.render().position.unitIndex, unit);
+    assert.equal(reader.trialLogin.current, null);
+    reader.close();
+  }
+});
+
+test('an unlocked PDF continues at the next original page, never at a split text unit', async () => {
+  const reader = trialReader({source:'rental'});
+  reader.render(); await tick();
+  reader.decisions[0][1].onPress(); await tick();
+  assert.equal(reader.render().position.unitIndex, 3);
+  reader.close();
+});
+
+test('changing accounts invalidates a pending choice before or after it is shown', async () => {
+  const stale = trialReader();
+  stale.render(); await tick();
+  stale.setOwner('bob');
+  stale.decisions[0][1].onPress(); await tick();
+  assert.equal(stale.render().position, undefined);
+  stale.close();
+  const other = trialReader();
+  other.setOwner('bob');
+  other.render(); await tick();
+  assert.equal(other.decisions.length, 0);
+  assert.equal(other.render().position.unitIndex, 0);
+  other.close();
+});
+
+test('anonymous reader positions cannot leak via an older shared device key', async () => {
+  const storage = new Map([['@halm_reader_position_v1:guest:preview:book', '{"unitIndex":2}']]);
+  const store = load('readerPositionStore.ts', {
+    './userStorage': {}, '@react-native-async-storage/async-storage': {__esModule:true, default:{
+      getItem:async key=>storage.get(key), setItem:async (key,val)=>storage.set(key,val),
+    }},
+  });
+  assert.equal(await store.readReaderPosition('guest', 'preview', 'book'), null);
+  await store.saveReaderPosition('guest', 'preview', 'book', {unitIndex:1});
+  assert.equal(storage.get('@halm_reader_position_v1:guest:preview:book'), '{"unitIndex":2}');
+  assert.equal(await store.readReaderPosition('USER:guest', 'preview', 'book'), null);
+});
+
+test('trial document must match the account, edition and book. EPUB resumes by content', () => {
+  const { trialLoginPosition } = load('readerDocument.ts');
+  const text = 'An identifiable passage of text';
+  const trial = { account:'alice', bookId:'b1', format:'EPUB', version:'v1', unitIndex:2, previewPages:3, scrollY:15, anchor:text };
+  const document = { id:'b1', format:'EPUB', source:'rental', version:'full-v1',
+    units:[{content:['intro']},{content:['chapter two ' + text]}] };
+  assert.equal(trialLoginPosition(document,'alice',trial).unitIndex, 1);
+  assert.equal(trialLoginPosition(document,'bob',trial), null);
+  assert.equal(trialLoginPosition({...document,id:'b2'},'alice',trial), null);
+  assert.equal(trialLoginPosition({...document,source:'preview'},'alice',trial), null);
+  assert.equal(trialLoginPosition(document,'alice',{...trial,unitIndex:3}), null);
+  assert.equal(trialLoginPosition(document,'alice',{...trial,anchor:'absent'}), null);
+});
+
+test('split PDF pages keep their original page number and a summary never advances the full book', () => {
+  const { trialLoginPosition, positionFromWebPage } = load('readerDocument.ts');
+  const document = { id:'b1', format:'PDF', source:'rental', version:'full-v1',
+    units:[1,2,2,3,3,4].map(sourcePage => ({sourcePage, content:['text']})) };
+  const trial = {account:'alice', bookId:'b1', format:'PDF', unitIndex:2, previewPages:3, sourcePage:3, finished:true};
+  assert.equal(trialLoginPosition(document,'alice',trial).unitIndex, 5);
+  assert.equal(trialLoginPosition(document,'alice',{...trial,finished:false}).unitIndex, 3);
+  assert.equal(positionFromWebPage(document,3).unitIndex, 3);
+  assert.equal(trialLoginPosition(document,'alice',{...trial,sourcePage:2,previewPages:2,unitIndex:1}), null);
+});
+
+test('a saved Web EPUB location resumes in its native chapter before considering a guest snapshot', () => {
+  const { positionFromWebPage } = load('readerDocument.ts');
+  const document = { format:'EPUB', source:'rental', version:'full-v1', units:[
+    {chapterId:1,content:['Intro']},
+    {chapterId:2,content:['A'.repeat(1300)]},
+    {chapterId:2,content:['B'.repeat(900)]},
+    {chapterId:3,content:['Ending']},
+  ] };
+  assert.deepEqual([1,2,3,4,5].map(page => positionFromWebPage(document,page).unitIndex), [0,1,1,2,3]);
+  assert.equal(positionFromWebPage(document,6), null);
+});
+
+test('Sách cá nhân chỉ mở file từ bản ghi thuộc tài khoản, không tin file do màn hình trước truyền vào', async () => {
+  const harness = renderHarness();
+  let parsed, released = 0, opened = 0;
+  const doc = { id:'uploaded_1', format:'PDF', version:'v1', units:[{content:['actual']}], capabilities:{textTools:true} };
+  const owned = { id:'uploaded_1', title:'Owned', fileUri:'file:///documents/owned.pdf', fileName:'owned.pdf' };
+  const { default: Loader } = catalog(harness, {
+    './personalLibrary': { readPersonalBooks: async account => account === 'alice' ? [owned] : [] },
+    './personalBookFile': { openPersonalBookFile: async book => { opened++; assert.equal(book, owned); return {uri:book.fileUri,release(){released++;}}; } },
+    './catalogContentService': { loadPersonalContent: async book => { parsed = book; return doc; } },
+    './readerPositionStore': { readReaderPosition: async () => null },
+    './readerDocument': { resolveReaderPosition: () => ({unitIndex:0,scrollY:0}) },
+  });
+  const props = {book:{id:'uploaded_1',title:'Forged',fileUri:'file:///other-account.pdf'}, source:'personal',isLoggedIn:true,children:session=>session};
+  harness.render(()=>Loader(props)); await tick();
+  const session=harness.render(()=>Loader(props));
+  assert.equal(parsed.fileUri,owned.fileUri);assert.equal(opened,1);assert.equal(released,1);assert.equal(session.account,'alice');
+  harness.unmount();
+  const deniedHarness=renderHarness();let attempts=0;
+  const {default: Denied}=catalog(deniedHarness, {
+    './catalogContentService': { loadPersonalContent: async()=>{attempts++;},UnsupportedReaderFormat:class extends Error {} },
+  });
+  deniedHarness.render(()=>Denied(props)); await tick();
+  assert.equal(deniedHarness.render(()=>Denied(props)).props.phase,'denied');assert.equal(attempts,0);deniedHarness.unmount();
 });

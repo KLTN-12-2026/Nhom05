@@ -2,7 +2,6 @@ import { useRealtime } from '@/hooks/useRealtime';
 import LegalModal from './LegalModal';
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from "react";
-import logo from "@/assets/images/logo.png";
 import { isTokenValid } from "@/services/authToken";
 import { openAuthModal } from "@/components/common/AuthModal";
 import { getSiteSettings, fetchSiteSettings } from "@/services/bannerService";
@@ -56,7 +55,7 @@ export default function UserFooter({ onOpenChatbot }) {
         <div className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-4 lg:gap-10">
           <section className="space-y-4">
             <a href="/" className="flex items-center gap-2.5">
-              <img src={logo} alt="Halm Book Logo" className="h-9 w-9 object-contain" />
+              <img src="/logo.png" alt="Halm Book Logo" className="h-9 w-9 object-contain" />
               <span className="text-2xl font-black tracking-tight text-[#8B4A3C] dark:text-[#EDE9DF]">HALM BOOK</span>
             </a>
             <p className="inline-flex items-center gap-1.5 rounded-full border border-[#D4AF37]/50 bg-[#D4AF37]/15 px-3 py-1 text-xs font-semibold text-[#8B4A3C] dark:border-[#E5A93C]/40 dark:bg-[#E5A93C]/10 dark:text-[#E5A93C]">

@@ -1,4 +1,5 @@
 import { useRealtime } from '@/hooks/useRealtime';
+import useProfileStats from '@/hooks/useProfileStats';
 import { inlinePageStyle1 } from './styles/HangTv.styles.js';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -146,6 +147,7 @@ function renderTierContent(type, summary) {
 const getCleanTierName = (tier, balance = 0, books = 0) => getTierInfo(tier, balance, books).name;
 
 export default function Tiers() {
+    const stats = useProfileStats();
     const [isDark, setIsDark] = useState(() => isDarkMode());
     const [stars, setStars] = useState([]);
     const [toast, setToast] = useState({ title: "Hạng Thành Viên", message: "Đã ghi nhận tương tác thành công." });
@@ -341,17 +343,17 @@ export default function Tiers() {
 
                                 <div className="grid grid-cols-3 gap-2 w-full text-center">
                                     <Link to="/canhan?tab=wallet" className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-gold transition-colors flex flex-col justify-center">
-                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-stone-900 dark:!text-[#EDE9DF]" style={{ color: isDark ? '#EDE9DF' : undefined }}>{potatoBalanceDisplay.toLocaleString()}</span>
+                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-stone-900 dark:!text-[#EDE9DF]" style={{ color: isDark ? '#EDE9DF' : undefined }}>{stats.potatoBalance.toLocaleString('vi-VN')}</span>
                                         <span className="font-metadata-spec text-[10px] text-stone-500 dark:!text-[#9CA3AF] mt-0.5 font-bold" style={{ color: isDark ? '#9CA3AF' : undefined }}>Khoai</span>
                                     </Link>
                                     <Link to="/tusachcn" className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-wine dark:hover:border-gold transition-colors flex flex-col justify-center">
                                         <span className="block font-metadata-spec text-base sm:text-lg font-black text-stone-900 dark:!text-[#EDE9DF]" style={{ color: isDark ? '#EDE9DF' : undefined }}>
-                                            {tierSummary?.booksReadCount ?? 0}
+                                            {stats.activeBooks}
                                         </span>
                                         <span className="font-metadata-spec text-[10px] text-stone-500 dark:!text-[#9CA3AF] mt-0.5 font-bold" style={{ color: isDark ? '#9CA3AF' : undefined }}>Tủ Sách</span>
                                     </Link>
                                     <Link to="/canhan?tab=vouchers" className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-gold transition-colors flex flex-col justify-center items-center">
-                                        <i className="ph-bold ph-ticket text-lg text-amber-500 dark:text-gold mb-0.5"></i>
+                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-amber-500 dark:text-gold">{stats.availableVouchers}</span>
                                         <span className="font-metadata-spec text-[10px] text-stone-500 dark:!text-[#9CA3AF] font-bold" style={{ color: isDark ? '#9CA3AF' : undefined }}>Voucher</span>
                                     </Link>
                                 </div>
@@ -377,7 +379,7 @@ export default function Tiers() {
                                         <i className="ph-bold ph-book-bookmark text-lg text-stone-400"></i>
                                         <span>Tủ Sách Cá Nhân</span>
                                     </div>
-                                    <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{tierSummary?.booksReadCount ?? 0} cuốn</span>
+                                    <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{stats.activeBooks} cuốn</span>
                                 </Link>
 
                                 {/* 3. Hạng Thành Viên (ACTIVE TRÊN TRANG NÀY) - BỎ PILL ĐỂ TRÁNH CHẬT CHỘI */}
@@ -412,7 +414,7 @@ export default function Tiers() {
                                         <i className="ph-bold ph-wallet text-lg text-stone-400"></i>
                                         <span>Ví Khoai Tây</span>
                                     </div>
-                                    <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{potatoBalanceDisplay.toLocaleString()} 🥔</span>
+                                    <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{stats.potatoBalance.toLocaleString('vi-VN')} 🥔</span>
                                 </Link>
 
                                 {/* 4.5. Kho Voucher Của Tôi */}

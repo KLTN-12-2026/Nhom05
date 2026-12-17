@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import {
   AUTH_ENDPOINTS,
-  AuthSession,
+  getSocialAuthErrorMessage,
   loginWithFacebookOAuth,
   loginWithGoogleOAuth,
   postToAuthBackend,
@@ -68,8 +68,6 @@ export default function Auth({ onLoginSuccess, onCancel }: AuthProps) {
   };
 
   useEffect(() => {
-    const redirectUri = AuthSession.makeRedirectUri({ useProxy: true });
-    console.warn('EXPO_AUTH_REDIRECT_URI:', redirectUri);
     return () => {
       if (transitionTimer.current) clearTimeout(transitionTimer.current);
     };
@@ -192,9 +190,9 @@ export default function Auth({ onLoginSuccess, onCancel }: AuthProps) {
         onLoginSuccess,
         result.session.user.fullName
       );
-    } catch {
+    } catch (error) {
       setSocialSubmitting(null);
-      Alert.alert('Thông báo', 'Đăng nhập thất bại, vui lòng thử lại');
+      Alert.alert('Thông báo', getSocialAuthErrorMessage(error));
     }
   };
 
@@ -224,9 +222,9 @@ export default function Auth({ onLoginSuccess, onCancel }: AuthProps) {
         onLoginSuccess,
         result.session.user.fullName
       );
-    } catch {
+    } catch (error) {
       setSocialSubmitting(null);
-      Alert.alert('Thông báo', 'Đăng nhập thất bại, vui lòng thử lại');
+      Alert.alert('Thông báo', getSocialAuthErrorMessage(error));
     }
   };
 

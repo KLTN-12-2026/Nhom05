@@ -1,14 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Text, TouchableOpacity, View } from 'react-native';
 import { ArrowLeft } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getBookPreviewChapters } from './bookContentService';
-import { loadCatalogContent, loadPersonalContent, UnsupportedReaderFormat } from './catalogContentService';
+import { loadCatalogContent, loadPersonalContent, loadPreviewContent, UnsupportedReaderFormat } from './catalogContentService';
 import type { BookData } from './navigation';
-import { createReaderDocument, resolveReaderPosition, type ReaderDocument, type ReaderPhase, type ReaderPosition, type ReaderSource } from './readerDocument';
+import { positionFromWebPage, resolveReaderPosition, trialLoginPosition, validReaderPosition, type ReaderDocument, type ReaderPhase,
+  type ReaderPosition, type ReaderSource, type TrialLoginPosition } from './readerDocument';
 import { readLegacyPersonalPosition, readReaderPosition } from './readerPositionStore';
+import { readPdfPosition } from './readerSync';
 import { useReadingMission } from './useMissionTracking';
-import { getCurrentUsername } from './userStorage';
+import { getAuthenticatedReaderAccount } from './readerAccount';
+import { readPersonalBooks } from './personalLibrary';
+import { openPersonalBookFile } from './personalBookFile';
 import { preloadReaderAppearance } from './readerAppearance';
 
 interface ReaderStatusProps {
@@ -68,8 +71,25 @@ type LoadState =
   | ({ phase: 'ready' | 'empty' } & ReaderSession)
   | { phase: 'denied' | 'error' | 'unsupported'; message: string };
 
-export default function ReaderDocumentLoader({ book, source, isLoggedIn, dark, onBack, onAccessDenied, children }: {
+function chooseTrialPosition(page: number, signal: AbortSignal) {
+  return new Promise<boolean>(resolve => {
+    const finish = (keep: boolean) => {
+      signal.removeEventListener('abort', cancel);
+      resolve(keep);
+    };
+    const cancel = () => finish(false);
+    signal.addEventListener('abort', cancel, { once: true });
+    Alert.alert('Tiếp tục đọc sách?', `Bạn đang đọc thử đến trang ${page}. Bạn muốn tiếp tục hay đọc lại từ đầu?`, [
+      { text: 'Đọc từ đầu', onPress: cancel },
+      { text: 'Tiếp tục đọc', onPress: () => finish(true) },
+    ], { cancelable: false });
+  });
+}
+
+export default function ReaderDocumentLoader({ book, source, isLoggedIn, dark, onBack, onAccessDenied, children, trialLogin, loginAccess }: {
   book: BookData;
+  trialLogin?: { current: TrialLoginPosition | null };
+  loginAccess?: { currentPage: number; readingPercentage: number };
   source: ReaderSource;
   isLoggedIn: boolean;
   dark: boolean;
@@ -77,6 +97,8 @@ export default function ReaderDocumentLoader({ book, source, isLoggedIn, dark, o
   onAccessDenied: () => void;
   children: (session: ReaderSession) => ReactNode;
 }) {
+  // Live access checks must not reset a mounted reader each time progress changes.
+  const [initialAccess] = useState(loginAccess);
   const [attempt, setAttempt] = useState(0);
   const [snapshot, setSnapshot] = useState<{ attempt: number; state: LoadState }>();
   const state = snapshot?.attempt === attempt ? snapshot.state : undefined;
@@ -88,24 +110,53 @@ export default function ReaderDocumentLoader({ book, source, isLoggedIn, dark, o
     const onProcessing = () => publish({ phase: 'processing' });
     const load = async () => {
       const appearanceReady = preloadReaderAppearance();
-      const account = isLoggedIn ? await getCurrentUsername() : 'guest';
+      const account = (isLoggedIn ? await getAuthenticatedReaderAccount() : null) || 'guest';
       if (signal.aborted) return;
       if (account === 'guest' && source !== 'preview') {
         publish({ phase: 'denied', message: 'Vui lòng đăng nhập để mở tài liệu bằng đúng tài khoản.' });
         return;
       }
+      const loadPersonal = async () => {
+        const owned = (await readPersonalBooks(account)).find(item => item.id === book.id);
+        if (!owned) throw Object.assign(new Error('Sách không thuộc tủ sách của tài khoản này.'), { status: 403 });
+        // Legacy uploads of the account named "guest" keep their original file keys.
+        const file = await openPersonalBookFile(owned, owned.ownerId || account);
+        try { return await loadPersonalContent({ ...owned, fileUri: file.uri }, signal, onProcessing); }
+        finally { file.release(); }
+      };
       const document = source === 'rental'
         ? await loadCatalogContent(book.id, book.title, book.author ?? '', signal, onProcessing)
         : source === 'personal'
-          ? await loadPersonalContent(book, signal, onProcessing)
-          : createReaderDocument(book.id, source, 'TEXT', getBookPreviewChapters(book.id), content => content);
+          ? await loadPersonal()
+          : await loadPreviewContent(book.id, book.title, book.author ?? '', signal, onProcessing);
       if (signal.aborted) return;
-      const saved = await readReaderPosition(account, source, book.id)
-        ?? (source === 'personal' && document.format !== 'EPUB' && document.units.length === book.chapters?.length
-          ? await readLegacyPersonalPosition(account, book, document.version) : null);
-      const position = resolveReaderPosition(document, saved, book);
+      const trial = trialLogin?.current;
+      const afterLogin = trial && trial.bookId === book.id && trial.account === account;
+      const hasServerProgress = source === 'rental' && initialAccess &&
+        (initialAccess.currentPage > 1 || initialAccess.readingPercentage > 0);
+      let saved = await readReaderPosition(account, source, book.id);
+      if (afterLogin && !validReaderPosition(document, saved)) saved = null;
+      if (!saved && source === 'rental') {
+        if (afterLogin && initialAccess) {
+          if (hasServerProgress) saved = positionFromWebPage(document, initialAccess.currentPage);
+        } else if (document.format === 'PDF') {
+          saved = await readPdfPosition(account, document, signal).catch(() => null);
+        }
+      }
+      if (!saved && source === 'personal' && document.format !== 'EPUB' && document.units.length === book.chapters?.length) {
+        saved = await readLegacyPersonalPosition(account, book, document.version);
+      }
       await appearanceReady;
-      publish({ phase: document.capabilities.textTools ? 'ready' : 'empty', document, account, position });
+      if (signal.aborted || (account !== 'guest' && await getAuthenticatedReaderAccount() !== account)) return;
+      const readable = document.capabilities.textTools || (source === 'preview' && !!document.units[0]?.scan);
+      if (afterLogin && readable && !saved && !hasServerProgress) {
+        const candidate = trialLoginPosition(document, account, trial);
+        if (candidate && !signal.aborted && await chooseTrialPosition(trial.unitIndex + 1, signal)) saved = candidate;
+      }
+      if (signal.aborted || (afterLogin && await getAuthenticatedReaderAccount() !== account)) return;
+      if (afterLogin && readable && trialLogin?.current === trial) trialLogin.current = null;
+      const position = resolveReaderPosition(document, saved, trialLogin ? {} : book);
+      publish({ phase: readable ? 'ready' : 'empty', document, account, position });
     };
     void load().catch((reason: unknown) => {
       const error = reason as { status?: number; response?: { status?: number }; message?: string };
@@ -115,7 +166,7 @@ export default function ReaderDocumentLoader({ book, source, isLoggedIn, dark, o
       publish({ phase, message: error?.message ?? 'Vui lòng thử lại.' });
     });
     return () => controller.abort();
-  }, [book, source, isLoggedIn, attempt]);
+  }, [book, source, isLoggedIn, attempt, trialLogin, initialAccess]);
 
   useReadingMission(book.id, source === 'rental' && state?.phase === 'ready');
 

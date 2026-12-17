@@ -1,3 +1,7 @@
+import { useReaderAccount } from './useReaderAccount';
+import { getAuthenticatedReaderAccount } from './readerAccount';
+import { readPersonalBooks, savePersonalBooks, rememberPersonalBook, removeShelfBooks } from './personalLibrary';
+import { persistPersonalBookFile } from './personalBookFile';
 import { CosmicBackground } from './CosmicBackground';
 import { getLibraryTheme, type LibraryTheme } from './libraryTheme';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,13 +21,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppNavigation, useAutoHideFooter } from './navigation';
-import { addToReadingList } from './readingHistory';
 import {
   getUserItem,
   setUserItem,
-  KEY_UPLOADED_BOOKS,
   KEY_FREE_UPLOADS,
-  KEY_CURRENT_READING,
   KEY_USER_TIER,
   KEY_POTATO_BALANCE,
 } from './userStorage';
@@ -72,7 +73,6 @@ const normalizeTierName = (name?: string): string => {
 // [GIẢI THÍCH CODE]: Tái xuất định dạng dữ liệu cho sách đã được upload
 export type { UploadedBook };
 
-const STORAGE_KEY = KEY_UPLOADED_BOOKS;
 
 // [GIẢI THÍCH CODE]: Tính toán chỉ số HalmBook tiếp theo (HalmBook1, HalmBook2, HalmBook3...)
 const getNextHalmNumber = (list: UploadedBook[]): number => {
@@ -107,6 +107,12 @@ const getPlaceholderColors = (title: string) => {
 };
 
 export default function UploadFile() {
+  const { isLoggedIn } = useAppNavigation();
+  const account = useReaderAccount(isLoggedIn);
+  return <OwnedUploadFile key={account || 'guest'} account={account} />;
+}
+
+function OwnedUploadFile({ account }: { account: string | null }) {
   const { navigate, isDarkMode, lang } = useAppNavigation();
   const colors = getLibraryTheme(isDarkMode);
   const themeStyles = useMemo(() => createStyles(colors), [colors]);
@@ -157,7 +163,7 @@ export default function UploadFile() {
     const loadSavedBooksAndTier = async () => {
       try {
         const [savedBooks, savedTier, savedPotato, savedUsed] = await Promise.all([
-          getUserItem(STORAGE_KEY),
+          readPersonalBooks(account),
           getUserItem(TIER_STORAGE_KEY),
           getUserItem(POTATO_STORAGE_KEY),
           getUserItem(FREE_UPLOADS_USED_KEY),
@@ -170,7 +176,7 @@ export default function UploadFile() {
         if (savedUsed) setUsedFreeUploads(Number(savedUsed) || 0);
 
         if (savedBooks) {
-          const parsed = JSON.parse(savedBooks);
+          const parsed = savedBooks;
           if (Array.isArray(parsed)) {
             // Lọc bỏ các sách mẫu cũ (Kiếm Đạo Độc Tôn, Tài Liệu Lịch Sử, mock-1, mock-2)
             const cleanList = parsed.filter(
@@ -181,7 +187,7 @@ export default function UploadFile() {
                 !b.title.includes('Tài Liệu Lịch Sử')
             );
             setUploadedBooks(cleanList);
-            await setUserItem(STORAGE_KEY, JSON.stringify(cleanList));
+
           }
         } else {
           setUploadedBooks([]);
@@ -221,10 +227,14 @@ export default function UploadFile() {
       }
     };
     loadSavedBooksAndTier();
-  }, []);
+  }, [account]);
 
   // [GIẢI THÍCH CODE]: 1. Mở trình chọn tệp trên thiết bị - HỖ TRỢ CẢ PDF (.pdf) VÀ EPUB (.epub)
   const handlePickDocument = async () => {
+    if (!account || await getAuthenticatedReaderAccount() !== account) {
+      Alert.alert('Cần đăng nhập', 'Vui lòng đăng nhập để tải sách cá nhân.');
+      return;
+    }
     if (isPicking) return;
 
     // Kiểm tra nếu hết lượt free và không đủ 50 khoai
@@ -381,6 +391,10 @@ export default function UploadFile() {
   // [GIẢI THÍCH CODE]: Thực hiện bóc tách tài liệu, đồng bộ API Backend Cloudinary, lưu sách và cập nhật số dư Khoai
   const executeUploadProcess = async (isDeductPotato: boolean) => {
     if (!selectedFile) return;
+    if (!account || await getAuthenticatedReaderAccount() !== account) {
+      Alert.alert('Cần đăng nhập', 'Vui lòng đăng nhập để tải sách cá nhân.');
+      return;
+    }
 
     try {
       setIsUploading(true);
@@ -409,6 +423,7 @@ export default function UploadFile() {
 
       const newBook: UploadedBook = {
         id: `uploaded_${Date.now()}`,
+        ownerId: account,
         title: finalTitle,
         author: finalAuthor,
         category: selectedCategory?.category_name || 'Tài liệu cá nhân',
@@ -427,11 +442,11 @@ export default function UploadFile() {
         isPersonal: true,
       };
 
-      const currentStored = await getUserItem(STORAGE_KEY);
-      const currentList: UploadedBook[] = currentStored ? JSON.parse(currentStored) : [];
-      const updatedList = [newBook, ...currentList.filter((b) => b.id !== newBook.id)];
+      Object.assign(newBook, await persistPersonalBookFile(account, newBook, selectedFile.uri));
+      const currentList = await readPersonalBooks(account);
+      const updatedList = [newBook, ...currentList.filter(b => b.id !== newBook.id)];
+      await savePersonalBooks(account, updatedList);
       setUploadedBooks(updatedList);
-      await setUserItem(STORAGE_KEY, JSON.stringify(updatedList));
 
       // [GIẢI THÍCH CODE]: Trừ Khoai hoặc tính lượt tải free đã dùng
       let successMsg = '';
@@ -499,11 +514,14 @@ export default function UploadFile() {
   };
 
   // [GIẢI THÍCH CODE]: 4. Chuyển sang màn hình đọc sách ngay lập tức với nội dung tệp PDF
-  const handleReadBook = (book: UploadedBook) => {
-    const bookToRead = { ...book, isPersonal: true };
-    void setUserItem(KEY_CURRENT_READING, JSON.stringify(bookToRead)).catch(() => {});
-    void addToReadingList(bookToRead);
-    navigate('reader', bookToRead);
+  const handleReadBook = async (book: UploadedBook) => {
+    if (!account) return;
+    try {
+      const owned = await rememberPersonalBook(account, book);
+      navigate('reader', { ...owned, isPersonal: true });
+    } catch {
+      Alert.alert('Chưa mở được sách', 'Vui lòng mở lại tủ sách bằng đúng tài khoản.');
+    }
   };
 
   // [GIẢI THÍCH CODE]: Xóa một cuốn sách khỏi danh sách đã tải lên
@@ -519,9 +537,12 @@ export default function UploadFile() {
           text: lang === 'en' ? 'Delete' : 'Xóa',
           style: 'destructive',
           onPress: async () => {
-            const filtered = uploadedBooks.filter((b) => b.id !== id);
-            setUploadedBooks(filtered);
-            await setUserItem(STORAGE_KEY, JSON.stringify(filtered));
+            try {
+              await removeShelfBooks(account, [id], true);
+              setUploadedBooks(list => list.filter(book => book.id !== id));
+            } catch {
+              Alert.alert('Chưa xóa được sách', 'Vui lòng mở lại tủ sách và thử lại.');
+            }
           },
         },
       ]

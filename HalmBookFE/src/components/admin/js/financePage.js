@@ -10,80 +10,12 @@ let finCharts = [];
 let currentPeriodConfigs = null;
 let financeLoadError = null;
 
-// Cấu hình dự phòng nếu mạng gián đoạn
-const FINANCE_PERIOD_CONFIG_FALLBACK = {
-    '1d': {
-        sub1: 'Đơn vị: Triệu VNĐ (Hôm nay)',
-        sub2: 'Đơn vị: Tỷ lệ phần trăm (%) - Hôm nay',
-        sub3: 'Đơn vị: Lượt nạp (Hôm nay)',
-        chart1: {
-            labels: ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00', '23:59'],
-            data: [0, 0, 0, 0, 0, 0, 0]
-        },
-        chart2: {
-            labels: ['Ví MoMo', 'Ví ZaloPay', 'Chuyển khoản Ngân hàng'],
-            data: [0, 0, 0]
-        },
-        chart3: {
-            labels: ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00', '23:59'],
-            data: [0, 0, 0, 0, 0, 0, 0]
-        }
-    },
-    '7d': {
-        sub1: 'Đơn vị: Triệu VNĐ (7 ngày gần nhất)',
-        sub2: 'Đơn vị: Tỷ lệ phần trăm (%) - MoMo, ZaloPay, VietQR',
-        sub3: 'Đơn vị: Lượt giao dịch (7 ngày gần nhất)',
-        chart1: {
-            labels: ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ Nhật'],
-            data: [0, 0, 0, 0, 0, 0, 0]
-        },
-        chart2: {
-            labels: ['Ví MoMo', 'Ví ZaloPay', 'Chuyển khoản Ngân hàng'],
-            data: [45, 30, 25]
-        },
-        chart3: {
-            labels: ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ Nhật'],
-            data: [0, 0, 0, 0, 0, 0, 0]
-        }
-    },
-    '30d': {
-        sub1: 'Đơn vị: Triệu VNĐ (30 ngày gần nhất)',
-        sub2: 'Đơn vị: Tỷ lệ phần trăm (%) - 30 ngày',
-        sub3: 'Đơn vị: Lượt giao dịch (30 ngày gần nhất)',
-        chart1: {
-            labels: ['Tuần 1', 'Tuần 2', 'Tuần 3', 'Tuần 4'],
-            data: [0, 0, 0, 0]
-        },
-        chart2: {
-            labels: ['Ví MoMo', 'Ví ZaloPay', 'Chuyển khoản Ngân hàng'],
-            data: [40, 35, 25]
-        },
-        chart3: {
-            labels: ['Tuần 1', 'Tuần 2', 'Tuần 3', 'Tuần 4'],
-            data: [0, 0, 0, 0]
-        }
-    },
-    'all': {
-        sub1: 'Đơn vị: Triệu VNĐ (Toàn bộ thời gian)',
-        sub2: 'Đơn vị: Tỷ lệ phần trăm (%) - Toàn bộ',
-        sub3: 'Đơn vị: Lượt giao dịch (Toàn bộ thời gian)',
-        chart1: {
-            labels: ['Tháng 6', 'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11'],
-            data: [0, 0, 0, 0, 0, 0]
-        },
-        chart2: {
-            labels: ['Ví MoMo', 'Ví ZaloPay', 'Chuyển khoản Ngân hàng'],
-            data: [38, 32, 30]
-        },
-        chart3: {
-            labels: ['Tháng 6', 'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11'],
-            data: [0, 0, 0, 0, 0, 0]
-        }
-    }
-};
+let financeRequest = 0;
+let financeLoading = false;
+let financeDisposed = false;
 
 function getPeriodDisplayText(period) {
-    const today = new Date();
+    const today = new Date(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }) + 'T12:00:00');
     const formatDate = (d) => {
         const dd = String(d.getDate()).padStart(2, '0');
         const mm = String(d.getMonth() + 1).padStart(2, '0');
@@ -113,9 +45,9 @@ document.addEventListener('DOMContentLoaded', function () {
     if (displayEl) {
         displayEl.innerText = getPeriodDisplayText(currentTimeFilter);
     }
-});
+}, { once: true });
 
-function setTimeFilter(period, btn) {
+async function setTimeFilter(period, btn) {
     currentTimeFilter = period;
 
     const buttons = document.querySelectorAll('.time-filter');
@@ -133,8 +65,7 @@ function setTimeFilter(period, btn) {
         displayEl.innerText = getPeriodDisplayText(period);
     }
 
-    // Tải lại dữ liệu thật tương ứng với kỳ lọc mới
-    loadFinanceData();
+    if (!await loadFinanceData()) return;
 
     const periodLabels = {
         '1d': 'Hôm nay (1 ngày)',
@@ -147,51 +78,56 @@ function setTimeFilter(period, btn) {
     }
 }
 
-async function loadFinanceData(silent = false) {
-    financeLoadError = null;
-    try {
-        if (window.AdminFinanceAPI) {
-            // 1. Tải Summary & Chart configurations từ Backend API thật
-            if (typeof window.AdminFinanceAPI.getSummary === 'function') {
-                const sumRes = await window.AdminFinanceAPI.getSummary(currentTimeFilter);
-                if (sumRes) {
-                    currentPeriodConfigs = sumRes.periodConfigs || null;
-                    renderFinanceSummaryCards(sumRes);
-                }
-            }
+function clearFinanceSummary() {
+    for (const id of ['statApprovedRevenue', 'statApprovedCount', 'statPendingRevenue',
+        'statPendingTxCount', 'statTotalPotatoes', 'statTotalTxsCount']) {
+        const el = document.getElementById(id);
+        if (el) el.innerText = '—';
+    }
+}
 
-            // 2. Tải danh sách Giao dịch chi tiết từ Backend API thật
-            if (typeof window.AdminFinanceAPI.getTransactions === 'function') {
-                // Tải riêng toàn bộ giao dịch chờ duyệt để chúng không bị ẩn bởi kỳ lọc 7/30 ngày.
-                const [periodRes, pendingRes] = await Promise.all([
-                    window.AdminFinanceAPI.getTransactions({ period: currentTimeFilter }),
-                    window.AdminFinanceAPI.getTransactions({ period: 'all', status: 'pending' })
-                ]);
-                const toList = (payload) => {
-                    if (Array.isArray(payload)) return payload;
-                    if (Array.isArray(payload?.transactions)) return payload.transactions;
-                    if (Array.isArray(payload?.data)) return payload.data;
-                    return [];
-                };
-                const periodTxs = toList(periodRes);
-                const pendingTxs = toList(pendingRes);
-                const pendingIds = new Set(pendingTxs.map(tx => String(tx.id)));
-                allTxs = [
-                    ...pendingTxs,
-                    ...periodTxs.filter(tx => !pendingIds.has(String(tx.id)))
-                ];
-            }
-        } else if (window.DB) {
-            allTxs = window.DB.getTransactions();
-        }
-    } catch (err) {
-        console.error('Không thể tải dữ liệu giao dịch tài chính từ máy chủ:', err);
-        financeLoadError = 'Không tải được giao dịch từ máy chủ. Hãy kiểm tra kết nối và thử tải lại trang.';
+function financeRows(payload) {
+    const rows = Array.isArray(payload) ? payload : payload?.transactions ?? payload?.data;
+    if (!Array.isArray(rows)) throw new Error('Thiếu dữ liệu giao dịch.');
+    return rows;
+}
+
+async function loadFinanceData(silent = false) {
+    if (financeDisposed) return false;
+    const request = ++financeRequest;
+    const period = currentTimeFilter;
+    const api = window.AdminFinanceAPI;
+    financeLoadError = null;
+    if (!silent) {
+        financeLoading = true;
+        currentPeriodConfigs = null;
         allTxs = [];
+        clearFinanceSummary();
+        initFinanceCharts(period);
+        filterTransactions();
     }
 
-    initFinanceCharts(currentTimeFilter);
+    // The BE keeps pending requests visible outside the selected reporting period.
+    const [summary, transactions] = await Promise.allSettled([
+        Promise.resolve().then(() => api.getSummary(period)),
+        Promise.resolve().then(() => api.getTransactions({ period })).then(financeRows),
+    ]);
+    if (request !== financeRequest || financeDisposed) return false;
+    financeLoading = false;
+
+    const data = summary.value;
+    const validSummary = ['approvedRevenue', 'approvedCount', 'pendingRevenue',
+        'pendingCount', 'totalPotatoes', 'totalTxsCount'].every(key => Number.isFinite(data?.[key]));
+    if (validSummary) renderFinanceSummaryCards(data);
+    currentPeriodConfigs = data?.periodConfigs ?? null;
+    if (transactions.status === 'fulfilled') {
+        allTxs = transactions.value;
+    } else {
+        financeLoadError = 'Không tải được giao dịch từ máy chủ. Hãy kiểm tra kết nối và thử tải lại trang.';
+    }
+    const chartsReady = initFinanceCharts(period);
     filterTransactions(silent);
+    return validSummary && chartsReady && !financeLoadError;
 }
 
 function renderFinanceSummaryCards(sumRes) {
@@ -213,7 +149,7 @@ function renderFinanceSummaryCards(sumRes) {
     if (elPotatoes) elPotatoes.innerText = `${Number(sumRes.totalPotatoes || 0).toLocaleString('vi-VN')} 🥔`;
 
     const elTotalCount = document.getElementById('statTotalTxsCount');
-    if (elTotalCount) elTotalCount.innerText = `${sumRes.totalTxsCount || allTxs.length} lượt giao dịch`;
+    if (elTotalCount) elTotalCount.innerText = `${sumRes.totalTxsCount ?? 0} lượt giao dịch`;
 }
 
 function initFinanceCharts(period = currentTimeFilter) {
@@ -228,28 +164,27 @@ function initFinanceCharts(period = currentTimeFilter) {
     const tooltipBg = isDark ? '#0f172a' : '#1e293b';
     const tooltipBorder = isDark ? '#334155' : '#475569';
 
-    if (typeof Chart === 'undefined') return;
+    const cfg = currentPeriodConfigs?.[period];
+    const available = [1, 2, 3].map(index => {
+        const chart = cfg?.['chart' + index];
+        const valid = typeof Chart !== 'undefined' && Array.isArray(chart?.labels) &&
+            Array.isArray(chart.data) && chart.labels.length === chart.data.length &&
+            chart.data.every(value => Number.isFinite(value) && value >= 0);
+        const sub = document.getElementById('subFinChart' + index);
+        if (sub) sub.innerText = valid ? (cfg['sub' + index] || '') :
+            (financeLoading ? 'Đang tải dữ liệu…' : 'Không tải được dữ liệu biểu đồ.');
+        return valid;
+    });
+    if (!available.some(Boolean)) return false;
 
     Chart.defaults.font.family = "'Inter', sans-serif";
     Chart.defaults.color = textColor;
-
-    // Lấy config thật từ Backend hoặc Fallback
-    const periodDataMap = currentPeriodConfigs || FINANCE_PERIOD_CONFIG_FALLBACK;
-    const cfg = periodDataMap[period] || periodDataMap['7d'] || FINANCE_PERIOD_CONFIG_FALLBACK['7d'];
-
-    // Cập nhật Subtitles
-    const sub1 = document.getElementById('subFinChart1');
-    if (sub1 && cfg.sub1) sub1.innerText = cfg.sub1;
-    const sub2 = document.getElementById('subFinChart2');
-    if (sub2 && cfg.sub2) sub2.innerText = cfg.sub2;
-    const sub3 = document.getElementById('subFinChart3');
-    if (sub3 && cfg.sub3) sub3.innerText = cfg.sub3;
 
     // ==========================================
     // Biểu đồ 1: Doanh Thu Nạp Tiền & Điểm Khoai (Line Chart)
     // ==========================================
     const ctx1 = document.getElementById('finChart1');
-    if (ctx1) {
+    if (ctx1 && available[0]) {
         const c1 = new Chart(ctx1.getContext('2d'), {
             type: 'line',
             data: {
@@ -316,9 +251,10 @@ function initFinanceCharts(period = currentTimeFilter) {
     // Biểu đồ 2: Tỉ Lệ Phương Thức Thanh Toán (Doughnut Chart)
     // ==========================================
     const ctx2 = document.getElementById('finChart2');
-    if (ctx2) {
-        const methodLabels = cfg.chart2?.labels || ['Ví MoMo', 'Ví ZaloPay', 'Chuyển khoản Ngân hàng'];
-        const methodData = cfg.chart2?.data || [0, 0, 0];
+    if (ctx2 && available[1]) {
+        const methodLabels = cfg.chart2.labels;
+        const methodData = cfg.chart2.data;
+        const formatMethodPercent = value => `${Number(value).toFixed(2)}%`;
         const methodColors = ['#ec4899', '#0ea5e9', '#3b82f6']; // MoMo (hồng tím), ZaloPay (xanh da trời), VietQR/Bank (xanh dương)
 
         const c2 = new Chart(ctx2.getContext('2d'), {
@@ -353,7 +289,7 @@ function initFinanceCharts(period = currentTimeFilter) {
                                     return data.labels.map((label, i) => {
                                         const val = data.datasets[0].data[i] || 0;
                                         return {
-                                            text: `${label}: ${val}%`,
+                                            text: `${label}: ${formatMethodPercent(val)}`,
                                             fillStyle: data.datasets[0].backgroundColor[i],
                                             strokeStyle: data.datasets[0].backgroundColor[i],
                                             lineWidth: 0,
@@ -376,7 +312,7 @@ function initFinanceCharts(period = currentTimeFilter) {
                         cornerRadius: 8,
                         callbacks: {
                             label: function (context) {
-                                return ` ${context.label}: ${context.parsed}% tổng giao dịch`;
+                                return ` ${context.label}: ${formatMethodPercent(context.parsed)} tổng giao dịch`;
                             },
                         },
                     },
@@ -390,7 +326,7 @@ function initFinanceCharts(period = currentTimeFilter) {
     // Biểu đồ 3: Số Lượt Giao Dịch Nạp Khoai (Bar Chart)
     // ==========================================
     const ctx3 = document.getElementById('finChart3');
-    if (ctx3) {
+    if (ctx3 && available[2]) {
         const c3 = new Chart(ctx3.getContext('2d'), {
             type: 'bar',
             data: {
@@ -447,15 +383,21 @@ function initFinanceCharts(period = currentTimeFilter) {
         });
         finCharts.push(c3);
     }
+    return available.every(Boolean);
 }
 
-// Tự động re-render biểu đồ khi bật/tắt Dark Mode
+// Repaint using only the current request when the theme changes.
+let themeObserver;
 if (typeof MutationObserver !== 'undefined') {
-    const themeObserver = new MutationObserver(() => {
-        initFinanceCharts(currentTimeFilter);
-    });
+    themeObserver = new MutationObserver(() => initFinanceCharts(currentTimeFilter));
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 }
+window.disposeFinancePage = () => {
+    financeDisposed = true;
+    themeObserver?.disconnect();
+    finCharts.forEach(chart => chart.destroy());
+    finCharts = [];
+};
 
 const FINANCE_PAGE_SIZE = 6;
 let currentFinancePage = 1;
@@ -478,6 +420,10 @@ function renderTransactionsTable(txs) {
 
     renderFinancePagination(totalItems, currentFinancePage, totalPages, startIndex, endIndex);
 
+    if (financeLoading) {
+        tbody.innerHTML = '<tr><td colspan="9" class="py-12 text-center text-slate-400">Đang tải dữ liệu…</td></tr>';
+        return;
+    }
     if (financeLoadError) {
         tbody.innerHTML = `<tr><td colspan="9" class="py-12 text-center text-rose-500 font-bold">${financeLoadError}</td></tr>`;
         return;

@@ -35,7 +35,15 @@ class AppCoverageMysqlTests {
             Customer user = new Customer(); user.setCustomer_id("C");
             when(catalog.forBook(book)).thenReturn(new CoverageCatalog.Basis("v1",10000));
             var service = new AppCoverageService(jdbc,catalog);
+            new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new org.springframework.core.io.ClassPathResource("reading-progress-schema.sql")).execute(ds);
+            var contents=mock(BookContentStore.class);
+            when(contents.version(book)).thenReturn("v1");
+            when(contents.isEpub(book)).thenReturn(true);
+            var shared=new ReadingProgressService(jdbc,contents,service);
             var tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
+            assertFalse(tx.execute(s -> shared.saveWeb(user,book,"v1",1,49.99)).canEvaluate());
+            assertThrows(ResponseStatusException.class, () -> shared.requireReview(user,book));
             assertFalse(service.eligibility(user,book).canEvaluate());
             var start = new CountDownLatch(1);
             try (var pool = Executors.newFixedThreadPool(3)) {
@@ -50,6 +58,13 @@ class AppCoverageMysqlTests {
                 for (var future : futures) future.get(15, TimeUnit.SECONDS);
             }
             assertEquals(5000,service.eligibility(user,book).confirmed());
+            assertEquals(50.0,shared.status(user,book).readingPercentage());
+            assertTrue(shared.status(user,book).canEvaluate());
+            shared.requireReview(user,book);
+            assertEquals(60.0,tx.execute(s -> shared.saveWeb(user,book,"v1",4,60.0)).readingPercentage());
+            assertEquals(60.0,tx.execute(s -> shared.saveWeb(user,book,"v1",1,10.0)).readingPercentage());
+            Customer other=new Customer(); other.setCustomer_id("OTHER");
+            assertEquals(0.0,shared.status(other,book).readingPercentage());
             var all = new AppCoverageService.Batch("v1",1,List.of(List.of(0,10000)));
             for (int i=0;i<2;i++) assertEquals(10000,tx.execute(s -> service.sync(user,book,all)).confirmed());
             assertEquals(3,jdbc.queryForObject("SELECT current_page FROM access_record",Integer.class));
@@ -60,7 +75,11 @@ class AppCoverageMysqlTests {
             Customer unknown = new Customer(); unknown.setCustomer_id("autre");
             assertThrows(ResponseStatusException.class, () -> tx.execute(s -> service.sync(unknown,book,all)));
             when(catalog.forBook(book)).thenReturn(new CoverageCatalog.Basis("v2",10000));
+            when(contents.version(book)).thenReturn("v2");
             assertEquals(0,service.eligibility(user,book).confirmed());
+            assertEquals(0.0,shared.status(user,book).readingPercentage());
+            assertFalse(shared.status(user,book).canEvaluate());
+            assertThrows(ResponseStatusException.class, () -> tx.execute(s -> shared.saveWeb(user,book,"v1",9,100.0)));
             jdbc.execute("RENAME TABLE app_reading_coverage TO app_reading_coverage_20261209_backup");
             assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM app_reading_coverage_20261209_backup",Integer.class));
         } finally { admin.execute("DROP DATABASE " + schema); }

@@ -1,5 +1,7 @@
 package com.example.demochatbot.controller;
 
+import com.example.demochatbot.service.data.UploadStorage;
+
 import com.example.demochatbot.dto.BookGiftDto;
 import com.example.demochatbot.dto.CloudinaryResultDto;
 import com.example.demochatbot.dto.CustomerMusicDto;
@@ -34,6 +36,8 @@ import java.util.*;
 @RequestMapping("/api/home")
 @RequiredArgsConstructor
 public class UserFeaturesController {
+    @org.springframework.beans.factory.annotation.Autowired
+    private UploadStorage uploads = UploadStorage.local();
 
     private final CustomerService customerService;
     private final OrderService orderService;
@@ -53,6 +57,9 @@ public class UserFeaturesController {
 
     @org.springframework.beans.factory.annotation.Autowired
     private com.example.demochatbot.service.mission.MissionService missions;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.example.demochatbot.service.evaluate.ReadingProgressService readingProgress;
 
     // Helper: Lấy customer đăng nhập hiện tại
     private Customer getAuthenticatedCustomer() {
@@ -83,6 +90,20 @@ public class UserFeaturesController {
     // =========================================================================
     // 1. TIẾN ĐỘ ĐỌC SÁCH (READING PROGRESS & AUTO-RESUME)
     // =========================================================================
+
+    @GetMapping("/customer/sidebar")
+    @Transactional(readOnly = true)
+    public ResponseEntity<?> getProfileStats() {
+        Customer customer = getAuthenticatedCustomer();
+        if (customer == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        long vouchers = customerVoucherRepository.findByCustomerId(customer.getCustomer_id()).stream()
+                .map(CustomerVoucherDto::fromEntity)
+                .filter(voucher -> "AVAILABLE".equals(voucher.getStatus())).count();
+        return ResponseEntity.ok().header("Cache-Control", "private, no-store").body(Map.of(
+                "potatoBalance", Objects.requireNonNullElse(customer.getPotatoBalance(), 0),
+                "activeBooks", accessRecordRepository.countReadableTitles(customer, LocalDateTime.now()),
+                "availableVouchers", vouchers));
+    }
 
     /**
      * API kiểm tra chi tiết quyền đọc và lấy lại trang đọc dở (Auto-Resume)
@@ -140,13 +161,14 @@ public class UserFeaturesController {
         }
 
         boolean hasAccess = !isExpired && "ACTIVE".equalsIgnoreCase(ar.getStatus());
-        double resolvedPct = com.example.demochatbot.service.evaluate.EvaluateServiceImpl.resolveReadingPercentage(ar.getBook(), ar);
+        var sharedProgress = readingProgress.status(customer, ar.getBook());
+        double resolvedPct = sharedProgress.readingPercentage();
 
         return ResponseEntity.ok().header("Cache-Control", "private, no-store").body(Map.of(
                 "hasAccess", hasAccess,
-                "currentPage", ar.getCurrentPage() != null && ar.getCurrentPage() > 0 ? ar.getCurrentPage() : 1,
+                "currentPage", readingProgress.currentPage(customer, ar.getBook()),
                 "readingPercentage", resolvedPct,
-                "canEvaluate", resolvedPct >= 50.0,
+                "canEvaluate", sharedProgress.canEvaluate(),
                 "requiredPercentage", 50.0,
                 "remainingDays", remainingDays,
                 "status", ar.getStatus() != null ? ar.getStatus() : "ACTIVE",
@@ -188,20 +210,9 @@ public class UserFeaturesController {
                     .body(Map.of("message", "Quyền đọc sách đã hết hạn hoặc đã bị thu hồi!"));
         }
 
+        var shared = readingProgress.saveWebPages(customer, ar.getBook(), request.getContentVersion(), request.getCurrentPage(), request.getTotalPages());
         ar.setCurrentPage(request.getCurrentPage());
-
-        if (request.getReadingPercentage() != null) {
-            ar.setReadingPercentage(Math.min(100.0, Math.max(0.0, request.getReadingPercentage())));
-        } else {
-            Integer totalPages = request.getTotalPages();
-            if ((totalPages == null || totalPages <= 0) && ar.getBook() != null) {
-                totalPages = ar.getBook().getTotalPages();
-            }
-            if (totalPages != null && totalPages > 0) {
-                double calcPercent = ((double) request.getCurrentPage() / totalPages) * 100.0;
-                ar.setReadingPercentage(Math.min(100.0, Math.max(0.0, Math.round(calcPercent * 10.0) / 10.0)));
-            }
-        }
+        ar.setReadingPercentage(shared.readingPercentage());
 
         ar.setLastReadAt(LocalDateTime.now());
         accessRecordRepository.save(ar);
@@ -209,7 +220,9 @@ public class UserFeaturesController {
         return ResponseEntity.ok(Map.of(
                 "message", "Đã cập nhật tiến độ đọc!",
                 "currentPage", ar.getCurrentPage(),
-                "readingPercentage", ar.getReadingPercentage()
+                "readingPercentage", shared.readingPercentage(),
+                "contentVersion", shared.contentVersion(),
+                "canEvaluate", shared.canEvaluate()
         ));
     }
 
@@ -536,7 +549,7 @@ public class UserFeaturesController {
 
         try {
             // Lưu vào thư mục uploads/audio/
-            Path uploadDirPath = Paths.get("uploads", "audio").toAbsolutePath().normalize();
+            Path uploadDirPath = uploads.resolve("audio");
             if (!Files.exists(uploadDirPath)) {
                 Files.createDirectories(uploadDirPath);
             }
@@ -545,21 +558,23 @@ public class UserFeaturesController {
             Path targetPath = uploadDirPath.resolve(safeFileName);
             Files.copy(file.getInputStream(), targetPath, StandardCopyOption.REPLACE_EXISTING);
 
-            // Đồng bộ sang cả thư mục uploads lân cận nếu ứng dụng chạy từ thư mục con hoặc thư mục gốc
-            try {
-                Path altPath1 = Paths.get("HalmBookBE", "uploads", "audio").resolve(safeFileName).toAbsolutePath().normalize();
-                if (!altPath1.equals(targetPath)) {
-                    Files.createDirectories(altPath1.getParent());
-                    Files.copy(targetPath, altPath1, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } catch (Exception ignored) {}
-            try {
-                Path altPath2 = Paths.get("..", "uploads", "audio").resolve(safeFileName).toAbsolutePath().normalize();
-                if (!altPath2.equals(targetPath)) {
-                    Files.createDirectories(altPath2.getParent());
-                    Files.copy(targetPath, altPath2, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } catch (Exception ignored) {}
+            if (!uploads.custom()) {
+                // Đồng bộ sang cả thư mục uploads lân cận nếu ứng dụng chạy từ thư mục con hoặc thư mục gốc
+                try {
+                    Path altPath1 = Paths.get("HalmBookBE", "uploads", "audio").resolve(safeFileName).toAbsolutePath().normalize();
+                    if (!altPath1.equals(targetPath)) {
+                        Files.createDirectories(altPath1.getParent());
+                        Files.copy(targetPath, altPath1, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } catch (Exception ignored) {}
+                try {
+                    Path altPath2 = Paths.get("..", "uploads", "audio").resolve(safeFileName).toAbsolutePath().normalize();
+                    if (!altPath2.equals(targetPath)) {
+                        Files.createDirectories(altPath2.getParent());
+                        Files.copy(targetPath, altPath2, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } catch (Exception ignored) {}
+            }
 
             String localUrl = "/uploads/audio/" + safeFileName;
 
@@ -608,14 +623,15 @@ public class UserFeaturesController {
         try {
             if (music.getFileUrl() != null && music.getFileUrl().startsWith("/uploads/")) {
                 String relativePath = music.getFileUrl().substring("/uploads/".length());
-                Path filePath = Paths.get("uploads").resolve(relativePath);
-                Files.deleteIfExists(filePath);
-                try {
-                    Files.deleteIfExists(Paths.get("HalmBookBE", "uploads").resolve(relativePath));
-                } catch (Exception ignored) {}
-                try {
-                    Files.deleteIfExists(Paths.get("..", "uploads").resolve(relativePath));
-                } catch (Exception ignored) {}
+                Files.deleteIfExists(uploads.resolve(relativePath));
+                if (!uploads.custom()) {
+                    try {
+                        Files.deleteIfExists(Paths.get("HalmBookBE", "uploads").resolve(relativePath));
+                    } catch (Exception ignored) {}
+                    try {
+                        Files.deleteIfExists(Paths.get("..", "uploads").resolve(relativePath));
+                    } catch (Exception ignored) {}
+                }
             }
         } catch (Exception ignored) {}
 
@@ -728,8 +744,11 @@ public class UserFeaturesController {
         Integer discAmt = body.get("discountAmount") != null ? Integer.parseInt(body.get("discountAmount").toString()) : 0;
         String note = (String) body.get("note");
 
-        if (customerId == null || code == null) {
+        if (customerId == null || customerId.isBlank() || code == null || code.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Thiếu customerId hoặc code!"));
+        }
+        if (discPct < 0 || discPct > 100 || discAmt < 0 || (discPct == 0 && discAmt == 0)) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Giá trị giảm giá voucher không hợp lệ!"));
         }
 
         Optional<Customer> custOpt = customerRepository.findById(customerId);
@@ -738,9 +757,14 @@ public class UserFeaturesController {
         }
 
         Customer target = custOpt.get();
+        String normalizedCode = code.trim().toUpperCase(Locale.ROOT);
+        if (customerVoucherRepository.findByCustomerIdAndCode(target.getCustomer_id(), normalizedCode).isPresent()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Khách hàng đã sở hữu mã voucher '" + normalizedCode + "'!"));
+        }
+
         CustomerVoucher cv = CustomerVoucher.builder()
                 .customer(target)
-                .code(code.trim().toUpperCase(Locale.ROOT))
+                .code(normalizedCode)
                 .title(title != null ? title : "Voucher Tri Ân Dành Riêng")
                 .description(desc != null ? desc : "Voucher độc quyền tặng riêng cho bạn")
                 .discountPercent(discPct)

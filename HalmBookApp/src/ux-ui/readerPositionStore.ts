@@ -8,6 +8,8 @@ function positionKey(account: string, source: ReaderSource, bookId: string) {
 }
 
 export async function readReaderPosition(account: string, source: ReaderSource, bookId: string): Promise<ReaderPosition | null> {
+  // Anonymous previews live only in the mounted reader. Ignore legacy device-wide guest positions.
+  if (account === 'guest') return null;
   try {
     const raw = await AsyncStorage.getItem(positionKey(account, source, bookId));
     return raw ? JSON.parse(raw) : null;
@@ -17,6 +19,7 @@ export async function readReaderPosition(account: string, source: ReaderSource, 
 }
 
 export function saveReaderPosition(account: string, source: ReaderSource, bookId: string, position: ReaderPosition) {
+  if (account === 'guest') return Promise.resolve();
   return AsyncStorage.setItem(positionKey(account, source, bookId), JSON.stringify(position));
 }
 

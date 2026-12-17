@@ -29,6 +29,8 @@ public class GlobalExceptionHandler {
         body.put("error", ex.errorCode());
         body.put("message", ex.getMessage());
         body.put("reply", ex.getMessage()); // Existing mobile clients display this on failed HTTP responses.
+        // Only upstream failures affect availability. Validation and per-reader limits are local.
+        if (ex.getCause() != null && ex.upstreamStatus() != 400) body.put("aiStatus", "LIMITED");
         body.put("retryable", ex.retryAfterSeconds() > 0);
         body.put("retryAfterSeconds", ex.retryAfterSeconds());
         ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.status());

@@ -1,5 +1,7 @@
 package com.example.demochatbot.controller;
 
+import com.example.demochatbot.service.data.UploadStorage;
+
 import com.example.demochatbot.dto.BookBasicDto;
 import com.example.demochatbot.model.Customer;
 import com.example.demochatbot.dto.BookDto;
@@ -9,6 +11,7 @@ import com.example.demochatbot.service.customer.CustomerService;
 import com.example.demochatbot.service.book.BookService;
 import com.example.demochatbot.service.cart.CartService;
 import com.example.demochatbot.service.evaluate.EvaluateService;
+import com.example.demochatbot.service.evaluate.EpubPreview;
 import com.example.demochatbot.service.order.OrderService;
 import com.example.demochatbot.service.bookmark.BookmarkService;
 import com.example.demochatbot.service.tier.TierService;
@@ -41,10 +44,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.awt.Color;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -52,10 +53,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.CRC32;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
-import java.util.zip.ZipOutputStream;
+
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -70,6 +68,13 @@ import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 @CrossOrigin(originPatterns = "*", allowedHeaders = "*")
 @RequestMapping("/api/home")
 public class HomeController {
+    private static final int TRIAL_PAGE_LIMIT = com.example.demochatbot.service.evaluate.BookContentStore.TRIAL_PAGE_LIMIT;
+    @org.springframework.beans.factory.annotation.Autowired
+    private UploadStorage uploads = UploadStorage.local();
+    @Autowired
+    private com.example.demochatbot.service.evaluate.BookContentStore contentStore = new com.example.demochatbot.service.evaluate.BookContentStore();
+    @Autowired
+    private com.example.demochatbot.service.evaluate.CoverageCatalog coverageCatalog = new com.example.demochatbot.service.evaluate.CoverageCatalog();
 
     @Autowired
     private CustomerService customerService;
@@ -191,9 +196,9 @@ public class HomeController {
     public ResponseEntity<byte[]> getBookCover(@PathVariable("fileName") String fileName) {
         try {
             String safeName = Paths.get(fileName).getFileName().toString();
-            Path filePath = Paths.get("uploads", "covers", safeName);
+            Path filePath = uploads.resolve("covers/" + safeName);
             if (!Files.exists(filePath)) {
-                filePath = Paths.get("uploads", safeName);
+                filePath = uploads.resolve(safeName);
             }
             if (!Files.exists(filePath)) {
                 filePath = Paths.get("src", "main", "resources", "static", "covers", safeName);
@@ -263,15 +268,17 @@ public class HomeController {
     }
 
     /**
-     * API lấy danh sách sách cùng tác giả hoặc cùng thể loại (Author / Related Books)
+     * Kệ sách và trang "Tất cả" dùng cùng bộ lọc tác giả, loại trừ sách đang xem.
      */
     @GetMapping("/books/{bookId}/author-books")
     public ResponseEntity<List<BookBasicDto>> getAuthorBooks(
             @PathVariable("bookId") String bookId,
-            @RequestParam(value = "limit", defaultValue = "8") int limit) {
+            @RequestParam(value = "limit", defaultValue = "8") int limit,
+            @RequestParam(value = "all", defaultValue = "false") boolean all) {
+        Pageable page = all ? Pageable.unpaged() : PageRequest.of(0, Math.max(1, limit));
         return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "public, max-age=60, stale-while-revalidate=120")
-                .body(bookService.findAuthorBooks(bookId, limit));
+                .body(bookService.findAuthorBooks(bookId, page));
     }
 
     /**
@@ -294,13 +301,24 @@ public class HomeController {
 
             String readUrl = "/api/home/books/" + bookId + "/content";
 
-            return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "private, no-store").body(Map.of(
+            Map<String,Object> metadata = new java.util.LinkedHashMap<>(Map.of(
                     "book_id", bookId,
                     "readUrl", readUrl,
                     "fileFormat", format,
                     "expiresInSeconds", 0,
                     "message", "Lấy URL đọc sách thành công!"
             ));
+            Book original = bookService.findBookById(bookId);
+            if (original != null) {
+                if (contentStore.isEpub(original)) metadata.put("fileFormat", "EPUB");
+                metadata.put("contentVersion", contentStore.version(original));
+                var descriptor = coverageCatalog.describe(original);
+                if (descriptor != null) {
+                    metadata.put("coverageDocumentVersion", descriptor.documentVersion());
+                    metadata.put("coverageTotal", descriptor.basis().total());
+                }
+            }
+            return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "private, no-store").body(metadata);
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("message", e.getMessage()));
@@ -326,9 +344,8 @@ public class HomeController {
             String mediaType = "EPUB".equalsIgnoreCase(format) ? "application/epub+zip" : "application/pdf";
             String fileName = buildInlineFileName(book, format);
 
-            Path localFilePath = resolveLocalBookPath(book);
-            if (localFilePath != null && Files.exists(localFilePath)) {
-                Resource resource = new UrlResource(localFilePath.toUri());
+            Resource resource = contentStore.localResource(book);
+            if (resource != null) {
                 return ResponseEntity.ok()
                         .contentType(MediaType.parseMediaType(mediaType))
                         .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
@@ -336,7 +353,7 @@ public class HomeController {
                         .body(resource);
             }
 
-            byte[] remoteBytes = fetchRemoteBookBytes(book);
+            byte[] remoteBytes = contentStore.fetchRemoteBookBytes(book, bookService);
             if (remoteBytes != null) {
                 return ResponseEntity.ok()
                         .contentType(MediaType.parseMediaType(mediaType))
@@ -353,10 +370,7 @@ public class HomeController {
         }
     }
 
-    /**
-     * Public trial preview endpoint for guests and non-renters: returns only the first trial pages (PDF)
-     * or opening chapters (EPUB) so users can preview published books without exposing full content.
-     */
+    /** Public previews include only the first pages, even for a book with long EPUB chapters. */
     @GetMapping("/books/{bookId}/trial-content")
     public ResponseEntity<?> getBookTrialContent(@PathVariable("bookId") String bookId) {
         try {
@@ -366,25 +380,9 @@ public class HomeController {
                         .body(Map.of("message", "Không tìm thấy cuốn sách với mã: " + bookId));
             }
 
-            byte[] rawBytes = null;
-            Path localFilePath = resolveLocalBookPath(book);
-            if (localFilePath != null && Files.exists(localFilePath)) {
-                rawBytes = Files.readAllBytes(localFilePath);
-            } else {
-                rawBytes = fetchRemoteBookBytes(book);
-            }
+            byte[] rawBytes = contentStore.previewSource(book, bookService);
 
-            if (rawBytes == null || rawBytes.length == 0) {
-                byte[] previewPdf = buildMetadataPreviewPdf(book);
-                String previewName = "trial_" + buildInlineFileName(book, "PDF");
-                return ResponseEntity.ok()
-                        .contentType(MediaType.APPLICATION_PDF)
-                        .header(HttpHeaders.CACHE_CONTROL, "public, max-age=300")
-                        .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + previewName + "\"")
-                        .header("X-Trial-Pages", "2")
-                        .header("X-Total-Pages", "2")
-                        .body(previewPdf);
-            }
+            if (rawBytes == null || rawBytes.length == 0) return metadataPreview(book);
 
             boolean isPdf = rawBytes.length >= 4 && rawBytes[0] == 0x25 && rawBytes[1] == 0x50
                     && rawBytes[2] == 0x44 && rawBytes[3] == 0x46;
@@ -398,7 +396,7 @@ public class HomeController {
                      PDDocument trialDoc = new PDDocument();
                      ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                     int totalPages = fullDoc.getNumberOfPages();
-                    int trialCount = Math.min(totalPages, Math.min(10, Math.max(3, (int) Math.ceil(totalPages * 0.1))));
+                    int trialCount = Math.min(totalPages, TRIAL_PAGE_LIMIT);
                     for (int i = 0; i < trialCount; i++) {
                         trialDoc.addPage(fullDoc.getPage(i));
                     }
@@ -413,12 +411,15 @@ public class HomeController {
                 }
             }
 
-            byte[] trialEpub = buildTrialEpub(rawBytes, 3);
+            var epub = EpubPreview.create(rawBytes, TRIAL_PAGE_LIMIT);
+            if (epub.isEmpty()) return metadataPreview(book);
+            EpubPreview preview = epub.get();
             return ResponseEntity.ok()
                     .contentType(MediaType.parseMediaType(mediaType))
                     .header(HttpHeaders.CACHE_CONTROL, "public, max-age=300")
                     .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fileName + "\"")
-                    .body(trialEpub);
+                    .header("X-Trial-Pages", String.valueOf(preview.pageCount()))
+                    .body(preview.bytes());
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("message", "Lỗi tạo bản đọc thử: " + e.getMessage()));
@@ -426,6 +427,7 @@ public class HomeController {
     }
 
     private String resolveBookFormat(Book book) {
+        if (contentStore.isEpub(book)) return "EPUB";
         String format = book.getFileFormat() != null ? book.getFileFormat().toUpperCase() : "PDF";
         if (book.getPdf_url() != null && book.getPdf_url().toLowerCase().contains(".epub")) {
             format = "EPUB";
@@ -441,102 +443,18 @@ public class HomeController {
         return safeBookName + fileExt;
     }
 
-    private Path resolveLocalBookPath(Book book) {
-        String publicId = book.getPdfPublicId();
-        if (publicId != null && publicId.startsWith("local:")) {
-            String relativePath = publicId.substring("local:".length());
-            Path path = Paths.get("uploads").resolve(relativePath);
-            if (!Files.exists(path)) {
-                path = Paths.get("HalmBookBE", "uploads").resolve(relativePath);
-            }
-            return path;
-        }
-        if (book.getPdf_url() != null && book.getPdf_url().contains("/uploads/")) {
-            String relativePath = book.getPdf_url().substring(book.getPdf_url().indexOf("/uploads/") + "/uploads/".length());
-            Path path = Paths.get("uploads").resolve(relativePath);
-            if (!Files.exists(path)) {
-                path = Paths.get("HalmBookBE", "uploads").resolve(relativePath);
-            }
-            return path;
-        }
-        return null;
-    }
 
-    private byte[] fetchRemoteBookBytes(Book book) {
-        String targetUrl = null;
-        try {
-            targetUrl = bookService.getBookReadUrl(book.getBook_id());
-        } catch (Exception ignored) {}
-        if (targetUrl == null || targetUrl.trim().isEmpty()) {
-            targetUrl = book.getPdf_url();
-        }
-        if (targetUrl == null || targetUrl.trim().isEmpty()) {
-            return null;
-        }
-        try {
-            java.net.URL url = java.net.URI.create(targetUrl).toURL();
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(60000);
-            int status = conn.getResponseCode();
-            if (status >= 200 && status < 300) {
-                byte[] data = conn.getInputStream().readAllBytes();
-                conn.disconnect();
-                return data;
-            }
-            conn.disconnect();
-        } catch (Exception ex) {
-            System.err.println("Lỗi nạp file từ targetUrl " + targetUrl + ": " + ex.getMessage());
-        }
-        return null;
-    }
 
-    private byte[] buildTrialEpub(byte[] fullEpubBytes, int maxContentChapters) throws Exception {
-        final String stubHtml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-                + "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Đọc thử HALM BOOK</title></head>"
-                + "<body style=\"font-family:sans-serif;padding:2rem;text-align:center;\">"
-                + "<h2>Hết giới hạn bản đọc thử</h2>"
-                + "<p>Vui lòng thuê hoặc mua sách để đọc tiếp toàn bộ nội dung tác phẩm trên HALM BOOK.</p>"
-                + "</body></html>";
-        byte[] stubBytes = stubHtml.getBytes(StandardCharsets.UTF_8);
-
-        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(fullEpubBytes));
-             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-             ZipOutputStream zos = new ZipOutputStream(baos)) {
-            ZipEntry entry;
-            int chapterCount = 0;
-            while ((entry = zis.getNextEntry()) != null) {
-                if (entry.isDirectory()) continue;
-                String name = entry.getName();
-                byte[] entryBytes = zis.readAllBytes();
-                String lower = name.toLowerCase(java.util.Locale.ROOT);
-                boolean isHtmlChapter = (lower.endsWith(".xhtml") || lower.endsWith(".html") || lower.endsWith(".htm"))
-                        && !lower.endsWith("nav.xhtml") && !lower.endsWith("toc.xhtml")
-                        && !lower.endsWith("title.xhtml") && !lower.endsWith("cover.xhtml")
-                        && !lower.endsWith("about.xhtml");
-                if (isHtmlChapter) {
-                    chapterCount++;
-                    if (chapterCount > maxContentChapters) {
-                        entryBytes = stubBytes;
-                    }
-                }
-                ZipEntry outEntry = new ZipEntry(name);
-                if ("mimetype".equalsIgnoreCase(name)) {
-                    outEntry.setMethod(ZipEntry.STORED);
-                    outEntry.setSize(entryBytes.length);
-                    CRC32 crc = new CRC32();
-                    crc.update(entryBytes);
-                    outEntry.setCrc(crc.getValue());
-                }
-                zos.putNextEntry(outEntry);
-                zos.write(entryBytes);
-                zos.closeEntry();
-            }
-            zos.finish();
-            return baos.toByteArray();
-        }
+    private ResponseEntity<byte[]> metadataPreview(Book book) throws Exception {
+        byte[] previewPdf = buildMetadataPreviewPdf(book);
+        String previewName = "trial_" + buildInlineFileName(book, "PDF");
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CACHE_CONTROL, "public, max-age=300")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + previewName + "\"")
+                .header("X-Trial-Pages", "2")
+                .header("X-Total-Pages", "2")
+                .body(previewPdf);
     }
 
     private byte[] buildMetadataPreviewPdf(Book book) throws Exception {
@@ -764,6 +682,16 @@ public class HomeController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                     .body(Map.of("message", "Vui lòng đăng nhập để đọc sách."));
+        }
+        boolean isAdmin = authentication.getAuthorities() != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> a.getAuthority() != null && (
+                        a.getAuthority().equalsIgnoreCase("ROLE_ADMIN") ||
+                        a.getAuthority().equalsIgnoreCase("ADMIN") ||
+                        a.getAuthority().equalsIgnoreCase("ROLE_MANAGER") ||
+                        a.getAuthority().equalsIgnoreCase("MANAGER")
+                ));
+        if (isAdmin) {
+            return null;
         }
         int accountId = customerService.getCurrentAccountId();
         if (!orderService.checkBookAccess(accountId, bookId)) {
@@ -1030,8 +958,18 @@ public class HomeController {
     @PostMapping("/evaluates/{evaluateId}/like")
     public ResponseEntity<?> likeEvaluate(@PathVariable("evaluateId") int evaluateId) {
         try {
+            int accountId = customerService.getCurrentAccountId();
+            if (accountId <= 0) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("message", "Vui lòng đăng nhập để thích đánh giá."));
+            }
             int likes = evaluateService.likeEvaluate(evaluateId);
             return ResponseEntity.ok(Map.of("likesCount", likes));
+        } catch (RuntimeException e) {
+            String msg = e.getMessage() != null ? e.getMessage() : "Lỗi khi thích đánh giá.";
+            if (msg.toLowerCase().contains("dang nhap")) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("message", "Vui lòng đăng nhập để thích đánh giá."));
+            }
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("message", msg));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("message", e.getMessage()));
         }
@@ -1105,17 +1043,15 @@ public class HomeController {
      * API lay danh sach ghi chu & bookmark cua cuon sach
      */
     @GetMapping("/books/{bookId}/bookmarks")
-    public ResponseEntity<?> getBookBookmarks(@PathVariable("bookId") String bookId) {
-        try {
-            int accountId = customerService.getCurrentAccountId();
-            if (accountId <= 0) {
-                return ResponseEntity.ok(List.of());
-            }
-            List<ReadingNoteBookmarkDto> bookmarks = bookmarkService.getBookmarksByBook(accountId, bookId);
-            return ResponseEntity.ok(bookmarks);
-        } catch (Exception e) {
-            return ResponseEntity.ok(List.of());
-        }
+    public ResponseEntity<?> getBookBookmarks(@PathVariable("bookId") String bookId,
+            @RequestParam(defaultValue = "false") boolean preview,
+            @RequestParam(defaultValue = "false") boolean summary) {
+        int accountId = customerService.getCurrentAccountId();
+        if (accountId <= 0) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        var notebook = bookmarkService.readNotebook(accountId, bookId, preview);
+        // Keep the original list response for older clients.
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .body(summary ? notebook : notebook.notes());
     }
 
     /**
@@ -1137,6 +1073,8 @@ public class HomeController {
             request.setBookId(bookId);
             ReadingNoteBookmarkDto created = bookmarkService.createBookmark(accountId, request);
             return ResponseEntity.status(HttpStatus.CREATED).body(created);
+        } catch (org.springframework.web.server.ResponseStatusException ex) {
+            return ResponseEntity.status(ex.getStatusCode()).body(Map.of("message", ex.getReason()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("message", e.getMessage()));
         } catch (Exception e) {
@@ -1162,6 +1100,8 @@ public class HomeController {
             }
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("message", "Khong tim thay ghi chu can xoa!"));
+        } catch (org.springframework.web.server.ResponseStatusException ex) {
+            return ResponseEntity.status(ex.getStatusCode()).body(Map.of("message", ex.getReason()));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("message", "Loi khi xoa ghi chu: " + e.getMessage()));

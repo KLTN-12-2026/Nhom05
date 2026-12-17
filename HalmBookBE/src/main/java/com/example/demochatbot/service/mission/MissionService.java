@@ -33,8 +33,12 @@ public class MissionService {
     private jakarta.persistence.EntityManager entityManager;
     Clock clock = Clock.systemUTC();
 
+    @org.springframework.beans.factory.annotation.Value("${halm.initialization.enabled:true}")
+    private boolean initializationEnabled = true;
+
     @EventListener(ApplicationReadyEvent.class) @Transactional
     public void seedDefaults() {
+        if (!initializationEnabled) return;
         if (missions.count() != 0) return;
         missions.saveAll(List.of(
             preset("m1", "Điểm danh hằng ngày", "Điểm danh tại trang nhiệm vụ hoặc hội viên.", "CHECKIN", 1, 5, 20, 1),

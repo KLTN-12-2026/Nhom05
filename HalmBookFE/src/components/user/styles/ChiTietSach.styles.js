@@ -59,6 +59,7 @@ export const externalStylesheets = [
     'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600;1,700&family=Merriweather:ital,wght@0,300;0,400;0,700;0,900;1,300;1,400;1,700&family=Nunito:wght@400;600;700;800;900&family=Outfit:wght@400;500;600;700;800;900&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500;1,600;1,700&display=swap',
     'https://unpkg.com/@phosphor-icons/web@2.1.1/src/bold/style.css',
     'https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css',
+    'https://unpkg.com/@phosphor-icons/web@2.1.1/src/duotone/style.css',
     'https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css',
     'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css',
 ];

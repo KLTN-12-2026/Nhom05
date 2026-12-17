@@ -2,7 +2,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import axiosClient from '../src/services/axiosClient.js';
 import { saveAuthSession } from '../src/services/authToken.js';
-import { getChatErrorMessage, sendChatMessage, getChatHistory, clearChatHistory, getGuestConversationId, formatChatTime } from '../src/services/chatService.js';
+import { getMascotStatus, getChatErrorMessage, sendChatMessage, getChatHistory, clearChatHistory, getGuestConversationId, formatChatTime } from '../src/services/chatService.js';
 import { sendTicketMessage } from '../src/services/userSupportService.js';
 import { replyAdminTicket } from '../src/services/adminSupportService.js';
 import { readFileSync } from 'node:fs';
@@ -19,6 +19,25 @@ beforeEach(() => {
     globalThis.localStorage = storage();
     globalThis.sessionStorage = storage();
     globalThis.window = undefined;
+});
+
+test('reading status does not send a prompt and local results preserve degraded status', async () => {
+    axiosClient.defaults.adapter = async config => {
+        assert.equal(config.method, 'get');
+        assert.equal(config.url, '/api/chat/status');
+        return ok(config, { aiStatus: 'LIMITED' });
+    };
+    assert.equal(await getMascotStatus(), 'LIMITED');
+    assert.deepEqual(await getChatHistory(), []);
+    let status;
+    axiosClient.defaults.adapter = async config => ok(config, { reply: 'Sách liên quan', aiStatus: 'LIMITED' });
+    assert.equal(await sendChatMessage('Tìm sách', next => { status = next; }), 'Sách liên quan');
+    assert.equal(status, 'LIMITED');
+    assert.equal((await getChatHistory()).length, 2);
+    assert.equal(getChatErrorMessage({ response: { status: 504, data: {
+        error: 'AI_TIMEOUT', message: 'AI phản hồi quá lâu.', aiStatus: 'LIMITED'
+    } } }), 'AI phản hồi quá lâu.');
+    assert.match(getChatErrorMessage({ code: 'ERR_NETWORK' }), /máy chủ HALM BOOK/);
 });
 
 test('transport failures propagate instead of appearing as successful bot replies', async () => {

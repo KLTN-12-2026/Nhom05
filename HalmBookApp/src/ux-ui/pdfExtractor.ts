@@ -8,6 +8,7 @@ export interface Chapter {
   title: string;
   subtitle: string;
   content: string[];
+  sourcePage?: number;
 }
 
 // Bảng tra cứu Base64 O(1) tốc độ cao cho React Native Hermes
@@ -100,7 +101,7 @@ export async function readDocumentBytes(fileUri: string, signal?: AbortSignal): 
 }
 
 // [GIẢI THÍCH CODE]: Giải mã chuỗi trong ngoặc đơn PDF (xử lý escape ký tự, mã bát phân, UTF-16BE)
-function decodeParenString(str: string): string {
+function decodeParenString(str: string, cmap?: Map<string, string>): string {
   if (!str) return '';
 
   if (str.startsWith('\xfe\xff') || str.startsWith('\\376\\377')) {
@@ -113,7 +114,7 @@ function decodeParenString(str: string): string {
     return res.trim();
   }
 
-  return str
+  const literal = str
     .replace(/\\([0-7]{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)))
     .replace(/\\n/g, '\n')
     .replace(/\\r/g, '\r')
@@ -122,8 +123,19 @@ function decodeParenString(str: string): string {
     .replace(/\\f/g, '\f')
     .replace(/\\\(/g, '(')
     .replace(/\\\)/g, ')')
-    .replace(/\\\\/g, '\\')
-    .trim();
+    .replace(/\\\\/g, '\\');
+  // PDFBox sometimes writes two-byte glyphs as literals instead of hex strings.
+  if (cmap?.size && literal.length % 2 === 0 && /[\x00-\x03]/.test(literal)) {
+    let decoded = '';
+    for (let i = 0; i < literal.length; i += 2) {
+      const glyph = (literal.charCodeAt(i) * 256 + literal.charCodeAt(i + 1)).toString(16).padStart(4, '0');
+      const char = cmap.get(glyph);
+      if (!char) return literal.trim();
+      decoded += char;
+    }
+    return decoded;
+  }
+  return literal.trim();
 }
 
 // [GIẢI THÍCH CODE]: Phân tích toàn diện các bảng ToUnicode CMap để dịch glyph sang Unicode chuẩn
@@ -201,16 +213,17 @@ function decodeHex(hex: string, cmap: Map<string, string>): string {
 }
 
 // [GIẢI THÍCH CODE]: Trích xuất văn bản từ toàn bộ tệp PDF với độ chính xác byte tuyệt đối
-export function extractTextFromPdfUint8Array(uint8: Uint8Array): string[][] {
+function binaryString(bytes: Uint8Array) {
+  let result = '';
+  for (let i = 0; i < bytes.length; i += 8192) result += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return result;
+}
+
+export function extractTextFromPdfUint8Array(uint8: Uint8Array, preview = false): string[][] {
   if (uint8.length === 0) return [];
 
   // Chuyển Uint8Array sang chuỗi nhị phân bảo toàn byte 0-255 (latin1)
-  let binaryStr = '';
-  const chunkSize = 8192;
-  for (let i = 0; i < uint8.length; i += chunkSize) {
-    const slice = uint8.subarray(i, i + chunkSize);
-    binaryStr += String.fromCharCode(...slice);
-  }
+  const binaryStr = binaryString(uint8);
 
   // 1. Thu thập chính xác vị trí bắt đầu và kết thúc từng stream
   const decompressedStreams: string[] = [];
@@ -247,10 +260,10 @@ export function extractTextFromPdfUint8Array(uint8: Uint8Array): string[][] {
     let dec = '';
 
     try {
-      dec = new TextDecoder('latin1').decode(inflate(streamBytes));
+      dec = preview ? binaryString(inflate(streamBytes)) : new TextDecoder('latin1').decode(inflate(streamBytes));
     } catch {
       try {
-        dec = new TextDecoder('latin1').decode(inflateRaw(streamBytes));
+        dec = preview ? binaryString(inflateRaw(streamBytes)) : new TextDecoder('latin1').decode(inflateRaw(streamBytes));
       } catch {
         dec = binaryStr.slice(start, end);
       }
@@ -276,7 +289,7 @@ export function extractTextFromPdfUint8Array(uint8: Uint8Array): string[][] {
 
     // Khớp các toán tử hiển thị văn bản và di chuyển dòng trong PDF
     const opRegex =
-      /BT|ET|T\*|(?:\((?:\\\(|\\\)|[^)])*\)|<[0-9a-fA-F\s]+>)\s*Tj|\[([\s\S]*?)\]\s*TJ|[-+]?[0-9]*\.?[0-9]+\s+[-+]?[0-9]*\.?[0-9]+\s+Td/g;
+      /BT|ET|T\*|(?:\((?:\\[\s\S]|[^\\)])*\)|<[0-9a-fA-F\s]+>)\s*Tj|\[([\s\S]*?)\]\s*TJ|[-+]?[0-9]*\.?[0-9]+\s+[-+]?[0-9]*\.?[0-9]+\s+Td/g;
     let om: RegExpExecArray | null;
 
     while ((om = opRegex.exec(stream)) !== null) {
@@ -300,7 +313,7 @@ export function extractTextFromPdfUint8Array(uint8: Uint8Array): string[][] {
         let text = '';
         if (op.startsWith('(')) {
           const pm = op.match(/\(([\s\S]*)\)\s*Tj/);
-          if (pm) text = decodeParenString(pm[1]);
+          if (pm) text = decodeParenString(pm[1], preview ? cmap : undefined);
         } else if (op.startsWith('<')) {
           const hm = op.match(/<([0-9a-fA-F\s]+)>\s*Tj/);
           if (hm) text = decodeHex(hm[1], cmap);
@@ -308,13 +321,13 @@ export function extractTextFromPdfUint8Array(uint8: Uint8Array): string[][] {
         if (text) curLine += text;
       } else if (op.endsWith('TJ')) {
         const inner = om[1];
-        const tokenRegex = /\((?:\\\(|\\\)|[^)])*\)|<[0-9a-fA-F\s]+>|[-+]?[0-9]*\.?[0-9]+/g;
+        const tokenRegex = /\((?:\\[\s\S]|[^\\)])*\)|<[0-9a-fA-F\s]+>|[-+]?[0-9]*\.?[0-9]+/g;
         let tm: RegExpExecArray | null;
 
         while ((tm = tokenRegex.exec(inner)) !== null) {
           const t = tm[0];
           if (t.startsWith('(')) {
-            curLine += decodeParenString(t.slice(1, -1));
+            curLine += decodeParenString(t.slice(1, -1), preview ? cmap : undefined);
           } else if (t.startsWith('<')) {
             curLine += decodeHex(t.slice(1, -1), cmap);
           } else {
@@ -416,11 +429,15 @@ export function paginateLongText(pages: string[][]): string[][] {
 }
 
 // [GIẢI THÍCH CODE]: Hàm chính chuyển đổi tệp PDF tải lên thành các chương sách để hiển thị trong ManHinhDoc
-export function extractPdfBytesChapters(bytes: Uint8Array, fileName: string, bookTitle: string, author: string): Chapter[] {
-  return paginateLongText(extractTextFromPdfUint8Array(bytes)).map((content, index) => ({
-    id: index + 1,
-    title: `Trang ${index + 1} - ${bookTitle}`,
-    subtitle: `${author} • ${fileName}`,
-    content,
-  }));
+export function extractPdfBytesChapters(bytes: Uint8Array, fileName: string, bookTitle: string, author: string, preview = false): Chapter[] {
+  const chapters: Chapter[] = [];
+  extractTextFromPdfUint8Array(bytes, preview).forEach((page, index) => {
+    // Trong bản đọc thử, trang PDF dài được cuộn trong cùng một trang.
+    for (const content of preview ? [page] : paginateLongText([page])) {
+      const id = chapters.length + 1;
+      chapters.push({ id, title: 'Trang ' + id + ' - ' + bookTitle, subtitle: author + ' • ' + fileName,
+        content, sourcePage: index + 1 });
+    }
+  });
+  return chapters;
 }

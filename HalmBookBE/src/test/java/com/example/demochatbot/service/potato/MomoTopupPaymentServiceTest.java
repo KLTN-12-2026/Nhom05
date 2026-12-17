@@ -63,6 +63,19 @@ class MomoTopupPaymentServiceTest {
     }
 
     @Test
+    void productionCannotReachGatewayOrCreditWallet() {
+        for (String profile : new String[]{"prod", "production"}) {
+            var env = new org.springframework.mock.env.MockEnvironment();
+            env.setActiveProfiles(profile);
+            paymentService.configureEnvironment(env);
+            assertThrows(ResponseStatusException.class, () -> paymentService.createPayment(1, 2));
+            assertThrows(ResponseStatusException.class, () -> paymentService.getStatus(1, "HLM-order"));
+            assertThrows(ResponseStatusException.class, () -> paymentService.processIpn(Map.of()));
+            verifyNoInteractions(orderRepository, potatoService, receipts, momoGatewayClient);
+        }
+    }
+
+    @Test
     void creditsOnlyOnceWhenMomoRetriesSuccessfulIpn() {
         Map<String, Object> payload = successfulIpn(200000L);
 

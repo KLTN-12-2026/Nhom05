@@ -228,3 +228,23 @@ test('thao tác nhanh lưu theo thứ tự và lần mở lại đợi lần ghi
   }
   assert.deepEqual(await reopened, []);
 });
+
+test('ghi lỗi trả về cho màn đọc, giữ ghi chú đã lưu và cho phép thử lại', async () => {
+  let previous = '[{"id":"old"}]';
+  let fail = true;
+  const storage = load('readerHighlightStorage', { '@react-native-async-storage/async-storage': {
+    __esModule: true,
+    default: {
+      getItem: async () => previous,
+      setItem: async (_key, value) => {
+        if (fail) throw new Error('Storage full');
+        previous = value;
+      },
+    },
+  } });
+  await assert.rejects(storage.writeHighlightData('book', [{ id: 'new' }]), /Storage full/);
+  assert.equal(await storage.readHighlightData('book'), '[{"id":"old"}]');
+  fail = false;
+  await storage.writeHighlightData('book', [{ id: 'retry' }]);
+  assert.equal(await storage.readHighlightData('book'), '[{"id":"retry"}]');
+});

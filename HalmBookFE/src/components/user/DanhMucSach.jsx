@@ -4,6 +4,8 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
 import UserLayout from '@/components/user/layout/UserLayout';
 import axiosInstance from '@/services/axiosClient';
+import { getCommercePolicy, weeklyRentalPrice, rentalPriceLabel } from '@/services/commercePolicyService';
+import { authorBookRating, getAuthorBooks } from '@/features/books/authorBooks';
 import { TOPICS, getTopicByKeyOrSlug, filterBooksByTopic } from '@/utils/categoryUtils';
 
 // Helper xác định icon sinh động theo tên thể loại lấy từ Database
@@ -211,6 +213,7 @@ export default function DanhMucSach() {
     setSearchQuery('');
     setCurrentPage(1);
     const newParams = new URLSearchParams(searchParams);
+    newParams.delete('authorBookId');
     newParams.delete('q');
     newParams.delete('search');
     setSearchParams(newParams, { replace: true });
@@ -222,6 +225,7 @@ export default function DanhMucSach() {
     setSortBy('popular');
     setCurrentPage(1);
     const newParams = new URLSearchParams(searchParams);
+    newParams.delete('authorBookId');
     newParams.delete('q');
     newParams.delete('search');
     setSearchParams(newParams, { replace: true });
@@ -234,6 +238,9 @@ export default function DanhMucSach() {
     setCurrentPage(1);
   }
   const urlQ = searchParams.get('q') || searchParams.get('search') || '';
+  // Only the "Tất cả" link from the author shelf carries the source book ID.
+  const authorBookId = urlQ && searchQuery === urlQ ? searchParams.get('authorBookId') : null;
+  const authorName = authorBookId ? urlQ : '';
   if (prevQuery !== urlQ) {
     setPrevQuery(urlQ);
     setSearchQuery(urlQ);
@@ -252,14 +259,20 @@ export default function DanhMucSach() {
   // Tải danh sách sách từ backend API
   useEffect(() => {
     let isCancelled = false;
+    const controller = new AbortController();
     const fetchBooks = async () => {
       if (!categoryRevision && !priceRevision) setLoading(true);
       setError('');
       try {
-        const res = await axiosInstance.get('/api/home/books', {
-          params: { pageNumber: 0, pageSize: 120 }
-        });
-        const payload = res.data;
+        const { signal } = controller;
+        const [payload, policy] = await Promise.all([
+          authorBookId
+            ? getAuthorBooks(authorBookId, authorName, { all: true, signal })
+            : axiosInstance.get('/api/home/books', {
+                params: { pageNumber: 0, pageSize: 120 }, signal,
+              }).then(res => res.data),
+          getCommercePolicy(signal).catch(() => null),
+        ]);
         const rawBooks = Array.isArray(payload)
           ? payload
           : Array.isArray(payload?.content)
@@ -277,8 +290,8 @@ export default function DanhMucSach() {
             title: item.bookName || item.title || 'Tác phẩm',
             author: item.author || 'HALM BOOK',
             img: item.img_url || item.img || '/logo.png',
-            price: item.price !== undefined ? item.price : (item.rent_price !== undefined ? item.rent_price : 10),
-            rating: item.rating || (4.6 + (idx % 5) * 0.1).toFixed(1),
+            price: weeklyRentalPrice(policy?.plans, item.rent_price),
+            rating: authorBookId ? authorBookRating(item.rating) : item.rating || (4.6 + (idx % 5) * 0.1).toFixed(1),
             desc: item.desc || item.description || '',
             weeklyReads: (1.9 - (idx % 8) * 0.18).toFixed(1)
           }));
@@ -295,8 +308,11 @@ export default function DanhMucSach() {
     };
 
     fetchBooks();
-    return () => { isCancelled = true; };
-  }, [categoryRevision, priceRevision]);
+    return () => {
+      isCancelled = true;
+      controller.abort();
+    };
+  }, [authorBookId, authorName, categoryRevision, priceRevision]);
 
   // Lọc sách theo chủ đề hiện tại (chuẩn theo categoryId từ database)
   const topicBooks = useMemo(() => {
@@ -322,7 +338,7 @@ export default function DanhMucSach() {
     let list = [...topicBooks];
 
     // 1. Tìm kiếm theo từ khóa
-    if (searchQuery.trim()) {
+    if (!authorBookId && searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       list = list.filter((b) =>
         (b.title || '').toLowerCase().includes(q) ||
@@ -333,7 +349,7 @@ export default function DanhMucSach() {
 
     // 2. Lọc theo khoảng giá Khoai (chuẩn mức giá 1-100 Khoai)
     if (priceFilter === 'under10') {
-      list = list.filter((b) => Number(b.price) > 0 && Number(b.price) < 10);
+      list = list.filter((b) => b.price != null && b.price < 10);
     } else if (priceFilter === '10to25') {
       list = list.filter((b) => Number(b.price) >= 10 && Number(b.price) <= 25);
     } else if (priceFilter === '25plus') {
@@ -342,19 +358,21 @@ export default function DanhMucSach() {
 
     // 3. Sắp xếp
     if (sortBy === 'rating') {
-      list.sort((a, b) => (Number(b.rating) || 5) - (Number(a.rating) || 5));
+      const unrated = authorBookId ? 0 : 5;
+      list.sort((a, b) => (Number(b.rating) || unrated) - (Number(a.rating) || unrated));
     } else if (sortBy === 'popular') {
-      list.sort((a, b) => (Number(b.weeklyReads) || 1) - (Number(a.weeklyReads) || 1));
+      // The author endpoint already orders by read count, then book ID.
+      if (!authorBookId) list.sort((a, b) => (Number(b.weeklyReads) || 1) - (Number(a.weeklyReads) || 1));
     } else if (sortBy === 'price-asc') {
-      list.sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
+      list.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
     } else if (sortBy === 'price-desc') {
-      list.sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
+      list.sort((a, b) => (b.price ?? -1) - (a.price ?? -1));
     } else if (sortBy === 'newest') {
       list.sort((a, b) => (b.id > a.id ? 1 : -1));
     }
 
     return list;
-  }, [topicBooks, searchQuery, priceFilter, sortBy]);
+  }, [topicBooks, searchQuery, priceFilter, sortBy, authorBookId]);
 
   // Phân trang
   const totalPages = Math.ceil(processedBooks.length / booksPerPage) || 1;
@@ -568,7 +586,7 @@ export default function DanhMucSach() {
               /* Lưới sách responsive */
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5 sm:gap-6 lg:gap-7">
                 {paginatedBooks.map((book, idx) => {
-                  const bookPrice = book.price !== undefined && book.price > 0 ? `${book.price} Khoai` : 'Miễn phí';
+                  const bookPrice = rentalPriceLabel(book.price);
                   const isTopRank = currentTopic.key === 'trending' && (currentPage === 1 && idx < 3);
 
                   return (
@@ -603,16 +621,18 @@ export default function DanhMucSach() {
                             src={book.img || '/logo.png'}
                             alt={book.title}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                            loading="lazy"
+                            loading={idx < 2 ? 'eager' : 'lazy'}
+                            fetchPriority={idx < 2 ? 'high' : 'auto'}
+                            decoding="async"
                             onError={(e) => { e.currentTarget.src = '/logo.png'; }}
                           />
                           {/* Rating badge */}
                           <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-black/70 backdrop-blur-sm text-[9px] text-amber-300 font-bold flex items-center gap-0.5 shadow">
-                            <i className="ph-fill ph-star text-amber-400"></i> {book.rating || '5.0'}
+                            <i className="ph-fill ph-star text-amber-400"></i> {book.rating || (authorBookId ? 'Chưa có đánh giá' : '5.0')}
                           </div>
                           {/* Weekly reads */}
                           <div className="absolute bottom-1.5 inset-x-1.5 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-[9px] text-emerald-300 font-medium flex items-center justify-between">
-                            <span className="flex items-center gap-1">🔥 {book.weeklyReads}k đọc</span>
+                            <span className="flex items-center gap-1">🔥 {authorBookId ? (book.readCount ?? 0).toLocaleString('vi-VN') : `${book.weeklyReads}k`} đọc</span>
                             <span className="text-[8px] text-gray-300 uppercase">Tuần</span>
                           </div>
                         </div>
@@ -640,7 +660,7 @@ export default function DanhMucSach() {
                             <span>🥔</span> {bookPrice}
                           </span>
                           <span className="text-[9px] text-[#6E6D7A] dark:text-[#A8A6A1] block leading-none">
-                            {book.price > 0 ? '/ tuần' : 'Trọn đời'}
+                            / tuần
                           </span>
                         </div>
                         <span className="w-6 h-6 rounded-full bg-[#FAF7F2] dark:bg-[#2C2E29] group-hover:bg-[#8E3038] group-hover:text-white dark:group-hover:bg-[#D4AF37] dark:group-hover:text-[#111210] flex items-center justify-center text-[10px] text-[#1E1F1D] dark:text-[#EDE9DF] transition-colors">

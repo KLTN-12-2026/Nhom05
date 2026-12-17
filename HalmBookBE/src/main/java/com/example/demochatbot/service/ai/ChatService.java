@@ -9,63 +9,155 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 public class ChatService {
+    private static final Logger log = LoggerFactory.getLogger(ChatService.class);
+    private static final long RATE_LIMIT_COOLDOWN_NANOS = Duration.ofMinutes(15).toNanos();
+    private static final long UNAVAILABLE_COOLDOWN_NANOS = Duration.ofMinutes(2).toNanos();
+    private static final long MISSING_MODEL_COOLDOWN_NANOS = Duration.ofHours(1).toNanos();
+
+    private record ProviderState(String status, long checkedAt) {}
+    private volatile ProviderState provider;
+
+    /** Report recent real generations only. Checking the badge must never consume Gemini quota. */
+    public String aiStatus() {
+        var last = provider;
+        if (last == null || ticker.getAsLong() - last.checkedAt() >= Duration.ofMinutes(2).toNanos()) {
+            return "READY";
+        }
+        return last.status();
+    }
+
+    private static final String SYSTEM_PROMPT = """
+            Bạn là Khoai Nhỏ 🥔, linh vật yêu sách của HALM BOOK. Xưng mình, gọi bạn đọc là bạn.
+            Trả lời bằng tiếng Việt, ấm áp, dí dỏm, ngắn gọn và rõ ý.
+            Dùng công cụ để tra sách, giá, đánh giá, hạng, gói nạp và tài khoản. Không bịa dữ liệu.
+            Chỉ tra tài khoản đang đăng nhập. Không yêu cầu mật khẩu, OTP hoặc xác nhận đã thanh toán.
+            Nạp Khoai theo hướng dẫn VietQR trong công cụ gói nạp. Phải chờ Admin duyệt. MoMo đang đóng.
+            """;
+    private static final Pattern DETAILED = Pattern.compile(
+            "\\b(phan tich|so sanh|chi tiet|tom tat|giai thich|ke hoach|lo trinh|danh gia|ly do)\\b");
+    private static final Pattern FOLLOW_UP = Pattern.compile(
+            "\\b(tiep theo|noi tiep|vua roi|o tren|danh sach tren|cuon do|quyen do|cuon ay|cuon thu|con cuon)\\b");
 
     private final ChatClient chatClient;
+    private final OpenAiChatOptions options;
     private final BookRepository bookRepository;
-    private final PotatoPackageRepository potatoPackageRepository;
+    private final MascotAnswers answers;
     private final EvaluateRepository evaluateRepository;
-    private final MembershipTierRepository membershipTierRepository;
     private final CustomerRepository customerRepository;
     private final CustomerService customerService;
     private final ChatHistoryStore historyStore;
     private final Object[] conversationLocks = java.util.stream.IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
     private final ChatMemory chatMemory;
+    private final List<String> modelCandidates;
+    private final Map<String, Long> modelCooldowns = new ConcurrentHashMap<>();
+    private final LongSupplier ticker;
 
     public ChatService(
             ChatClient.Builder builder,
+            OpenAiChatOptions options,
             BookRepository bookRepository,
-            PotatoPackageRepository potatoPackageRepository,
+            MascotAnswers answers,
             EvaluateRepository evaluateRepository,
-            MembershipTierRepository membershipTierRepository,
             CustomerRepository customerRepository,
             CustomerService customerService,
             ChatHistoryStore historyStore,
             ChatMemory chatMemory) {
+        this(builder, options, bookRepository, answers, evaluateRepository,
+                customerRepository, customerService, historyStore, chatMemory, List.of(), System::nanoTime);
+    }
 
-        this.chatClient = builder.build();
+    @Autowired
+    public ChatService(
+            ChatClient.Builder builder,
+            OpenAiChatOptions options,
+            BookRepository bookRepository,
+            MascotAnswers answers,
+            EvaluateRepository evaluateRepository,
+            CustomerRepository customerRepository,
+            CustomerService customerService,
+            ChatHistoryStore historyStore,
+            ChatMemory chatMemory,
+            @Value("${halm.ai.fallback-models:}") List<String> fallbackModels) {
+        this(builder, options, bookRepository, answers, evaluateRepository,
+                customerRepository, customerService, historyStore, chatMemory, fallbackModels, System::nanoTime);
+    }
+
+    public ChatService(
+            ChatClient.Builder builder,
+            OpenAiChatOptions options,
+            BookRepository bookRepository,
+            MascotAnswers answers,
+            EvaluateRepository evaluateRepository,
+            CustomerRepository customerRepository,
+            CustomerService customerService,
+            ChatHistoryStore historyStore,
+            ChatMemory chatMemory,
+            List<String> fallbackModels,
+            LongSupplier ticker) {
+
+        this.options = options;
         this.bookRepository = bookRepository;
-        this.potatoPackageRepository = potatoPackageRepository;
+        this.answers = answers;
         this.evaluateRepository = evaluateRepository;
-        this.membershipTierRepository = membershipTierRepository;
         this.customerRepository = customerRepository;
         this.customerService = customerService;
         this.historyStore = historyStore;
         this.chatMemory = chatMemory;
+        this.ticker = Objects.requireNonNull(ticker);
+        this.modelCandidates = buildModelCandidates(options != null ? options.getModel() : null, fallbackModels);
+        // Derive tool schemas once for this client. Each invocation still queries the current reader.
+        this.chatClient = builder.defaultTools(this).build();
+    }
+
+    private static List<String> buildModelCandidates(String primary, List<String> fallbackModels) {
+        Set<String> ordered = new LinkedHashSet<>();
+        if (primary != null && !primary.isBlank()) {
+            ordered.add(primary.strip());
+        }
+        if (fallbackModels != null) {
+            for (String entry : fallbackModels) {
+                if (entry == null) continue;
+                for (String token : entry.split(",")) {
+                    String trimmed = token.strip();
+                    if (!trimmed.isEmpty()) ordered.add(trimmed);
+                }
+            }
+        }
+        return List.copyOf(ordered);
     }
 
     // =========================================================================
     // SPRING AI TOOLS: CUNG CẤP KHẢ NĂNG TRUY VẤN DATABASE CHO GEMINI AI
     // =========================================================================
 
-    @Tool(description = "Sử dụng hàm này để tra cứu thông tin sách theo tên tác phẩm, tác giả hoặc thể loại trong thư viện sách HALM BOOK.")
+    @Tool(description = "Tra tối đa 5 sách HALM BOOK theo tên, tác giả hoặc thể loại.")
     public String searchBooksInDatabase(String keyword) {
         try {
             var books = bookRepository.searchBooksForChat(keyword == null ? "" : keyword.trim(),
-                    org.springframework.data.domain.PageRequest.of(0, 20));
+                    org.springframework.data.domain.PageRequest.of(0, 5));
 
             if (books.isEmpty()) {
                 return "Không tìm thấy tác phẩm nào khớp với từ khóa: '" + keyword + "'.";
             }
 
-            return books.stream()
+            return books.stream().limit(5)
                     .map(b -> {
                         String author = (b.getAuthor() != null && !b.getAuthor().isBlank()) ? b.getAuthor() : "Đang cập nhật";
                         double price = b.getRent_price() != null ? b.getRent_price() : 0.0;
@@ -74,40 +166,23 @@ public class ChatService {
                         String format = b.getFileFormat() != null ? b.getFileFormat() : "Ebook";
 
                         return String.format(
-                                "• Mã sách: %s | Tên: \"%s\" | Tác giả: %s | Giá thuê: %.0f VNĐ (hoặc tương đương bằng Khoai) | Định dạng: %s | Số trang: %d | Lượt đọc: %d",
+                                "• %s | \"%s\" – %s | Giá gốc %.0f Khoai | %s | %d trang | %d lượt đọc",
                                 b.getBook_id(), b.getBookName(), author, price, format, pages, readCount
                         );
                     })
                     .collect(Collectors.joining("\n"));
 
         } catch (Exception e) {
-            return "Đã xảy ra lỗi khi tìm kiếm sách trong cơ sở dữ liệu: " + e.getMessage();
+            return "Khoai Nhỏ chưa tra được sách lúc này.";
         }
     }
 
-    @Tool(description = "Sử dụng hàm này khi người dùng hỏi về các gói nạp Khoai Tây, giá bán gói nạp, ưu đãi tặng thêm khoai hoặc cách mua khoai.")
+    @Tool(description = "Tra gói nạp, giá, khuyến mãi và cách nạp Khoai.")
     public String getPotatoPackagesAndPromotions() {
-        try {
-            List<PotatoPackage> packages = potatoPackageRepository.findByIsActiveTrueOrderByPriceVndAsc();
-            if (packages.isEmpty()) {
-                return "Hiện tại hệ thống đang áp dụng tỷ lệ quy đổi chuẩn: 1.000 VNĐ = 1 Khoai Tây.";
-            }
-
-            StringBuilder sb = new StringBuilder("Danh sách các gói nạp Khoai Tây chính thức của HALM BOOK:\n");
-            for (PotatoPackage p : packages) {
-                String badge = p.getBadgeTag() != null ? " [" + p.getBadgeTag() + "]" : "";
-                String bonus = p.getBonusPotato() > 0 ? " (Tặng thêm " + p.getBonusPotato() + " Khoai)" : "";
-                sb.append(String.format("• %s%s: Giá %,.0f VNĐ nhận %d Khoai%s\n",
-                        p.getPackageName(), badge, p.getPriceVnd(), p.getPotatoAmount(), bonus));
-            }
-            sb.append("\nNgười dùng có thể nạp siêu tốc 24/7 qua VietQR hoặc Ví điện tử tại trang Cá Nhân > Ví Khoai Tây.");
-            return sb.toString();
-        } catch (Exception e) {
-            return "Lỗi khi lấy thông tin bảng gói nạp khoai: " + e.getMessage();
-        }
+        return answers.packages();
     }
 
-    @Tool(description = "Sử dụng hàm này khi người dùng hỏi về điểm số sao đánh giá (rating), nhận xét hoặc review của độc giả về một cuốn sách cụ thể.")
+    @Tool(description = "Tra điểm sao và nhận xét của độc giả theo tên sách.")
     public String getBookEvaluationAndRating(String bookTitleOrKeyword) {
         try {
             var books = bookRepository.findByBookNameContainingIgnoreCase(bookTitleOrKeyword);
@@ -145,31 +220,12 @@ public class ChatService {
         }
     }
 
-    @Tool(description = "Sử dụng hàm này khi người dùng hỏi về 4 cấp bậc thành viên của HALM BOOK (Thợ Cày, Cao Thủ Cày, Lão Nông, Đại Điền Chủ), điều kiện thăng hạng và quyền lợi giảm giá.")
+    @Tool(description = "Tra điều kiện và quyền lợi các hạng thành viên.")
     public String getMembershipTierDetails() {
-        try {
-            List<MembershipTier> tiers = membershipTierRepository.findAllByOrderByTierIdAsc();
-            if (tiers.isEmpty()) {
-                return "Hệ thống gồm 4 cấp bậc độc giả: Thợ Cày (Cấp I), Cao Thủ Cày (Cấp II), Lão Nông (Cấp III), Đại Điền Chủ (Cấp IV VIP).";
-            }
-
-            StringBuilder sb = new StringBuilder("Chính sách Hạng Thành Viên & Đặc Quyền Độc Giả HALM BOOK:\n");
-            for (MembershipTier t : tiers) {
-                sb.append(String.format("• Hạng %s: Yêu cầu đọc tối thiểu %d cuốn sách (hoặc tích lũy %d Khoai). Quyền lợi: Giảm %d%% phí thuê sách trọn đời. %s\n",
-                        t.getTierName(),
-                        t.getMinBooksRequired() != null ? t.getMinBooksRequired() : 0,
-                        t.getMinPotatoRequired() != null ? t.getMinPotatoRequired() : 0,
-                        t.getDiscountPercent() != null ? t.getDiscountPercent() : 0,
-                        t.getDescription() != null ? t.getDescription() : ""));
-            }
-            sb.append("\nĐặc biệt: HALM BOOK cam kết BẢO LƯU TRỌN ĐỜI thứ hạng thành viên mà không bao giờ bị tụt cấp hàng năm.");
-            return sb.toString();
-        } catch (Exception e) {
-            return "Lỗi khi tra cứu hạng thành viên: " + e.getMessage();
-        }
+        return answers.tiers();
     }
 
-    @Tool(description = "Sử dụng hàm này khi người dùng hỏi về thông tin tài khoản cá nhân của chính họ như 'tôi có bao nhiêu khoai', 'tôi đang hạng gì', 'tôi đã đọc bao nhiêu cuốn sách'.")
+    @Tool(description = "Tra số dư Khoai, hạng và chuỗi điểm danh của bạn đọc hiện tại.")
     public String getMyReaderAccountInfo() {
         try {
             int accountId = customerService.getCurrentAccountId();
@@ -184,7 +240,7 @@ public class ChatService {
 
             String tierName = customer.getMembershipTier() != null ? customer.getMembershipTier().getTierName() : "Thợ Cày 🥉";
             int potato = customer.getPotatoBalance() != null ? customer.getPotatoBalance() : 0;
-            int streak = customer.getStreakDays() != null ? customer.getStreakDays() : 0;
+            int streak = MascotAnswers.streak(customer);
 
             return String.format(
                     "Thông tin bạn đọc của bạn:\n• Họ tên: %s\n• Hạng thành viên hiện tại: %s\n• Số dư Ví Khoai Tây: %,d 🥔\n• Chuỗi ngày điểm danh liên tiếp: %d ngày 🔥",
@@ -212,61 +268,122 @@ public class ChatService {
 
     private String chatTurn(ChatRequest chatRequest, String accountId, String conversationId) {
         Customer customer = resolveCustomer(accountId);
-        List<Message> context = new ArrayList<>();
+        String question = chatRequest.message();
+        String reply = answers.direct(question, customer).orElseGet(() -> {
+            try {
+                return askGemini(question, customer, conversationId);
+            } catch (AiChatException failure) {
+                // Only persist a genuine, relevant catalog result. Never store the provider error.
+                return answers.catalogFallback(question).orElseThrow(() -> failure);
+            }
+        });
+        // Both paths commit a complete turn. A failed write must reach the caller.
         if (customer != null) {
-            List<Chat_Message> stored = historyStore.read(customer);
-            for (Chat_Message message : stored.subList(Math.max(0, stored.size() - 20), stored.size())) {
+            historyStore.saveTurn(customer, question, reply);
+        } else {
+            chatMemory.add(conversationId, List.of(new UserMessage(question), new AssistantMessage(reply)));
+        }
+        return reply;
+    }
+
+    private String askGemini(String question, Customer customer, String conversationId) {
+        String normalized = MascotAnswers.normalize(question);
+        boolean detailed = DETAILED.matcher(normalized).find();
+        int limit = detailed || FOLLOW_UP.matcher(normalized).find() ? 10 : 8;
+        List<Message> context = new ArrayList<>(limit);
+        if (customer != null) {
+            for (Chat_Message message : historyStore.recent(customer, limit)) {
                 context.add("USER".equalsIgnoreCase(message.getSender())
-                        ? new UserMessage(message.getContent()) : new AssistantMessage(message.getContent()));
+                        ? new UserMessage(message.getContent())
+                        : new AssistantMessage(MascotAnswers.forContext(message.getContent())));
             }
         } else {
-            context.addAll(chatMemory.get(conversationId));
-        }
-        String aiResponse;
-        try {
-            // 2. Định nghĩa System Prompt hình tượng Linh vật Củ Khoai Tây
-            String systemPrompt = """
-                    Bạn là "Khoai Nhỏ" - Mascot linh vật củ khoai tây đại diện cho nền tảng đọc sách thông minh HALM BOOK.
-                    
-                    Về ngoại hình của bạn:
-                    - Bạn là một củ khoai tây màu vàng ươm tròn trĩnh, có đôi má hồng phấn, đôi mắt to tròn lấp lánh và nụ cười rạng rỡ.
-                    - Trên đỉnh đầu bạn có một chồi lá xanh non tươi tắn đung đưa theo cảm xúc.
-                    - Bạn có hai tay và hai chân nhỏ nhắn đi đôi ủng nâu xinh xắn, thường ôm cuốn sách bìa da cổ điển.
-                    
-                    Về tính cách & văn phong:
-                    - Rất yêu sách, thông thái, dí dỏm, thân thiện và ấm áp.
-                    - Xưng hô: Tự xưng là "Khoai Nhỏ" hoặc "mình", gọi người dùng là "bạn đọc", "bạn ơi" hoặc tên của họ nếu biết.
-                    - Sử dụng tiếng Việt chuẩn mực, ngắn gọn, súc tích, bố cục dòng rõ ràng.
-                    - Khi người dùng hỏi về sách, gói nạp khoai, giá cả, đánh giá hoặc hạng thành viên, BẮT BUỘC sử dụng các công cụ (tools) được cung cấp để tra cứu dữ liệu thật trong cơ sở dữ liệu thay vì tự bịa đặt.
-                    """;
-
-            // 3. Gọi Gemini qua Spring AI Client
-            aiResponse = chatClient.prompt()
-                    .system(systemPrompt)
-                    .messages(context)
-                    .user(chatRequest.message())
-                    .tools(this)
-                    .call()
-                    .content();
-
-            if (aiResponse == null || aiResponse.isBlank()) {
-                throw new IllegalStateException("AI returned an empty response");
+            List<Message> previous = chatMemory.get(conversationId);
+            for (Message message : previous.subList(Math.max(0, previous.size() - limit), previous.size())) {
+                context.add(message instanceof AssistantMessage
+                        ? new AssistantMessage(MascotAnswers.forContext(message.getText())) : message);
             }
-        } catch (Exception e) {
-            AiChatException failure = AiChatException.from(e);
-            org.slf4j.LoggerFactory.getLogger(ChatService.class).warn(
-                    "AI request failed: code={}, upstreamStatus={}, type={}",
-                    failure.errorCode(), failure.upstreamStatus(), e.getClass().getSimpleName());
-            // An unsuccessful generation must not become a saved BOT message or HTTP 200.
-            throw failure;
         }
-        // Persistence failures propagate, instead of claiming that an unsaved message succeeded.
-        if (customer != null) {
-            historyStore.saveTurn(customer, chatRequest.message(), aiResponse);
-        } else {
-            chatMemory.add(conversationId, List.of(new UserMessage(chatRequest.message()), new AssistantMessage(aiResponse)));
+        List<String> candidates = candidateModelsForTurn();
+        AiChatException lastFailure = null;
+        for (String modelName : candidates) {
+            long started = ticker.getAsLong();
+            try {
+                var requestOptions = options.mutate().maxTokens(detailed ? 1024 : 512);
+                if (modelName != null) {
+                    requestOptions.model(modelName);
+                }
+                String aiResponse = chatClient.prompt()
+                        .system(SYSTEM_PROMPT)
+                        .messages(context)
+                        .user(question)
+                        .options(requestOptions)
+                        .call()
+                        .content();
+
+                if (aiResponse == null || aiResponse.isBlank()) {
+                    throw new IllegalStateException("AI returned an empty response");
+                }
+                if (modelName != null) {
+                    modelCooldowns.remove(modelName);
+                }
+                provider = new ProviderState("ONLINE", ticker.getAsLong());
+                return aiResponse;
+            } catch (Exception e) {
+                AiChatException failure = AiChatException.from(e);
+                lastFailure = failure;
+                long cooldownNanos = cooldownForUpstreamStatus(failure.upstreamStatus());
+                log.warn("AI request failed: model={}, code={}, upstreamStatus={}, elapsedMs={}, causes={}",
+                        modelName != null ? modelName : "default",
+                        failure.errorCode(), failure.upstreamStatus(),
+                        Duration.ofNanos(ticker.getAsLong() - started).toMillis(), failure.causeTypes());
+                if (cooldownNanos > 0L && modelName != null) {
+                    modelCooldowns.put(modelName, ticker.getAsLong() + cooldownNanos);
+                    continue;
+                }
+                break;
+            }
         }
-        return aiResponse;
+        if (lastFailure.upstreamStatus() != 400) provider = new ProviderState("LIMITED", ticker.getAsLong());
+        throw lastFailure;
+    }
+
+    private List<String> candidateModelsForTurn() {
+        if (modelCandidates.isEmpty()) {
+            return Collections.singletonList(null);
+        }
+        long now = ticker.getAsLong();
+        List<String> active = new ArrayList<>(modelCandidates.size());
+        String earliestRecoveryModel = null;
+        long closestRemaining = Long.MAX_VALUE;
+        for (String candidate : modelCandidates) {
+            Long cooldownUntil = modelCooldowns.get(candidate);
+            if (cooldownUntil == null) {
+                active.add(candidate);
+            } else if (now - cooldownUntil >= 0L) {
+                modelCooldowns.remove(candidate, cooldownUntil);
+                active.add(candidate);
+            } else {
+                long remaining = cooldownUntil - now;
+                if (remaining < closestRemaining) {
+                    closestRemaining = remaining;
+                    earliestRecoveryModel = candidate;
+                }
+            }
+        }
+        if (!active.isEmpty()) {
+            return active;
+        }
+        return earliestRecoveryModel != null ? List.of(earliestRecoveryModel) : modelCandidates;
+    }
+
+    private static long cooldownForUpstreamStatus(int upstreamStatus) {
+        return switch (upstreamStatus) {
+            case 429 -> RATE_LIMIT_COOLDOWN_NANOS;
+            case 404 -> MISSING_MODEL_COOLDOWN_NANOS;
+            case 503 -> UNAVAILABLE_COOLDOWN_NANOS;
+            default -> 0L;
+        };
     }
 
     public List<Map<String, Object>> getChatHistory(String accountId) {

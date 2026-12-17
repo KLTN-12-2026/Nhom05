@@ -33,18 +33,18 @@ class AppReviewPolicyTests {
         bits.set(10);
         assertTrue(AppCoverageService.status(basis,bits,List.of()).canEvaluate());
     }
-    @Test void appReviewRechecksCoverageAndWebKeepsItsLegacyRule() {
+    @Test void appAndWebRecheckTheSameUnroundedVersionedProgress() {
         var service = new EvaluateServiceImpl();
         var accounts = mock(CustomerRepository.class);
         var books = mock(BookRepository.class);
         var records = mock(AccessRecordRepository.class);
         var reviews = mock(EvaluateRepository.class);
-        var coverage = mock(AppCoverageService.class);
+        var coverage = mock(ReadingProgressService.class);
         ReflectionTestUtils.setField(service,"customerRepository",accounts);
         ReflectionTestUtils.setField(service,"bookRepository",books);
         ReflectionTestUtils.setField(service,"accessRecordRepository",records);
         ReflectionTestUtils.setField(service,"evaluateRepository",reviews);
-        ReflectionTestUtils.setField(service,"appCoverage",coverage);
+        ReflectionTestUtils.setField(service,"readingProgress",coverage);
         Book book = new Book(); book.setBook_id("B"); book.setTotalPages(2);
         Customer user = new Customer(); user.setCustomer_id("C");
         var req = new EvaluateCreateRequest("B",4,"Bài đánh giá",null);
@@ -53,12 +53,15 @@ class AppReviewPolicyTests {
         when(records.findByCustomerIdAndBookId("C","B")).thenReturn(Optional.of(new Access_Record()));
         when(reviews.save(any(Evaluate.class))).thenAnswer(call -> call.getArgument(0));
         var bits = new BitSet(); bits.set(0,4999);
-        when(coverage.eligibility(user,book)).thenReturn(AppCoverageService.status(basis,bits,List.of()));
-        assertTrue(service.checkEvaluateEligibility("B",1).canEvaluate());
-        assertEquals(4,service.createEvaluate(req,1).getStar());
+        when(coverage.status(user,book)).thenReturn(AppCoverageService.status(basis,bits,List.of()));
+        doCallRealMethod().when(coverage).requireReview(user,book);
+        assertFalse(service.checkEvaluateEligibility("B",1).canEvaluate());
+        assertThrows(ResponseStatusException.class, () -> service.createEvaluate(req,1));
         assertThrows(ResponseStatusException.class, () -> service.createAppEvaluate(req,user,book));
         bits.set(4999);
-        when(coverage.eligibility(user,book)).thenReturn(AppCoverageService.status(basis,bits,List.of()));
+        when(coverage.status(user,book)).thenReturn(AppCoverageService.status(basis,bits,List.of()));
+        assertTrue(service.checkEvaluateEligibility("B",1).canEvaluate());
+        assertEquals(4,service.createEvaluate(req,1).getStar());
         assertEquals(4,service.createAppEvaluate(req,user,book).getStar());
         assertEquals(10,user.getPotatoBalance());
     }
@@ -86,11 +89,15 @@ class AppReviewPolicyTests {
             AppCoverageService.Batch batch = call.getArgument(2);
             return AppCoverageService.status(basis, AppCoverageService.validate(batch,basis),batch.spans());
         });
-        var api = MockMvcBuilders.standaloneSetup(
-            new AppCoverageController(sessions,accounts,books,coverage,reviews)).build();
+        var shared = mock(ReadingProgressService.class);
+        when(shared.status(user,book)).thenReturn(AppCoverageService.status(basis,AppCoverageService.validate(
+            new AppCoverageService.Batch("v1",1,List.of(List.of(0,5000))),basis),List.of()));
+        var controller = new AppCoverageController(sessions,accounts,books,coverage,reviews);
+        ReflectionTestUtils.setField(controller,"readingProgress",shared);
+        var api = MockMvcBuilders.standaloneSetup(controller).build();
         String url = "/api/app/books/B/coverage";
         api.perform(get(url))
-            .andExpect(jsonPath("$.canEvaluate").value(false));
+            .andExpect(jsonPath("$.canEvaluate").value(true));
         api.perform(post(url)
             .contentType("application/json").content("""
             {"contentVersion":"v1","offsetVersion":1,"spans":[[0,5000]]}

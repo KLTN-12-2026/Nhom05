@@ -22,6 +22,15 @@ public interface ChatMessageRepository extends JpaRepository<Chat_Message, Integ
     @Query("SELECT m FROM Chat_Message m WHERE m.chat_session.customer.customer_id = :customerId ORDER BY m.sent_at ASC, m.chatMessage_id ASC")
     List<Chat_Message> findByCustomerIdOrderBySentAtAsc(@Param("customerId") String customerId);
 
+    @Query("""
+            SELECT m FROM Chat_Message m
+            WHERE m.chat_session.customer.customer_id = :customerId
+              AND UPPER(m.sender) IN ('USER', 'BOT')
+            ORDER BY m.sent_at DESC, m.chatMessage_id DESC
+            """)
+    List<Chat_Message> findRecentForChat(@Param("customerId") String customerId,
+                                          org.springframework.data.domain.Pageable page);
+
     @Modifying
     @Query("DELETE FROM Chat_Message m WHERE m.chat_session IN (SELECT s FROM Chat_Session s WHERE s.customer.customer_id = :customerId)")
     void deleteByCustomerId(@Param("customerId") String customerId);

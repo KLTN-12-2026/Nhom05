@@ -1,3 +1,5 @@
+import { useReaderAccount } from './useReaderAccount';
+import { getAuthenticatedReaderAccount, annotationStorageKeys } from './readerAccount';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { Asset } from 'expo-asset';
 import * as MusicFiles from 'expo-file-system/legacy';
@@ -7,6 +9,7 @@ import { useReadingAccess } from './useReadingAccess';
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Alert,
   Animated,
   Dimensions,
@@ -48,9 +51,9 @@ import {
   Languages,
   Trash2,
 } from 'lucide-react-native';
-import { PREVIEW_CHAPTER_LIMIT } from './bookContentService';
+
 import { useAppNavigation, type BookData } from './navigation';
-import { findReaderChapter, resolveReaderSource, type ReaderDocument, type ReaderPosition } from './readerDocument';
+import { findReaderChapter, resolveReaderSource, type ReaderDocument, type ReaderPosition, type TrialLoginPosition } from './readerDocument';
 import { saveReaderPosition } from './readerPositionStore';
 import { useReaderCoverage } from './useReaderCoverage';
 import { mapLines } from './readerCoverage';
@@ -62,6 +65,7 @@ import {
   isRangeHighlighted, normalizeReaderHighlights, rangeInParagraph, removeReaderHighlight, saveHighlightNote,
   type HighlightItem, type TextRange,
 } from './readerHighlights';
+import { loadSharedNotes, savePdfProgress, saveSharedNotes, type PreservedNotes } from './readerSync';
 import { readHighlightData, writeHighlightData } from './readerHighlightStorage';
 import { isPersonalOrLocalBook } from './rentalService';
 
@@ -367,9 +371,30 @@ function MarqueeText({ text, style }: { text: string; style: any }) {
 
 export default function ManHinhDoc({ onBack, book }: ReaderProps) {
   const { isLoggedIn, isDarkMode, setFooterVisible } = useAppNavigation();
+  const readerAccount = useReaderAccount(isLoggedIn);
   const personal = isPersonalOrLocalBook(book);
-  const { accessInfo, retryAccess } = useReadingAccess(book?.id ?? '', personal || book?.isTrialMode === true, isLoggedIn);
-  const source = resolveReaderSource(personal, book?.isTrialMode, accessInfo);
+  const trialLogin = useRef<TrialLoginPosition | null>(null);
+  const [loginOwner, setLoginOwner] = useState<string | null>(null);
+  const fromTrial = !!loginOwner && loginOwner === readerAccount && isLoggedIn && !personal;
+
+  const finishTrialLogin = useCallback(async (snapshot: Omit<TrialLoginPosition, 'account'>) => {
+    const account = await getAuthenticatedReaderAccount().catch(() => null);
+    if (!account || snapshot.bookId !== book?.id) return;
+    trialLogin.current = { ...snapshot, account };
+    setLoginOwner(account);
+  }, [book?.id]);
+
+  useEffect(() => {
+    if (!isLoggedIn || (readerAccount && loginOwner && readerAccount !== loginOwner)) {
+      trialLogin.current = null;
+      setLoginOwner(null);
+    }
+  }, [readerAccount, isLoggedIn, loginOwner]);
+
+  const { accessInfo, retryAccess } = useReadingAccess(book?.id ?? '', personal || (book?.isTrialMode === true && !fromTrial), isLoggedIn, readerAccount);
+  const resolved = resolveReaderSource(personal, fromTrial ? undefined : book?.isTrialMode, accessInfo);
+  // Expired or unverified access must never grant the full book. Keep the public excerpt available.
+  const source = fromTrial && resolved === 'denied' ? 'preview' : resolved;
 
   useEffect(() => {
     setFooterVisible?.(false);
@@ -388,15 +413,20 @@ export default function ManHinhDoc({ onBack, book }: ReaderProps) {
       onRetry={source === 'denied' && isLoggedIn ? retryAccess : undefined} />;
   }
   return (
-    <ReaderDocumentLoader key={JSON.stringify([book.id, source, isLoggedIn])} book={book} source={source}
+    <ReaderDocumentLoader key={JSON.stringify([book.id, source, isLoggedIn, readerAccount, fromTrial])} book={book} source={source}
+      trialLogin={fromTrial ? trialLogin : undefined}
+      loginAccess={fromTrial ? accessInfo : undefined}
       isLoggedIn={isLoggedIn} dark={isDarkMode} onBack={onBack} onAccessDenied={retryAccess}>
-      {session => <ReaderView {...session} onBack={onBack} book={book} />}
+      {session => <ReaderView key={JSON.stringify([session.account, session.document.id, session.document.version])}
+          {...session} onBack={onBack} book={book} onTrialLogin={finishTrialLogin} onNoteExpiry={retryAccess} />}
     </ReaderDocumentLoader>
   );
 }
 
-function ReaderView({ onBack, book, document, account, position }: {
+function ReaderView({ onBack, book, document, account, position, onTrialLogin, onNoteExpiry }: {
+  onNoteExpiry: () => void;
   onBack: () => void;
+  onTrialLogin: (snapshot: Omit<TrialLoginPosition, 'account'>) => void;
   book: BookData;
   document: ReaderDocument;
   account: string;
@@ -406,7 +436,7 @@ function ReaderView({ onBack, book, document, account, position }: {
   const [isTocOpen, setIsTocOpen] = useState(chapterMissing);
   const currentScrollYRef = useRef(position.scrollY);
   const insets = useSafeAreaInsets();
-  const { isLoggedIn, showLoginAlert } = useAppNavigation();
+  const { isLoggedIn, showLoginAlert, navigate } = useAppNavigation();
   const chapters = document.units;
   const [currentChapterIndex, setCurrentChapterIndex] = useState(position.unitIndex);
   const { appearance: { fontSize, fontFamilyId, inkColor, themeKey, readerMode }, updateAppearance } = useReaderAppearance();
@@ -423,7 +453,7 @@ function ReaderView({ onBack, book, document, account, position }: {
   const readingAnchor = useRef(position.unitIndex);
   const chapterStarts = useMemo(() => new Set(document.chapters.map(chapter => chapter.firstUnitIndex)), [document]);
   const isTrialRestricted = document.source === 'preview';
-  const canUnlockMore = isTrialRestricted && chapters.length === PREVIEW_CHAPTER_LIMIT;
+  const canUnlockMore = isTrialRestricted;
   const pendingScroll = useRef<{ unitIndex: number; y: number } | null>({ unitIndex: position.unitIndex, y: position.scrollY });
   const shouldPersistProgressRef = useRef(!book.startFromBeginning);
   const pendingPosition = useRef<ReaderPosition | null>(null);
@@ -433,8 +463,13 @@ function ReaderView({ onBack, book, document, account, position }: {
     clearTimeout(positionTimer.current);
     const next = pendingPosition.current;
     pendingPosition.current = null;
-    if (next) void saveReaderPosition(account, document.source, document.id, next).catch(() => {});
-  }, [account, document.id, document.source]);
+    if (next) {
+      void saveReaderPosition(account, document.source, document.id, next).catch(() => {});
+      if (document.source === 'rental' && document.format === 'PDF') {
+        void savePdfProgress(account, document, next.unitIndex).catch(() => {});
+      }
+    }
+  }, [account, document]);
   useEffect(() => flushPosition, [flushPosition]);
 
   const rememberPosition = (unitIndex: number, scrollY: number) => {
@@ -464,6 +499,22 @@ function ReaderView({ onBack, book, document, account, position }: {
     void updateAppearance({ readerMode: mode });
   };
 
+  const requestTrialLogin = (message: string, finished = false) => {
+    if (!isTrialRestricted || account !== 'guest') {
+      showLoginAlert(message);
+      return;
+    }
+    const unitIndex = finished ? chapters.length - 1 : readingAnchor.current;
+    const unit = chapters[unitIndex];
+    const snapshot = {
+      bookId: document.id, version: document.version, format: document.format,
+      unitIndex, scrollY: unitIndex === readingAnchor.current ? currentScrollYRef.current : 0,
+      sourcePage: unit.sourcePage, previewPages: chapters.length, finished,
+      anchor: document.format === 'EPUB' ? unit.content.find(line => line.length >= 12)?.slice(0, 60) : undefined,
+    };
+    showLoginAlert(message, () => onTrialLogin(snapshot));
+  };
+
   const handleSelectChapterIndex = (target: number, scrollY = 0) => {
     if (canUnlockMore && target >= chapters.length) {
       const promptToRent = () => Alert.alert('Cần thuê sách để đọc tiếp', 'Bạn đã đọc hết phần dùng thử.', [
@@ -471,7 +522,7 @@ function ReaderView({ onBack, book, document, account, position }: {
         { text: 'Quay lại', onPress: onBack },
       ]);
       if (isLoggedIn) promptToRent();
-      else showLoginAlert('Đăng nhập để tiếp tục thuê và đọc sách.', promptToRent);
+      else requestTrialLogin('Đăng nhập để tiếp tục thuê và đọc sách.', true);
       return;
     }
     if (!Number.isInteger(target) || target < 0 || target >= chapters.length) return;
@@ -510,6 +561,9 @@ function ReaderView({ onBack, book, document, account, position }: {
   // Dấu trang & Vùng tô sáng
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(DEFAULT_BOOKMARKS);
   const [highlights, setHighlights] = useState<HighlightItem[]>(DEFAULT_HIGHLIGHTS);
+  const [preserved, setPreserved] = useState<PreservedNotes>({ preservedCount: 0, expired: false });
+  const [noteRetry, setNoteRetry] = useState(0);
+  const [notesUnavailable, setNotesUnavailable] = useState(false);
   const highlightText = useMemo(() => createHighlightText(activeChapter.content), [activeChapter.content]);
   const highlightsByParagraph = useMemo(
     () => indexReaderHighlights(highlights, currentChapterIndex, activeChapter.content),
@@ -526,48 +580,62 @@ function ReaderView({ onBack, book, document, account, position }: {
     setIsBookmarksModalOpen(false);
   };
 
-  // Giữ khóa cũ cho bản thử và tài liệu cá nhân. Ghi chú mới của sách thuê tách theo tệp và tài khoản.
-  const annotationKey = document.source === 'rental'
-    ? [account, document.source, document.id, document.version].map(encodeURIComponent).join(':') : document.id;
-  const highlightKey = '@halm_reader_highlights_' + annotationKey;
-  const bookmarkKey = '@halm_reader_bookmarks_' + annotationKey;
-  const [annotationsLoaded, setAnnotationsLoaded] = useState(false);
-  const savedHighlights = useRef(DEFAULT_HIGHLIGHTS);
+  const annotationKeys = annotationStorageKeys(account, document);
+  const highlightKey = annotationKeys?.highlight;
+  const bookmarkKey = annotationKeys?.bookmark;
+  const [loadedAnnotationKey, setLoadedAnnotationKey] = useState<string | null>(null);
+  const annotationsLoaded = Boolean(highlightKey && loadedAnnotationKey === highlightKey && isLoggedIn);
+  const savedHighlights = useRef<HighlightItem[] | null>(null);
+  const savingHighlight = useRef(false);
   const savedBookmarks = useRef(DEFAULT_BOOKMARKS);
   useEffect(() => {
     let active = true;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
     const parseList = (value: string | null) => {
       try {
-        const list = value ? JSON.parse(value) : [];
-        return Array.isArray(list) ? list : [];
+        const list = value === null ? [] : JSON.parse(value);
+        return Array.isArray(list) ? list : null;
       } catch {
-        return [];
+        return null;
       }
     };
-    void Promise.all([readHighlightData(highlightKey), AsyncStorage.getItem(bookmarkKey)]).then(([hl, bm]) => {
-      if (!active) return;
-      const storedHighlights = parseList(hl).filter((entry: HighlightItem) => entry && entry.id !== 'hl-demo-1' && entry.id !== 'hl-demo-2');
-      const storedBookmarks = parseList(bm).filter(Boolean);
-      const normalized = normalizeReaderHighlights(storedHighlights, chapters);
-      savedHighlights.current = storedHighlights;
+    if (!highlightKey || !bookmarkKey || !isLoggedIn) return;
+    void Promise.all([readHighlightData(highlightKey), AsyncStorage.getItem(bookmarkKey)]).then(async ([hl, bm]) => {
+      if (!active || await getAuthenticatedReaderAccount() !== account || !active) return;
+      const storedHighlights = parseList(hl)?.filter((entry: HighlightItem) => entry && entry.id !== 'hl-demo-1' && entry.id !== 'hl-demo-2');
+      const storedBookmarks = (parseList(bm) ?? []).filter(Boolean);
+      // Preserve unreadable data on disk. Only a missing key represents a new empty list.
+      const local = storedHighlights ? normalizeReaderHighlights(storedHighlights, chapters) : null;
+      let info: PreservedNotes = { preservedCount: 0, expired: false };
+      const normalized = local && document.source !== 'personal'
+        ? await loadSharedNotes(account, document, local, highlightKey, summary => { info = summary; }).catch(() => null) : local;
+      if (!active || await getAuthenticatedReaderAccount() !== account || !active) return;
+      if (info.expiresInMs != null && info.expiresInMs <= 2_147_000_000) {
+        expiry = setTimeout(() => {
+          if (!active) return;
+          savedHighlights.current = null;
+          setHighlights([]);
+          onNoteExpiry();
+        }, Math.max(0, info.expiresInMs));
+      }
+      setPreserved(info);
+      setNotesUnavailable(normalized === null);
+      savedHighlights.current = normalized;
       savedBookmarks.current = storedBookmarks;
-      setHighlights(JSON.stringify(normalized) === JSON.stringify(storedHighlights) ? storedHighlights : normalized);
+      setHighlights(normalized ?? DEFAULT_HIGHLIGHTS);
       setBookmarks(storedBookmarks);
-      setAnnotationsLoaded(true);
+      setLoadedAnnotationKey(highlightKey);
     }).catch(() => {});
-    return () => { active = false; };
-  }, [highlightKey, bookmarkKey, chapters]);
+    return () => { active = false; clearTimeout(expiry); };
+  }, [highlightKey, bookmarkKey, chapters, account, document, isLoggedIn, noteRetry, onNoteExpiry]);
 
   useEffect(() => {
-    if (annotationsLoaded && savedHighlights.current !== highlights) {
-      writeHighlightData(highlightKey, highlights);
+    if (bookmarkKey && isLoggedIn && annotationsLoaded && savedBookmarks.current !== bookmarks) {
+      void getAuthenticatedReaderAccount().then(owner => {
+        if (owner === account) return AsyncStorage.setItem(bookmarkKey, JSON.stringify(bookmarks));
+      }).catch(() => {});
     }
-  }, [annotationsLoaded, highlightKey, highlights]);
-  useEffect(() => {
-    if (annotationsLoaded && savedBookmarks.current !== bookmarks) {
-      void AsyncStorage.setItem(bookmarkKey, JSON.stringify(bookmarks)).catch(() => {});
-    }
-  }, [annotationsLoaded, bookmarkKey, bookmarks]);
+  }, [annotationsLoaded, bookmarkKey, bookmarks, isLoggedIn, account]);
 
   // =========================================================================
   // BÔI ĐEN VĂN BẢN VÀ THANH CÔNG CỤ HALMBOOK (3 CHỨC NĂNG)
@@ -664,6 +732,7 @@ function ReaderView({ onBack, book, document, account, position }: {
   // Modal Ghi chú
   const [isNoteModalOpen, setIsNoteModalOpen] = useState(false);
   const [noteInputText, setNoteInputText] = useState('');
+  const [noteError, setNoteError] = useState('');
   const [editingNoteId, setEditingNoteId] = useState<string>();
 
   // Modal Dịch thuật
@@ -752,13 +821,59 @@ function ReaderView({ onBack, book, document, account, position }: {
     setSelectedRange({ ...selectedRange, range, text: highlightText.text.slice(range.start, range.end) });
   };
 
-  const handleToggleHighlight = (remove = selectedIsHighlighted) => {
-    if (!annotationsLoaded || !selectedRange) return;
+  const requireAnnotationOwner = async () => {
+    if (!isLoggedIn || account === 'guest' || await getAuthenticatedReaderAccount().catch(() => null) !== account) {
+      requestTrialLogin('Vui lòng đăng nhập để sử dụng đánh dấu và ghi chú.');
+      return false;
+    }
+    const ready = annotationsLoaded && savedHighlights.current !== null;
+    if (!ready) showToast('Chưa tải được ghi chú. Vui lòng thử lại.');
+    return ready;
+  };
+
+  const commitHighlights = async (change: (previous: HighlightItem[]) => HighlightItem[]) => {
+    if (savingHighlight.current) return false;
+    savingHighlight.current = true;
+    try {
+      if (!await requireAnnotationOwner() || !highlightKey || !savedHighlights.current) return false;
+      const previous = savedHighlights.current;
+      const edited = change(previous);
+      let next = edited;
+      if (document.source === 'personal') {
+        await writeHighlightData(highlightKey, next);
+      } else {
+        const saved = await saveSharedNotes(highlightKey, account, document, previous, edited);
+        next = saved.items;
+        if (saved.pending && await getAuthenticatedReaderAccount() === account) {
+          Alert.alert('Đã lưu trên thiết bị', 'Ứng dụng sẽ thử đồng bộ lại khi bạn mở sách hoặc lưu ghi chú tiếp theo.');
+        }
+      }
+      if (await getAuthenticatedReaderAccount() !== account) return false;
+      savedHighlights.current = next;
+      setHighlights(next);
+      return true;
+    } catch (error: any) {
+      if (error?.response?.status === 403) {
+        setHighlights([]);
+        savedHighlights.current = null;
+        setNoteRetry(value => value + 1);
+      }
+      if (isNoteModalOpen) setNoteError('Chưa lưu được ghi chú. Vui lòng thử lại.');
+      else Alert.alert('Chưa lưu được thay đổi', 'Vui lòng kiểm tra kết nối và bộ nhớ rồi thử lại.');
+      return false;
+    } finally {
+      savingHighlight.current = false;
+    }
+  };
+
+  const handleToggleHighlight = async (remove = selectedIsHighlighted) => {
+    if (!selectedRange) return;
     const { range } = selectedRange;
     const item = createHighlight(selectedRange);
-    setHighlights(previous => remove
+    const saved = await commitHighlights(previous => remove
       ? removeReaderHighlight(previous, currentChapterIndex, range, highlightText)
       : addReaderHighlight(previous, item, range, highlightText));
+    if (!saved) return;
     setSelectedRange(null);
     setIsToolbarVisible(false);
     setToolbarCoords(null);
@@ -777,19 +892,27 @@ function ReaderView({ onBack, book, document, account, position }: {
     ]);
   };
 
-  const handleOpenNoteModal = () => {
+  const handleOpenNoteModal = async () => {
+    if (!await requireAnnotationOwner()) return;
     if (!annotationsLoaded || !selectedRange) return;
     const note = findHighlightNote(highlights, currentChapterIndex, selectedRange.range);
     setEditingNoteId(note?.id);
+    setNoteError('');
     setNoteInputText(note?.text ?? '');
     setIsNoteModalOpen(true);
   };
 
-  const handleSaveNote = () => {
+  const handleSaveNote = async () => {
     if (!selectedRange) return;
-    const item = createHighlight(selectedRange);
     const value = noteInputText.trim();
-    setHighlights(previous => saveHighlightNote(previous, item, selectedRange.range, highlightText, value, editingNoteId));
+    if (!value) {
+      setNoteError('Vui lòng nhập nội dung ghi chú.');
+      return;
+    }
+    const item = createHighlight(selectedRange);
+    const saved = await commitHighlights(previous =>
+      saveHighlightNote(previous, item, selectedRange.range, highlightText, value, editingNoteId));
+    if (!saved) return;
     setIsNoteModalOpen(false);
     showToast('Đã lưu ghi chú thành công');
   };
@@ -1018,7 +1141,8 @@ function ReaderView({ onBack, book, document, account, position }: {
 
   const isCurrentPositionBookmarked = !!currentMatchingBookmark;
 
-  const toggleBookmarkCurrentPosition = () => {
+  const toggleBookmarkCurrentPosition = async () => {
+    if (!await requireAnnotationOwner()) return;
     if (!annotationsLoaded) return;
     if (currentMatchingBookmark) {
       // Đang ở đúng vị trí dấu trang -> Gỡ dấu trang
@@ -1388,7 +1512,9 @@ function ReaderView({ onBack, book, document, account, position }: {
                   <View style={[styles.chapterDivider, { backgroundColor: currentTheme.border }]} />
                 </View>}
 
-                {/* Nội dung đoạn văn bản thật của sách */}
+                  {unit.scan && <Image source={{ uri: unit.scan.uri }} accessibilityLabel={unit.title}
+                    resizeMode="contain" style={{ width: '100%', aspectRatio: unit.scan.width / unit.scan.height }} />}
+                  {/* Nội dung đoạn văn bản thật của sách */}
                 {unit.content.map((paragraph, idx) => {
                   const markers = marksByParagraph.get(idx)
                     ?.filter(segment => segment.showMarker && getHighlightNotes(segment.highlight).length > 0) ?? [];
@@ -2129,11 +2255,11 @@ function ReaderView({ onBack, book, document, account, position }: {
             <View style={[styles.tocHeader, { borderBottomColor: currentTheme.border }]}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.tocHeaderTitle, { color: currentTheme.text }]}>
-                  {document.chapters.length ? 'Mục lục (' + document.chapters.length + ' chương)' : 'Trang hiển thị (' + chapters.length + ')'}
+                  {!isTrialRestricted && document.chapters.length ? 'Mục lục (' + document.chapters.length + ' chương)' : 'Trang hiển thị (' + chapters.length + ')'}
                 </Text>
                 {isTrialRestricted && (
                   <Text style={{ fontSize: 11, color: '#d97706', fontWeight: '600', marginTop: 2 }}>
-                    Bản đọc thử ({document.chapters.length} chương) • Đăng nhập và thuê sách để mở khóa toàn bộ
+                  Bản đọc thử ({chapters.length} trang) • Đăng nhập và thuê sách để mở khóa toàn bộ
                   </Text>
                 )}
                 {chapterMissing && (
@@ -2483,7 +2609,8 @@ function ReaderView({ onBack, book, document, account, position }: {
                           </View>
                           <TouchableOpacity
                             style={styles.deleteBookmarkBtn}
-                            onPress={() => {
+                            onPress={async () => {
+                              if (!await requireAnnotationOwner()) return;
                               setBookmarks((prev) => prev.filter((b) => b.id !== bm.id));
                               showToast(`Đã xóa dấu trang (Trang ${bm.page})`);
                             }}
@@ -2493,7 +2620,11 @@ function ReaderView({ onBack, book, document, account, position }: {
                         </TouchableOpacity>
                       ))
                     )
-                  ) : highlights.length === 0 ? (
+                    ) : annotationsLoaded && notesUnavailable ? (
+                      <TouchableOpacity style={styles.emptyBookmarksBox} onPress={() => setNoteRetry(value => value + 1)}>
+                        <Text style={styles.emptyBookmarksDesc}>Chưa tải được ghi chú. Thử lại</Text>
+                      </TouchableOpacity>
+                    ) : highlights.length === 0 && preserved.preservedCount > 0 ? null : highlights.length === 0 ? (
                     <View style={styles.emptyBookmarksBox}>
                       <Highlighter size={36} color="#C7C7CC" />
                       <Text style={styles.emptyBookmarksTitle}>Chưa có vùng tô sáng nào</Text>
@@ -2508,7 +2639,7 @@ function ReaderView({ onBack, book, document, account, position }: {
                         style={styles.highlightListItem}
                         onPress={() => {
                           if (!chapters[hl.chapterIndex]) return;
-                          setCurrentChapterIndex(hl.chapterIndex);
+                  handleSelectChapterIndex(hl.chapterIndex);
                           setIsBookmarksModalOpen(false);
                           showToast(`Đã nhảy tới ${hl.chapterTitle}`);
                         }}
@@ -2528,17 +2659,18 @@ function ReaderView({ onBack, book, document, account, position }: {
                             </TouchableOpacity>
                             <TouchableOpacity
                               style={styles.miniActionBtn}
-                              onPress={() => {
+                              onPress={async () => {
                                 const chapter = chapters[hl.chapterIndex];
                                 const range = hl.range;
                                 if (hl.noteOnly) {
                                   Alert.alert('Xóa ghi chú', 'Ghi chú này sẽ bị xóa khỏi danh sách.', [
                                     { text: 'Hủy', style: 'cancel' },
-                                    { text: 'Xóa', style: 'destructive', onPress: () => setHighlights(previous => previous.filter(item => item.id !== hl.id)) },
+                                    { text: 'Xóa', style: 'destructive', onPress: () => commitHighlights(previous => previous.filter(item => item.id !== hl.id)) },
                                   ]);
                                 } else if (chapter && range) {
-                                  setHighlights(previous => removeReaderHighlight(previous, hl.chapterIndex, range, createHighlightText(chapter.content)));
-                                  showToast('Đã bỏ tô vùng đã chọn');
+                                  const saved = await commitHighlights(previous =>
+                                    removeReaderHighlight(previous, hl.chapterIndex, range, createHighlightText(chapter.content)));
+                                  if (saved) showToast('Đã bỏ tô vùng đã chọn');
                                 }
                               }}
                             >
@@ -2548,7 +2680,20 @@ function ReaderView({ onBack, book, document, account, position }: {
                         </View>
                       </TouchableOpacity>
                     ))
-                  )}
+                    )}
+                    {!activeHighlight && bookmarksActiveTab === 'highlights' && preserved.preservedCount > 0 && (
+                      <TouchableOpacity style={styles.highlightListItem} activeOpacity={0.75}
+                        onPress={() => {
+                          closeBookmarks();
+                          navigate('bookDetail', { ...book, openNoteRental: true });
+                        }}>
+                        <Text style={styles.highlightNoteLabel}>{preserved.preservedCount} ghi chú đang được bảo lưu</Text>
+                        <Text style={styles.highlightNoteText}>
+                          {preserved.expired ? 'Sách đã hết hạn thuê. Gia hạn để xem lại toàn bộ ghi chú.' : 'Thuê sách để xem lại toàn bộ ghi chú.'}
+                        </Text>
+                        <Text style={styles.highlightNoteLabel}>{preserved.expired ? 'Gia hạn ngay' : 'Xem gói thuê'}</Text>
+                      </TouchableOpacity>
+                    )}
                 </ScrollView>
               </View>
             </TouchableWithoutFeedback>
@@ -2592,9 +2737,10 @@ function ReaderView({ onBack, book, document, account, position }: {
                   multiline
                   numberOfLines={4}
                   value={noteInputText}
-                  onChangeText={setNoteInputText}
+                  onChangeText={value => { setNoteInputText(value); setNoteError(''); }}
                   autoFocus
                 />
+                {!!noteError && <Text accessibilityRole="alert" style={{ color: '#B42318' }}>{noteError}</Text>}
 
                 <View style={styles.noteModalFooter}>
                   <TouchableOpacity

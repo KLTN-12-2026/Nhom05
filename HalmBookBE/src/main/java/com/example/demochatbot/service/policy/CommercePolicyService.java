@@ -35,9 +35,13 @@ public class CommercePolicyService {
             new RentalPlan("15", 15, "15 ngày", 18, false, true, 5), new RentalPlan("30", 30, "30 ngày", 25, false, true, 6),
             new RentalPlan("90", 90, "90 ngày", 50, false, true, 7), new RentalPlan("forever", 36500, "Mua đứt", 39, true, true, 8));
     }
+    @org.springframework.beans.factory.annotation.Value("${halm.initialization.enabled:true}")
+    private boolean initializationEnabled = true;
+
     @EventListener(ApplicationReadyEvent.class) @Transactional
     @org.springframework.core.annotation.Order(1)
     public void initialize() {
+        if (!initializationEnabled) return;
         Map<Integer, TierDto> metadata = new HashMap<>();
         tierService.getAllTiers().forEach(t -> metadata.put(t.getTierId(), t));
         for (MembershipTier tier : tiers.findAllByOrderByTierIdAsc()) {

@@ -14,13 +14,19 @@ export function getGuestConversationId() {
     return guestId;
 }
 
-export const sendChatMessage = async (message) => {
+export async function getMascotStatus(signal) {
+    const { data } = await axiosClient.get('/api/chat/status', { signal, timeout: 5000 });
+    return ['ONLINE', 'LIMITED'].includes(data?.aiStatus) ? data.aiStatus : 'READY';
+}
+
+export const sendChatMessage = async (message, onStatus) => {
     const owner = getChatOwner();
     const response = await axiosClient.post('/api/chat', {
         message, conversationId: getGuestConversationId(),
     }, { timeout: 120000 });
     const reply = response.data?.reply;
     if (typeof reply !== 'string' || !reply.trim()) throw new Error('AI chưa trả về câu trả lời.');
+    onStatus?.(response.data.aiStatus);
     if (owner === 'guest' && getChatOwner() === owner) {
         const stored = readStoredJson('halm_guest_chat_history', [], false);
         const history = Array.isArray(stored) ? stored : [];
@@ -38,6 +44,12 @@ export function getChatErrorMessage(error) {
         return data.message;
     }
     if (error?.response?.status === 429) return 'AI đang bận. Bạn chờ một chút rồi thử lại nhé.';
+    if (error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT') {
+        return 'Máy chủ phản hồi quá lâu. Bạn mở lại chat để kiểm tra trước khi gửi lại nhé.';
+    }
+    if (error?.code === 'ERR_NETWORK' || error?.response?.status === 502) {
+        return 'Chưa kết nối được với máy chủ HALM BOOK. Bạn kiểm tra mạng rồi thử lại nhé.';
+    }
     return 'Chưa xác nhận được tin nhắn đã lưu. Bạn mở lại chat để kiểm tra trước khi gửi lại.';
 }
 

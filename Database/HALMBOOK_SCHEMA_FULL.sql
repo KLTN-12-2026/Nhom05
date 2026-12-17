@@ -3,26 +3,21 @@
 -- DATABASE SCHEMA HOÀN CHỈNH (ĐÃ ĐỒNG BỘ TOÀN DIỆN VỚI BACKEND & FRONTEND)
 -- =============================================================================
 
-CREATE DATABASE IF NOT EXISTS halmbook CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE halmbook;
-
--- Tắt kiểm tra khóa ngoại tạm thời để tránh lỗi thứ tự nếu chạy script làm mới
-SET FOREIGN_KEY_CHECKS = 0;
+-- Chọn database trống trước khi chạy. Với hệ thống hiện có, dùng các migration bổ sung.
+-- Không xóa bảng, không tắt kiểm tra khóa ngoại và không chuyển sang database khác.
 
 -- =============================================================================
 -- 1. CÁC BẢNG ĐỘC LẬP / CẤU HÌNH BAN ĐẦU
 -- =============================================================================
 
 -- 1.1 Bảng Thể loại sách (Category)
-DROP TABLE IF EXISTS category;
-CREATE TABLE category (
+CREATE TABLE IF NOT EXISTS category (
     category_id INT AUTO_INCREMENT PRIMARY KEY,
     category_name VARCHAR(255) NOT NULL
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 1.2 Bảng Hạng thành viên độc giả (Membership Tier) - Đồng bộ HangTv.jsx
-DROP TABLE IF EXISTS membership_tier;
-CREATE TABLE membership_tier (
+CREATE TABLE IF NOT EXISTS membership_tier (
     tier_id INT AUTO_INCREMENT PRIMARY KEY,
     rank_order INT NULL,
     upgrade_reward INT NULL,
@@ -36,8 +31,7 @@ CREATE TABLE membership_tier (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 1.3 Bảng Gói nạp Khoai Tây (Potato Package) - Đồng bộ QLUuDaiVsGoi.jsx & ThanhToan.jsx
-DROP TABLE IF EXISTS potato_package;
-CREATE TABLE potato_package (
+CREATE TABLE IF NOT EXISTS potato_package (
     package_id INT AUTO_INCREMENT PRIMARY KEY,
     package_name VARCHAR(255) NOT NULL,            -- 'Gói Khởi Động 🥔', 'Gói VIP Tháng 🥔'
     potato_amount INT NOT NULL,                    -- Số khoai gốc (100, 500, 1200)
@@ -49,31 +43,16 @@ CREATE TABLE potato_package (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- 1.4 Bảng Mã khuyến mãi / Giảm giá (Promotion)
-DROP TABLE IF EXISTS promotion;
-CREATE TABLE promotion (
-    promotion_id VARCHAR(50) PRIMARY KEY,
-    promotion_name VARCHAR(255) NOT NULL,
-    description TEXT,
-    discount_percent INT DEFAULT 0,
-    discount_amount INT DEFAULT 0,
-    start_date DATETIME,
-    end_date DATETIME,
-    status VARCHAR(50) DEFAULT 'ACTIVE',
-    category_id INT NULL,
-    book_id VARCHAR(50) NULL,
-    CONSTRAINT fk_promotion_category FOREIGN KEY (category_id) REFERENCES category(category_id) ON DELETE SET NULL
-) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-
--- 1.5 Bảng Sách điện tử (Book)
-DROP TABLE IF EXISTS book;
-CREATE TABLE book (
+-- 1.4 Bảng Sách điện tử (Book)
+CREATE TABLE IF NOT EXISTS book (
     book_id VARCHAR(50) PRIMARY KEY,
     book_name VARCHAR(255) NOT NULL,
     isbn VARCHAR(50) NULL,
     author VARCHAR(255) NOT NULL,
     publisher VARCHAR(255),
     year_of_publication INT,
+    year_of_published INT,
+    table_of_contents LONGTEXT,
     total_pages INT DEFAULT 0,
     rent_price DOUBLE NOT NULL DEFAULT 0.0,
     read_count INT DEFAULT 0,
@@ -92,16 +71,28 @@ CREATE TABLE book (
     CONSTRAINT fk_book_category FOREIGN KEY (category_id) REFERENCES category(category_id) ON DELETE SET NULL
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-ALTER TABLE promotion ADD CONSTRAINT fk_promotion_book
-    FOREIGN KEY (book_id) REFERENCES book(book_id) ON DELETE RESTRICT ON UPDATE RESTRICT;
+-- 1.5 Bảng Mã khuyến mãi / Giảm giá (Promotion)
+CREATE TABLE IF NOT EXISTS promotion (
+    promotion_id VARCHAR(50) PRIMARY KEY,
+    promotion_name VARCHAR(255) NOT NULL,
+    description TEXT,
+    discount_percent INT DEFAULT 0,
+    discount_amount INT DEFAULT 0,
+    start_date DATETIME,
+    end_date DATETIME,
+    status VARCHAR(50) DEFAULT 'ACTIVE',
+    category_id INT NULL,
+    book_id VARCHAR(50) NULL,
+    CONSTRAINT fk_promotion_category FOREIGN KEY (category_id) REFERENCES category(category_id) ON DELETE SET NULL,
+    CONSTRAINT fk_promotion_book FOREIGN KEY (book_id) REFERENCES book(book_id) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- =============================================================================
 -- 2. TÀI KHOẢN, KHÁCH HÀNG & PHÂN HỆ NGƯỜI DÙNG
 -- =============================================================================
 
 -- 2.1 Bảng Tài khoản đăng nhập (Account)
-DROP TABLE IF EXISTS account;
-CREATE TABLE account (
+CREATE TABLE IF NOT EXISTS account (
     account_id INT AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(100) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
@@ -113,8 +104,7 @@ CREATE TABLE account (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 2.2 Bảng Khách hàng / Độc giả (Customer)
-DROP TABLE IF EXISTS customer;
-CREATE TABLE customer (
+CREATE TABLE IF NOT EXISTS customer (
     customer_id VARCHAR(255) PRIMARY KEY,           -- Mã định dạng: id#C00001
     customer_name VARCHAR(255) NOT NULL,
     email VARCHAR(255) NOT NULL UNIQUE,
@@ -136,8 +126,7 @@ CREATE TABLE customer (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 2.3 Bảng Lịch sử biến động Khoai Tây (Potato Transaction)
-DROP TABLE IF EXISTS potato_transaction;
-CREATE TABLE potato_transaction (
+CREATE TABLE IF NOT EXISTS potato_transaction (
     trans_id INT AUTO_INCREMENT PRIMARY KEY,
     customer_id VARCHAR(255) NOT NULL,
     amount INT NOT NULL,                           -- Số khoai (+10, -9, +500...)
@@ -149,8 +138,7 @@ CREATE TABLE potato_transaction (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 2.4 Bảng Trích dẫn & Bookmark trang sách (Reading Note & Bookmark)
-DROP TABLE IF EXISTS reading_note_bookmark;
-CREATE TABLE reading_note_bookmark (
+CREATE TABLE IF NOT EXISTS reading_note_bookmark (
     note_id INT AUTO_INCREMENT PRIMARY KEY,
     customer_id VARCHAR(255) NOT NULL,
     book_id VARCHAR(50) NOT NULL,
@@ -167,8 +155,7 @@ CREATE TABLE reading_note_bookmark (
 -- =============================================================================
 
 -- 3.1 Bảng Giỏ hàng (Cart)
-DROP TABLE IF EXISTS cart;
-CREATE TABLE cart (
+CREATE TABLE IF NOT EXISTS cart (
     coupon_code VARCHAR(100) NULL,
     cart_id INT AUTO_INCREMENT PRIMARY KEY,
     customer_id VARCHAR(255) NOT NULL UNIQUE,
@@ -176,8 +163,7 @@ CREATE TABLE cart (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 3.2 Bảng Chi tiết Giỏ hàng (Cart Item)
-DROP TABLE IF EXISTS cart_item;
-CREATE TABLE cart_item (
+CREATE TABLE IF NOT EXISTS cart_item (
     offer_id VARCHAR(64) NULL,
     cart_item_id INT AUTO_INCREMENT PRIMARY KEY,
     cart_id INT NOT NULL,
@@ -192,8 +178,8 @@ CREATE TABLE cart_item (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 3.3 Bảng Đơn hàng (Orders)
-DROP TABLE IF EXISTS orders;
-CREATE TABLE orders (
+CREATE TABLE IF NOT EXISTS orders (
+    INDEX idx_orders_customer_status (customer_id, payment_status, order_date),
     checkout_offer_discount DOUBLE NULL,
     orders_id INT AUTO_INCREMENT PRIMARY KEY,
     customer_id VARCHAR(255) NOT NULL,
@@ -218,8 +204,7 @@ CREATE TABLE orders (
     CONSTRAINT fk_orders_promotion FOREIGN KEY (promotion_id) REFERENCES promotion(promotion_id) ON DELETE SET NULL
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-DROP TABLE IF EXISTS momo_topup_order;
-CREATE TABLE momo_topup_order (
+CREATE TABLE IF NOT EXISTS momo_topup_order (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     order_id VARCHAR(50) NOT NULL,
     request_id VARCHAR(50) NOT NULL,
@@ -239,8 +224,7 @@ CREATE TABLE momo_topup_order (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 3.4 Bảng Chi tiết Đơn hàng (Order Item)
-DROP TABLE IF EXISTS order_item;
-CREATE TABLE order_item (
+CREATE TABLE IF NOT EXISTS order_item (
     offer_id VARCHAR(64) NULL,
     order_item_id INT AUTO_INCREMENT PRIMARY KEY,
     orders_id INT NOT NULL,
@@ -253,8 +237,9 @@ CREATE TABLE order_item (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 3.5 Bảng Tủ sách cá nhân & Hồ sơ quyền truy cập đọc trực tuyến (Access Record)
-DROP TABLE IF EXISTS access_record;
-CREATE TABLE access_record (
+CREATE TABLE IF NOT EXISTS access_record (
+    INDEX idx_access_status_end (status, end_date),
+    INDEX idx_access_customer_book (customer_id, book_id),
     access_record_id INT AUTO_INCREMENT PRIMARY KEY,
     customer_id VARCHAR(255) NOT NULL,
     book_id VARCHAR(50) NOT NULL,
@@ -274,8 +259,8 @@ CREATE TABLE access_record (
 -- =============================================================================
 
 -- 4.1 Bảng Đánh giá & Bình luận sách (Evaluate)
-DROP TABLE IF EXISTS evaluate;
-CREATE TABLE evaluate (
+CREATE TABLE IF NOT EXISTS evaluate (
+    INDEX idx_eval_book_created (book_id, created_at),
     evaluate_id INT AUTO_INCREMENT PRIMARY KEY,
     customer_id VARCHAR(255) NOT NULL,
     book_id VARCHAR(50) NOT NULL,
@@ -290,8 +275,7 @@ CREATE TABLE evaluate (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 4.2 Bảng Phiên hội thoại Chatbot (Chat Session)
-DROP TABLE IF EXISTS chat_session;
-CREATE TABLE chat_session (
+CREATE TABLE IF NOT EXISTS chat_session (
     chat_session_id INT AUTO_INCREMENT PRIMARY KEY,
     customer_id VARCHAR(255) NOT NULL,
     start_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -300,8 +284,7 @@ CREATE TABLE chat_session (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 4.3 Bảng Tin nhắn Chatbot (Chat Message)
-DROP TABLE IF EXISTS chat_message;
-CREATE TABLE chat_message (
+CREATE TABLE IF NOT EXISTS chat_message (
     chat_message_id INT AUTO_INCREMENT PRIMARY KEY,
     chat_session_id INT NOT NULL,
     sender VARCHAR(50) NOT NULL,                   -- 'USER', 'BOT', 'SYSTEM'
@@ -311,8 +294,8 @@ CREATE TABLE chat_message (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 4.4 Bảng Phiếu Hỗ Trợ & Khiếu Nại (Support Ticket) - Đồng bộ SupportTicket.java & UserSupportController
-DROP TABLE IF EXISTS support_ticket;
-CREATE TABLE support_ticket (
+CREATE TABLE IF NOT EXISTS support_ticket (
+    INDEX idx_ticket_status_created (status, created_at),
     ticket_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     ticket_code VARCHAR(50) NOT NULL UNIQUE,
     customer_id VARCHAR(255) NULL,
@@ -333,8 +316,8 @@ CREATE TABLE support_ticket (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 4.5 Bảng Thông Báo Hệ Thống (Notification) - Đồng bộ Notification.java & ThongBao.jsx
-DROP TABLE IF EXISTS notification;
-CREATE TABLE notification (
+CREATE TABLE IF NOT EXISTS notification (
+    INDEX idx_notif_customer_unread (customer_id, is_read),
     notification_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     customer_id VARCHAR(255) NOT NULL,
     broadcast_id VARCHAR(36) NULL,
@@ -349,8 +332,7 @@ CREATE TABLE notification (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 4.6 Bảng Sách Yêu Thích (Favorite Book / Wishlist) - Đồng bộ FavoriteBook.java
-DROP TABLE IF EXISTS favorite_book;
-CREATE TABLE favorite_book (
+CREATE TABLE IF NOT EXISTS favorite_book (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     customer_id VARCHAR(255) NOT NULL,
     book_id VARCHAR(50) NOT NULL,
@@ -361,8 +343,7 @@ CREATE TABLE favorite_book (
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 4.7 Bảng Nhận Thưởng Nhiệm Vụ Độc Giả (User Mission Claim) - Đồng bộ UserMissionClaim.java & NhiemVu.jsx
-DROP TABLE IF EXISTS user_mission_claim;
-CREATE TABLE user_mission_claim (
+CREATE TABLE IF NOT EXISTS user_mission_claim (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     customer_id VARCHAR(255) NOT NULL,
     mission_id VARCHAR(100) NOT NULL,
@@ -378,19 +359,6 @@ CREATE TABLE user_mission_claim (
     CONSTRAINT fk_mission_customer FOREIGN KEY (customer_id) REFERENCES customer(customer_id) ON DELETE CASCADE,
     KEY idx_mission_claim (customer_id, mission_id, claim_date)
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-
--- =============================================================================
--- 5. CÁC CHỈ MỤC TỐI ƯU HIỆU NĂNG TRUY VẤN (PERFORMANCE INDEXES)
--- =============================================================================
-CREATE INDEX idx_access_customer_book ON access_record(customer_id, book_id);
-CREATE INDEX idx_access_status_end ON access_record(status, end_date);
-CREATE INDEX idx_orders_customer_status ON orders(customer_id, payment_status, order_date);
-CREATE INDEX idx_eval_book_created ON evaluate(book_id, created_at);
-CREATE INDEX idx_notif_customer_unread ON notification(customer_id, is_read);
-CREATE INDEX idx_ticket_status_created ON support_ticket(status, created_at);
-
--- Bật lại kiểm tra khóa ngoại sau khi khởi tạo xong cấu trúc
-SET FOREIGN_KEY_CHECKS = 1;
 
 -- Banner channels: existing website banners default to WEB.
 -- Run against the application's MySQL database before deploying platform-aware banners.
@@ -487,3 +455,79 @@ CREATE TABLE IF NOT EXISTS book_offer_book (
     UNIQUE KEY uk_offer_book (offer_id, book_id),
     CONSTRAINT fk_offer_book_offer FOREIGN KEY (offer_id) REFERENCES book_offer(id) ON DELETE CASCADE
 ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- Add missing tables only. Select the application database first.
+-- Existing rows, including redeemed vouchers and uploaded music, stay untouched.
+CREATE TABLE IF NOT EXISTS book_gift (
+    gift_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    sender_customer_id VARCHAR(255) NOT NULL,
+    receiver_customer_id VARCHAR(255) NOT NULL,
+    book_id VARCHAR(50) NOT NULL,
+    plan_key VARCHAR(50),
+    rental_days INT,
+    potato_price INT NOT NULL,
+    message TEXT,
+    created_at DATETIME(6),
+    CONSTRAINT fk_gift_sender FOREIGN KEY (sender_customer_id) REFERENCES customer(customer_id),
+    CONSTRAINT fk_gift_receiver FOREIGN KEY (receiver_customer_id) REFERENCES customer(customer_id),
+    CONSTRAINT fk_gift_book FOREIGN KEY (book_id) REFERENCES book(book_id)
+) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS customer_music (
+    id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    customer_id VARCHAR(255) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    original_filename VARCHAR(255),
+    file_url VARCHAR(500) NOT NULL,
+    file_size BIGINT,
+    created_at DATETIME(6),
+    CONSTRAINT fk_music_customer FOREIGN KEY (customer_id) REFERENCES customer(customer_id)
+) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS customer_voucher (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    customer_id VARCHAR(255) NOT NULL,
+    promotion_id VARCHAR(50),
+    code VARCHAR(100) NOT NULL,
+    title VARCHAR(255),
+    description TEXT,
+    discount_percent INT DEFAULT 0,
+    discount_amount INT DEFAULT 0,
+    min_order_value INT DEFAULT 0,
+    is_used BIT DEFAULT 0,
+    used_at DATETIME(6),
+    saved_at DATETIME(6),
+    start_date DATETIME(6),
+    end_date DATETIME(6),
+    is_exclusive BIT DEFAULT 0,
+    exclusive_note VARCHAR(255),
+    CONSTRAINT fk_voucher_customer FOREIGN KEY (customer_id) REFERENCES customer(customer_id),
+    CONSTRAINT fk_voucher_promotion FOREIGN KEY (promotion_id) REFERENCES promotion(promotion_id)
+) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS site_settings (
+    setting_key VARCHAR(64) PRIMARY KEY,
+    setting_value TEXT,
+    description VARCHAR(255),
+    updated_at DATETIME(6)
+) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_reading_coverage (
+  customer_id VARCHAR(255) NOT NULL,
+  book_id VARCHAR(50) NOT NULL,
+  content_version VARCHAR(48) NOT NULL,
+  offset_version INT NOT NULL,
+  total_chars INT NOT NULL,
+  covered_bits MEDIUMBLOB NOT NULL,
+  PRIMARY KEY (customer_id, book_id, content_version, offset_version)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS book_reading_progress (
+  customer_id VARCHAR(255) NOT NULL,
+  book_id VARCHAR(50) NOT NULL,
+  content_version VARCHAR(48) NOT NULL,
+  reading_percentage DOUBLE NOT NULL DEFAULT 0,
+  current_page INT NOT NULL DEFAULT 1,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (customer_id, book_id, content_version)
+) ENGINE=InnoDB;

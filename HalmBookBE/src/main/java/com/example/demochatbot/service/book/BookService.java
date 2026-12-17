@@ -50,5 +50,5 @@ public interface BookService {
 
     List<BookBasicDto> findCartRecommendations(List<String> cartBookIds, int limit);
 
-    List<BookBasicDto> findAuthorBooks(String bookId, int limit);
+    List<BookBasicDto> findAuthorBooks(String bookId, Pageable page);
 }

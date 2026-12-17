@@ -47,11 +47,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 // 2b. Kiểm tra xem Token có bị thu hồi (đã đăng xuất) hay không
                 if (tokenBlacklistService != null && tokenBlacklistService.isBlacklisted(jwt)) {
                     SecurityContextHolder.clearContext();
-                    String origin = request.getHeader("Origin");
-                    if (origin != null && !origin.isEmpty()) {
-                        response.setHeader("Access-Control-Allow-Origin", origin);
-                        response.setHeader("Access-Control-Allow-Credentials", "true");
-                    }
+                    // The Spring Security CORS filter has already checked this origin.
                     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                     response.setContentType("application/json;charset=UTF-8");
                     response.getWriter().write("{\"error\":\"TOKEN_REVOKED\",\"message\":\"Phiên đăng nhập đã kết thúc do đăng xuất!\"}");
@@ -71,16 +67,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     // Chặn ngay lập tức với HTTP 423 Locked để Frontend phát hiện và kích hoạt logout đếm ngược.
                     if (!userDetails.isAccountNonLocked()) {
                         SecurityContextHolder.clearContext();
-                        String origin = request.getHeader("Origin");
-                        if (origin != null && !origin.isEmpty()) {
-                            response.setHeader("Access-Control-Allow-Origin", origin);
-                            response.setHeader("Access-Control-Allow-Credentials", "true");
-                            response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-                            response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-Requested-With, Origin");
-                        }
                         response.setStatus(423); // 423 Locked
                         response.setContentType("application/json;charset=UTF-8");
                         response.getWriter().write("{\"error\":\"ACCOUNT_LOCKED\",\"message\":\"Tài khoản của bạn đã bị khóa bởi Quản trị viên!\"}");
+                        response.getWriter().flush();
+                        return;
+                    }
+                    if (!userDetails.isEnabled()) {
+                        SecurityContextHolder.clearContext();
+                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                        response.setContentType("application/json;charset=UTF-8");
+                        response.getWriter().write("{\"error\":\"ACCOUNT_DISABLED\",\"message\":\"Tài khoản của bạn đã bị vô hiệu hóa!\"}");
                         response.getWriter().flush();
                         return;
                     }

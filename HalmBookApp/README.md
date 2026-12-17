@@ -22,19 +22,18 @@ npx expo-doctor
 
 ## Kết nối backend
 
-API URL được đọc từ biến môi trường `EXPO_PUBLIC_API_URL`.
+1. Khởi chạy HalmBookBE trên máy tính ở `http://127.0.0.1:8082`.
+2. Kết nối điện thoại và máy tính vào cùng mạng Wi-Fi tin cậy. Để trống `EXPO_PUBLIC_API_URL`.
+3. Chạy `npm start` cho Expo Go hoặc `npm run start:dev` cho Development Build. Quét QR do Expo cung cấp.
 
-```bash
-Copy-Item .env.example .env.local
-```
+Trong chế độ phát triển, App dùng IP và cổng của Expo trên mạng IPv4 nội bộ.
+Metro chuyển tiếp API độc giả và tệp tải lên tới BE. Khi dừng Expo, đường truy cập này cũng đóng.
+Nếu đổi Wi-Fi, khởi động lại Expo và quét QR mới. Đường dẫn Admin không được chuyển tiếp.
+Đường truyền HTTP trên Wi-Fi không được mã hóa, nên chỉ sử dụng trên mạng tin cậy.
 
-Sau đó sửa URL trong `.env.local`:
-
-- Android Emulator: `http://10.0.2.2:8082`
-- iOS Simulator hoặc web: `http://localhost:8082`
-- Thiết bị thật: `http://<IPv4-của-máy-chạy-backend>:8082`, với hai thiết bị cùng mạng LAN
-
-Không commit `.env.local`. Expo sẽ nạp các biến có tiền tố `EXPO_PUBLIC_` vào ứng dụng lúc chạy.
+Muốn dùng máy chủ khác, đặt `EXPO_PUBLIC_API_URL` trong `.env.local` rồi khởi động lại Expo.
+Khi có địa chỉ riêng, App dùng trực tiếp địa chỉ đó và Metro tắt chuyển tiếp.
+Không commit `.env.local`.
 
 ## Cấu trúc
 

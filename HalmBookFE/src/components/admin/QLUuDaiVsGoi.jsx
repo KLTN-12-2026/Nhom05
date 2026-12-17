@@ -1,6 +1,6 @@
 import { useRealtime, useRealtimeRevision } from '@/hooks/useRealtime';
 import VoucherScopeFields from './VoucherScopeFields';
-import { rentalPlanPrice } from '@/services/commercePolicyService';
+import { activePlanPrice, rentalPlanPrice, rentalPriceLabel } from '@/services/commercePolicyService';
 import { getAdminCommercePolicy } from '@/services/commercePolicyService';
 import OfferTermsFields from './OfferTermsFields';
 import React, { useState, useEffect, useRef } from 'react';
@@ -122,7 +122,7 @@ export default function QuanLyUuDai() {
           id: b.book_id || b.id,
           title: b.bookName || b.title || 'Tác phẩm',
           author: b.author || 'HALM BOOK',
-          price: b.price !== undefined ? b.price : (b.rent_price || 15),
+          price: b.rent_price ?? b.price ?? null,
           img: b.img_url || b.img || '/logo.png',
           category: b.category_name || 'Sách Chọn Lọc'
         })));
@@ -244,6 +244,23 @@ export default function QuanLyUuDai() {
       isActive: pkgForm.isActive
     };
 
+    if (!payload.packageName) {
+      showToast('Vui lòng nhập tên gói nạp.', 'error');
+      return;
+    }
+    if (!Number.isInteger(payload.potatoAmount) || payload.potatoAmount <= 0) {
+      showToast('Số Khoai gốc phải là số nguyên lớn hơn 0.', 'error');
+      return;
+    }
+    if (!Number.isInteger(payload.bonusPotato) || payload.bonusPotato < 0) {
+      showToast('Số Khoai tặng thêm không được âm.', 'error');
+      return;
+    }
+    if (!Number.isFinite(payload.priceVnd) || payload.priceVnd < 1000 || !Number.isInteger(payload.priceVnd)) {
+      showToast('Giá gói nạp tối thiểu phải là 1.000 VNĐ.', 'error');
+      return;
+    }
+
     try {
       if (editingPkg) {
         await axiosInstance.put(`/api/home/potato/packages/${editingPkg.packageId}`, payload);
@@ -253,10 +270,9 @@ export default function QuanLyUuDai() {
         showToast(`Thêm gói nạp "${payload.packageName}" thành công!`, 'success');
       }
       await fetchPackages();
-    } catch (err) {
-      showToast('Lỗi lưu gói nạp: ' + (err.response?.data?.message || (err.response?.data?.message || err.response?.data?.error || err.message)), 'error');
-    } finally {
       setIsPkgModalOpen(false);
+    } catch (err) {
+      showToast('Lỗi lưu gói nạp: ' + (err.response?.data?.message || err.response?.data?.error || err.message), 'error');
     }
   };
 
@@ -1286,7 +1302,7 @@ export default function QuanLyUuDai() {
                   <option value="">+ Bấm để chọn thêm sách vào combo (tự động cộng giá gốc & tính giá ưu đãi)</option>
                   {realBooksList.map(b => (
                     <option key={b.id} value={b.id}>
-                      [{b.id}] {b.title} - {b.author} ({b.price} Khoai)
+                      [{b.id}] {b.title} - {b.author} ({rentalPriceLabel(activePlanPrice(offerPlans, comboForm.planKey, b.price))})
                     </option>
                   ))}
                 </select>
@@ -1387,7 +1403,7 @@ export default function QuanLyUuDai() {
                   <option value="">-- Chọn ấn phẩm từ CSDL để tự động điền thông tin --</option>
                   {realBooksList.map(b => (
                     <option key={b.id} value={b.id}>
-                      [{b.id}] {b.title} - {b.author} ({b.price} Khoai)
+                      [{b.id}] {b.title} - {b.author} ({rentalPriceLabel(activePlanPrice(offerPlans, dealForm.planKey, b.price))})
                     </option>
                   ))}
                 </select>

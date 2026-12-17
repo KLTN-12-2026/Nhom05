@@ -347,13 +347,14 @@ export default function AuthModal({
     setIsLoading(true);
 
     try {
-      await axios.post(`${API_BASE_URL}/api/auth/register`, {
+      const res = await axios.post(`${API_BASE_URL}/api/auth/register`, {
         username: u,
         email: em,
         password: newPassword,
       });
 
-      triggerToast('success', 'Đăng ký tài khoản thành công! Đang chuyển sang Đăng nhập...');
+      const successMsg = res.data?.message || 'Đăng ký tài khoản thành công! Bạn được tặng +20 Khoai vào ví. Đang chuyển sang Đăng nhập...';
+      triggerToast('success', successMsg);
       setUsername(u);
       setPassword(newPassword);
 
@@ -414,7 +415,7 @@ export default function AuthModal({
 
   return (
     <div
-      className={`fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 font-nunito transition-opacity duration-300 ${
+      className={`fixed inset-0 z-[10000000] flex items-center justify-center p-3 sm:p-5 font-nunito transition-opacity duration-300 ${
         isVisible
           ? isDarkTheme
             ? 'bg-black/80 backdrop-blur-md opacity-100'
@@ -434,7 +435,7 @@ export default function AuthModal({
          ======================================================== */}
       {toast.show && (
         <div
-          className={`fixed top-5 left-1/2 -translate-x-1/2 z-[130] w-[92%] max-w-md px-4 py-3 rounded-2xl border shadow-2xl flex items-center gap-3 backdrop-blur-xl transition-all duration-300 ${
+          className={`fixed top-5 left-1/2 -translate-x-1/2 z-[10000010] w-[92%] max-w-md px-4 py-3 rounded-2xl border shadow-2xl flex items-center gap-3 backdrop-blur-xl transition-all duration-300 ${
             isDarkTheme
               ? toast.type === 'error'
                 ? 'bg-[#1D1416]/95 border-rose-500/40 text-rose-100 shadow-[0_12px_32px_rgba(244,63,94,0.25)]'

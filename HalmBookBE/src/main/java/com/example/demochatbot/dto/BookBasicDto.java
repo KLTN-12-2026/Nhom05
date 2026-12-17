@@ -1,6 +1,7 @@
 package com.example.demochatbot.dto;
 
 import com.example.demochatbot.model.Book;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -24,6 +25,8 @@ public class BookBasicDto {
     private String category_name;
     private String status;
     private String tableOfContents;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Double rating;
 
     public static BookBasicDto fromEntity(Book book) {
         if (book == null) return null;
@@ -45,7 +48,8 @@ public class BookBasicDto {
                 categoryId,
                 categoryName,
                 book.getStatus(),
-                book.getTableOfContents()
+                book.getTableOfContents(),
+                null
         );
     }
 }

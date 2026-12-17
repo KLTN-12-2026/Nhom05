@@ -131,7 +131,7 @@ export default function MembershipModal({
         // ignore storage errors
       }
     };
-    if (visible) {
+    if (visible && currentTierId > 0) {
       notifyTierAchievement();
     }
   }, [visible, currentTierId, currentTier.tierName, lang]);
@@ -186,6 +186,7 @@ export default function MembershipModal({
           {/* ================================================================ */}
           {/* 1. THẺ HỘI VIÊN VIP (SANG TRỌNG, NỔI BẬT TRÊN NỀN SÁNG) */}
           {/* ================================================================ */}
+          {summary && <>
           <View style={styles.vipCard}>
             <View style={styles.vipCardTop}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -292,6 +293,7 @@ export default function MembershipModal({
               )}
             </View>
           </View>
+          </>}
 
           {/* ================================================================ */}
           {/* 3. HỆ THỐNG CẤP BẬC & LỘ TRÌNH ĐẶC QUYỀN - HIỂN THỊ HÀNG NGANG */}
@@ -324,7 +326,7 @@ export default function MembershipModal({
             {tiersToRender.map((tier) => {
               const isCurrent = tier.tierId === currentTier.tierId;
               const isUnlocked = (tier.rankOrder ?? tier.tierId) <= currentRank;
-              const isLocked = !isUnlocked;
+              const isLocked = Boolean(summary) && !isUnlocked;
 
               const isTier1 = (tier.rankOrder ?? tier.tierId) === 1;
               const isTier2 = (tier.rankOrder ?? tier.tierId) === 2;
@@ -351,7 +353,11 @@ export default function MembershipModal({
 
                   {/* Top Tag: Hạng hiện tại / Đã mở khóa / Mở khóa để hưởng đặc quyền */}
                   <View style={styles.tierPillRow}>
-                    {isCurrent ? (
+                  {!summary ? (
+                    <View style={styles.tagBadgeUnlocked}>
+                      <Text style={styles.tagBadgeUnlockedText}>{tier.discountPercent}%</Text>
+                    </View>
+                  ) : isCurrent ? (
                       <View style={styles.tagBadgeEmerald}>
                         <Text style={styles.tagBadgeText}>
                           {lang === 'en' ? 'ACTIVE TIER' : 'HẠNG HIỆN TẠI'}
@@ -629,7 +635,7 @@ export default function MembershipModal({
                 </ScrollView>
 
                 {/* Nút dưới cùng của khung thông báo */}
-                <View style={{ marginTop: 14 }}>
+                {summary && <View style={{ marginTop: 14 }}>
                   {neededPotatoes > 0 && (selectedDetailTier.rankOrder ?? selectedDetailTier.tierId) > currentRank ? (
                     <View style={styles.popupUpgradeBtn}>
                       <Text style={styles.popupUpgradeBtnText}>{lang === 'en' ? 'Need ' : 'Cần thêm '}{neededPotatoes.toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN')}{lang === 'en' ? ' XP or meet the book threshold.' : ' XP hoặc đạt ngưỡng sách để thăng hạng.'}</Text>
@@ -642,7 +648,7 @@ export default function MembershipModal({
                       </Text>
                     </View>
                   )}
-                </View>
+                </View>}
               </View>
             </View>
           );

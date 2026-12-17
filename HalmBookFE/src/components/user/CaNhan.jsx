@@ -1,4 +1,5 @@
 import { useRealtime } from '@/hooks/useRealtime';
+import useProfileStats from '@/hooks/useProfileStats';
 import { inlinePageStyle1 } from './styles/CaNhan.styles.js';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { Link, useLocation, useSearchParams, useNavigate } from 'react-router-dom';
@@ -44,6 +45,7 @@ const STATIC_PROFILE_STARS = Array.from({ length: 25 }, (_, id) => {
 });
 
 export default function Profile() {
+    const stats = useProfileStats();
     const [searchParams, setSearchParams] = useSearchParams();
     const location = useLocation();
     const activeTab = searchParams.get('tab') || (location.hash === '#tab-history' ? 'history' : 'profile');
@@ -507,10 +509,14 @@ export default function Profile() {
     }, []);
 
     const openRechargeModal = (pkg) => {
-        setSelectedPkg(pkg || packages[0] || null);
+        const validPackages = packages.filter(p => Number(p?.priceVnd) >= 1000 && Number(p?.potatoAmount) > 0);
+        const chosen = (pkg && Number(pkg.priceVnd) >= 1000 && Number(pkg.potatoAmount) > 0)
+            ? pkg
+            : (validPackages[0] || pkg || packages[0] || null);
+        setSelectedPkg(chosen);
         setPaymentMethod('vietqr');
-        if (pkg || packages.length) setIsRechargeModalOpen(true);
-        else showToast('Chưa có gói nạp', 'Không tải được gói nạp từ máy chủ. Vui lòng thử lại.');
+        if (chosen) setIsRechargeModalOpen(true);
+        else showToast('Chưa có gói nạp', 'Không tải được gói nạp hợp lệ từ máy chủ. Vui lòng thử lại.');
     };
 
     const handleConfirmTopup = async () => {
@@ -561,7 +567,7 @@ export default function Profile() {
 
         } catch (error) {
             console.error("Lỗi gửi yêu cầu nạp khoai:", error);
-            showToast("Lỗi Gửi Yêu Cầu", error?.response?.data?.message || error.message || "Không thể gửi yêu cầu nạp đến hệ thống. Vui lòng thử lại!");
+            showToast("Lỗi Gửi Yêu Cầu", error?.response?.data?.message || error?.response?.data?.error || error.message || "Không thể gửi yêu cầu nạp đến hệ thống. Vui lòng thử lại!");
         } finally {
             setIsSubmittingTopup(false);
         }
@@ -603,7 +609,7 @@ export default function Profile() {
             }));
         } catch (error) {
             console.error("Lỗi tặng khoai:", error);
-            showToast("Tặng Khoai Thất Bại", error?.response?.data?.message || error?.message || "Không tìm thấy người nhận hoặc lỗi hệ thống.");
+            showToast("Tặng Khoai Thất Bại", error?.response?.data?.message || error?.response?.data?.error || error?.message || "Không tìm thấy người nhận hoặc lỗi hệ thống.");
         } finally {
             setIsSubmittingTransfer(false);
         }
@@ -797,15 +803,15 @@ export default function Profile() {
 
                                 <div className="grid grid-cols-3 gap-2 w-full text-center">
                                     <button type="button" onClick={() => handleSelectTab('wallet')} className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-gold transition-colors flex flex-col justify-center cursor-pointer">
-                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{(customer?.potatoBalance ?? 0).toLocaleString()}</span>
-                                        <span className="font-metadata-spec text-[10px] text-[#96938B] mt-0.5 font-bold">Khoai Tây</span>
+                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{stats.potatoBalance.toLocaleString('vi-VN')}</span>
+                                        <span className="font-metadata-spec text-[10px] text-[#96938B] mt-0.5 font-bold">Khoai</span>
                                     </button>
                                     <Link to="/tusachcn" className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-wine dark:hover:border-gold transition-colors flex flex-col justify-center">
-                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{rentedCount}</span>
+                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{stats.activeBooks}</span>
                                         <span className="font-metadata-spec text-[10px] text-[#96938B] mt-0.5 font-bold">Tủ Sách</span>
                                     </Link>
                                     <button type="button" onClick={() => handleSelectTab('vouchers')} className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-gold transition-colors flex flex-col justify-center cursor-pointer">
-                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-amber-500 dark:text-gold">{vouchers.filter(v => v.status === 'AVAILABLE').length}</span>
+                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-amber-500 dark:text-gold">{stats.availableVouchers}</span>
                                         <span className="font-metadata-spec text-[10px] text-[#96938B] mt-0.5 font-bold">Voucher</span>
                                     </button>
                                 </div>
@@ -835,7 +841,7 @@ export default function Profile() {
                                         <i className="ph-bold ph-book-bookmark text-lg text-stone-400"></i>
                                         <span>Tủ Sách Cá Nhân</span>
                                     </div>
-                                    <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{rentedCount} cuốn</span>
+                                    <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{stats.activeBooks} cuốn</span>
                                 </Link>
 
                                 {/* 3. Hạng Thành Viên */}
@@ -875,7 +881,7 @@ export default function Profile() {
                                         <i className={`ph-bold ph-wallet text-lg ${activeTab === 'wallet' ? 'text-[#111210]' : 'text-stone-400'}`}></i>
                                         <span>Ví Khoai Tây</span>
                                     </div>
-                                    <span className={`px-3 py-1 rounded-full text-xs font-bold font-metadata-spec ${activeTab === 'wallet' ? 'bg-black/25 text-black font-black' : 'bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A]'}`}>{(customer?.potatoBalance ?? 0).toLocaleString()} 🥔</span>
+                                    <span className={`px-3 py-1 rounded-full text-xs font-bold font-metadata-spec ${activeTab === 'wallet' ? 'bg-black/25 text-black font-black' : 'bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A]'}`}>{stats.potatoBalance.toLocaleString('vi-VN')} 🥔</span>
                                 </button>
 
                                 {/* 5. Kho Voucher Của Tôi */}
@@ -891,9 +897,9 @@ export default function Profile() {
                                         <i className={`ph-bold ph-ticket text-lg ${activeTab === 'vouchers' ? 'text-[#111210]' : 'text-stone-400'}`}></i>
                                         <span>Kho Voucher Của Tôi</span>
                                     </div>
-                                    {vouchers.filter(v => v.status === 'AVAILABLE').length > 0 && (
+                                    {stats.availableVouchers > 0 && (
                                         <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${activeTab === 'vouchers' ? 'bg-black/20 text-black' : 'bg-gold/20 text-gold border border-gold/30'}`}>
-                                            {vouchers.filter(v => v.status === 'AVAILABLE').length}
+                                            {stats.availableVouchers}
                                         </span>
                                     )}
                                 </button>
@@ -1315,7 +1321,7 @@ export default function Profile() {
                                                         <div className="font-display font-black text-2xl text-ink dark:text-night-text">{(pkg.potatoAmount || 0).toLocaleString()} 🥔</div>
                                                         {(pkg.bonusPotato > 0) && (
                                                             <div className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                                                                +{pkg.bonusPotato.toLocaleString()} Khoai ({pkg.bonusRate || Math.round((pkg.bonusPotato / pkg.potatoAmount) * 100)}%)
+                                                                +{pkg.bonusPotato.toLocaleString()} Khoai ({pkg.bonusRate || (pkg.potatoAmount > 0 ? Math.round((pkg.bonusPotato / pkg.potatoAmount) * 100) : 0)}%)
                                                             </div>
                                                         )}
                                                     </div>

@@ -1,4 +1,7 @@
-import { getUserItem, KEY_READING_BOOKS, setUserItem } from './userStorage';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isPersonalHistoryBook, rememberPersonalBook } from './personalLibrary';
+import { getAuthenticatedReaderAccount } from './readerAccount';
+import { KEY_READING_BOOKS } from './userStorage';
 
 // ============================================================================
 // [GIẢI THÍCH CODE]: Khóa lưu trữ danh sách sách đang đọc thực tế của người dùng
@@ -26,19 +29,21 @@ export interface ReadingBookRecord {
 export const addToReadingList = async (book: Partial<ReadingBookRecord>): Promise<void> => {
   if (!book || !book.id || !book.title) return;
   try {
-    const raw = await getUserItem(KEY_READING_BOOKS);
+    const account = await getAuthenticatedReaderAccount();
+    if (isPersonalHistoryBook(book)) {
+      if (account) await rememberPersonalBook(account, { id: book.id });
+      return;
+    }
+    const key = `${KEY_READING_BOOKS}_${account ?? 'guest'}`;
+    const raw = await AsyncStorage.getItem(key);
     let list: ReadingBookRecord[] = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(list)) list = [];
+    if (!Array.isArray(list)) return;
 
-    // Tìm sách cũ đã có để bảo toàn ảnh bìa nếu sách mới truyền vào bị thiếu
-    const existing = list.find(
-      (b) => String(b.id) === String(book.id) || b.title === book.title
-    );
-
-    // Lọc bỏ sách cũ để đưa lên đầu danh sách
-    list = list.filter(
-      (b) => String(b.id) !== String(book.id) && b.title !== book.title
-    );
+    // Không lấy bìa, tệp hoặc thay thế lịch sử sách cá nhân trùng tên với sách trong kho.
+    const matches = (item: ReadingBookRecord) => item && !isPersonalHistoryBook(item)
+      && (String(item.id) === String(book.id) || item.title === book.title);
+    const existing = list.find(matches);
+    list = list.filter(item => !matches(item));
 
     const resolvedImgUrl =
       book.img_url || (book as any).img || existing?.img_url || '';
@@ -65,7 +70,7 @@ export const addToReadingList = async (book: Partial<ReadingBookRecord>): Promis
       lastReadAt: new Date().toISOString(),
     });
 
-    await setUserItem(KEY_READING_BOOKS, JSON.stringify(list));
+    if (await getAuthenticatedReaderAccount() === account) await AsyncStorage.setItem(key, JSON.stringify(list));
   } catch {
     // Không làm gián đoạn luồng đọc nếu lỗi lưu trữ
   }

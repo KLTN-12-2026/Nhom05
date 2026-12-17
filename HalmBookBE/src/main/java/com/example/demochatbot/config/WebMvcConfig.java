@@ -1,5 +1,7 @@
 package com.example.demochatbot.config;
 
+import com.example.demochatbot.service.data.UploadStorage;
+
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.Resource;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
@@ -18,6 +20,8 @@ import java.nio.file.Paths;
 @Configuration
 public class WebMvcConfig implements WebMvcConfigurer {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private UploadStorage uploads = UploadStorage.local();
     private final CustomerService customerService;
     private final OrderService orderService;
     private final BookRepository bookRepository;
@@ -30,13 +34,9 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        Path uploadDir = Paths.get("uploads");
-        String normalized = uploadDir.toFile().getAbsolutePath().replace("\\", "/");
-        if (!normalized.endsWith("/")) {
-            normalized += "/";
-        }
+        String location = uploads.root().toUri().toASCIIString();
         registry.addResourceHandler("/uploads/**")
-                .addResourceLocations("file:" + normalized)
+                .addResourceLocations(location.endsWith("/") ? location : location + "/")
                 // Authorization belongs to each request, never to a shared resource cache.
                 .setCacheControl(org.springframework.http.CacheControl.noStore())
                 .resourceChain(false)

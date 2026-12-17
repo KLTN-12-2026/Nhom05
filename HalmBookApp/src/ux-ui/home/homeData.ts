@@ -94,3 +94,15 @@ export function getRankedHomeBooks(books: HomeBookItem[]): HomeBookItem[] {
   return books.filter(book => book.reads !== undefined && Number(book.reads) > 0)
     .slice().sort((a, b) => Number(b.reads) - Number(a.reads)).slice(0, 5);
 }
+
+// Same category first, then popular titles, as in the server's cart recommendations.
+// Keep personal history on the device and never derive a category from an uploaded file.
+export function recommendHomeBooks(books: HomeBookItem[], history: BookData[], limit: number) {
+  const catalog = new Map(books.map(book => [book.id, book]));
+  const read = new Set(history.filter(book => !book.isPersonal && catalog.has(book.id)).map(book => book.id));
+  const preferred = new Set([...read].map(id => catalog.get(id)?.category_id).filter(id => id !== undefined));
+  const preference = (book: HomeBookItem) => Number(book.category_id !== undefined && preferred.has(book.category_id));
+  return [...catalog.values()].filter(book => !read.has(book.id))
+    .sort((a, b) => preference(b) - preference(a) || Number(b.reads ?? 0) - Number(a.reads ?? 0))
+    .slice(0, limit);
+}

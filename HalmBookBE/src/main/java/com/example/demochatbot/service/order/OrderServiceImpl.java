@@ -36,6 +36,9 @@ import java.util.*;
 public class OrderServiceImpl implements OrderService {
 
     @Autowired
+    private com.example.demochatbot.service.evaluate.ReadingProgressService readingProgress;
+
+    @Autowired
     private CustomerRepository customerRepository;
 
     @Autowired
@@ -355,9 +358,12 @@ public class OrderServiceImpl implements OrderService {
         order.setOrder_date(LocalDateTime.now());
         if (appliedPromotion != null) {
             order.setPromotion(appliedPromotion);
+        }
+        String appliedCouponCode = quote.couponCode();
+        if (appliedCouponCode != null && !appliedCouponCode.isBlank()) {
             try {
                 if (customerVoucherRepository != null && customer != null) {
-                    customerVoucherRepository.findByCustomerIdAndCode(customer.getCustomer_id(), appliedPromotion.getPromotion_id())
+                    customerVoucherRepository.findByCustomerIdAndCode(customer.getCustomer_id(), appliedCouponCode)
                             .ifPresent(cv -> {
                                 cv.setIsUsed(true);
                                 cv.setUsedAt(LocalDateTime.now());
@@ -546,8 +552,8 @@ public class OrderServiceImpl implements OrderService {
                     .remainingDays(remainingDays)
                     .isForever(isForever)
                     .status(ar.getStatus())
-                    .currentPage(ar.getCurrentPage() != null ? ar.getCurrentPage() : 1)
-                    .readingPercentage(ar.getReadingPercentage() != null ? ar.getReadingPercentage() : 0.0)
+                    .currentPage(readingProgress.currentPage(customer, b))
+                    .readingPercentage(readingProgress.status(customer, b).readingPercentage())
                     .lastReadAt(ar.getLastReadAt())
                     .build());
         }

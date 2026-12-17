@@ -238,7 +238,7 @@ export default function DangNhap() {
     setIsSubmitting(true);
 
     try {
-      await axios.post(`${API_BASE_URL}/api/auth/register`, {
+      const res = await axios.post(`${API_BASE_URL}/api/auth/register`, {
         username: u,
         email: em,
         password: p,
@@ -246,7 +246,7 @@ export default function DangNhap() {
 
       setIsSubmitting(false);
       setPopup({
-        message: 'Đăng ký tài khoản thành công! Bạn có thể đăng nhập ngay.',
+        message: res.data?.message || 'Đăng ký tài khoản thành công! Bạn đã được tặng +20 Khoai vào ví. Hãy đăng nhập ngay.',
         type: 'success',
       });
 

@@ -171,6 +171,44 @@ export interface CheckoutLineItem {
 export interface CheckoutRequestOptions {
   policyRevision?: number;
   couponCode?: string;
+  expectedTotal?: number;
+  quoteFingerprint?: string;
+}
+
+export interface RentalQuote {
+  policyRevision: number;
+  quoteFingerprint: string;
+  subtotal: number;
+  totalKhoaiPaid: number;
+  couponCode: string;
+  items: { bookId: string; planKey: string; priceKhoai: number; netPrice: number }[];
+}
+
+function checkoutSelection(items: CheckoutLineItem[], cartItemIds?: number[]) {
+  return items.map((item, index) => ({
+    bookId: item.bookId,
+    cartItemId: item.cartItemId ?? cartItemIds?.[index] ?? null,
+    planKey: item.planKey || (item.durationDays === 36500 ? 'forever' : String(item.durationDays)),
+    durationDays: item.durationDays,
+    ...(item.offerId ? { offerId: item.offerId } : {}),
+  })).sort((a, b) => a.bookId.localeCompare(b.bookId));
+}
+
+export async function quoteRental(items: CheckoutLineItem[], policyRevision: number, couponCode: string, signal: AbortSignal) {
+  const token = await AsyncStorage.getItem('userToken');
+  if (!token) throw new Error('Vui lòng đăng nhập để thuê sách.');
+  const selection = checkoutSelection(items);
+  const { data } = await fetchApiWithFallback<RentalQuote>('/api/app/checkout/quote', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token }, signal,
+    data: { items: selection, policyRevision, couponCode },
+  });
+  if (data?.policyRevision !== policyRevision || !data.quoteFingerprint?.trim() ||
+      !Number.isSafeInteger(data.totalKhoaiPaid) || data.totalKhoaiPaid < 0 || !Number.isFinite(data.subtotal) ||
+      (data.couponCode || '').toUpperCase() !== couponCode.toUpperCase() ||
+      data.items?.length !== selection.length || selection.some(item => !data.items.some(
+        row => row.bookId === item.bookId && row.planKey === item.planKey
+      ))) throw new Error('Báo giá đã thay đổi. Vui lòng kiểm tra lại.');
+  return data;
 }
 
 export interface RentalActionResult {
@@ -219,7 +257,8 @@ export const fetchBookDetailFromApi = async (bookId: string): Promise<any | null
       method: 'GET',
       timeout: 5000,
     });
-    return res.data || null;
+    const detail = res.data as { book_id?: string; id?: string } | null;
+    return detail && String(detail.book_id ?? detail.id ?? '').trim() === bookId.trim() ? detail : null;
   } catch {
     return null;
   }
@@ -623,13 +662,11 @@ const executeCheckout = async (
     const payload: Record<string, any> = {
       paymentMethod: 'POTATO_WALLET',
       discountAmount: 0,
-      items: items.map((item, index) => ({
-        bookId: item.bookId,
-        cartItemId: item.cartItemId ?? cartItemIds?.[index] ?? null,
-        planKey: item.planKey || (item.durationDays === 36500 ? 'forever' : String(item.durationDays)),
-        durationDays: item.durationDays,
-        ...(item.offerId ? { offerId: item.offerId } : {}),
-      })).sort((a, b) => a.bookId.localeCompare(b.bookId)),
+      items: checkoutSelection(items, cartItemIds),
+    }
+    if (options?.quoteFingerprint) {
+      payload.expectedTotal = options.expectedTotal;
+      payload.quoteFingerprint = options.quoteFingerprint;
     };
     if (typeof options?.policyRevision === 'number') {
       payload.policyRevision = options.policyRevision;

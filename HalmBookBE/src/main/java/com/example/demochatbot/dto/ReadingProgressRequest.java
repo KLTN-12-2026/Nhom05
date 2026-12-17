@@ -11,4 +11,9 @@ public class ReadingProgressRequest {
     private Integer currentPage;
     private Double readingPercentage;
     private Integer totalPages;
+    private String contentVersion;
+
+    public ReadingProgressRequest(Integer currentPage, Double readingPercentage, Integer totalPages) {
+        this(currentPage, readingPercentage, totalPages, null);
+    }
 }

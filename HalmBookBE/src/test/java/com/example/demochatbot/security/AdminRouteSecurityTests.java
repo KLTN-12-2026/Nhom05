@@ -26,6 +26,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Exercise the real filter chain without contacting the database or external services. */
@@ -35,6 +37,7 @@ class AdminRouteSecurityTests {
 
     @BeforeEach void setup() {
         context = new AnnotationConfigWebApplicationContext();
+        context.getEnvironment().setActiveProfiles("production");
         context.setServletContext(new MockServletContext());
         context.register(TestConfig.class);
         context.refresh();
@@ -59,8 +62,32 @@ class AdminRouteSecurityTests {
     static class ProbeEndpoints {
         @RequestMapping({"/api/admin/analytics", "/api/admin/analytics/revenue", "/api/admin/support-tickets",
                 "/api/admin/support-tickets/7/reply", "/api/home/books/book/read-url", "/api/home/books/book/content",
-                "/api/home/books", "/api/user/support-tickets"})
+                "/api/home/books", "/api/user/support-tickets", "/api/home/potato/topup",
+                "/api/home/potato/momo/create", "/api/home/potato/momo/status/1", "/api/home/potato/momo/ipn"})
         String ok() { return "ok"; }
+    }
+
+    @Test void productionCorsChecksPreflightAndAuthenticationErrors() throws Exception {
+        String origin = "https://localhost:5173";
+        String path = "/api/admin/analytics";
+        mvc.perform(options(path).header("Origin", origin).header("Access-Control-Request-Method", "GET"))
+                .andExpect(status().isOk()).andExpect(header().string("Access-Control-Allow-Origin", origin));
+        mvc.perform(get(path).header("Origin", origin))
+                .andExpect(status().isUnauthorized()).andExpect(header().string("Access-Control-Allow-Origin", origin));
+        mvc.perform(get(path).header("Origin", "https://untrusted.invalid"))
+                .andExpect(status().isForbidden()).andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
+    }
+
+    @Test void momoIsClosedEvenToAdminsButManualTopupStillWorks() throws Exception {
+        String prefix = "/api/home/potato/";
+        mvc.perform(post(prefix + "momo/ipn")).andExpect(status().isUnauthorized());
+        for (String role : new String[]{"USER", "ADMIN"}) {
+            var actor = user("staff").roles(role);
+            mvc.perform(post(prefix + "momo/create").with(actor)).andExpect(status().isForbidden());
+            mvc.perform(get(prefix + "momo/status/1").with(actor)).andExpect(status().isForbidden());
+            mvc.perform(post(prefix + "momo/ipn").with(actor)).andExpect(status().isForbidden());
+            mvc.perform(post(prefix + "topup").with(actor)).andExpect(status().isOk());
+        }
     }
 
     @Test void adminReportsAndTicketsRequireAnAdminForReadsAndWrites() throws Exception {

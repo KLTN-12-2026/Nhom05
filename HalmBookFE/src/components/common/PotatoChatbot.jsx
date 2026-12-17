@@ -2,7 +2,9 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import useFloatingBubble from '@/hooks/useFloatingBubble';
 import { useLocation } from 'react-router-dom';
-import { getChatErrorMessage, sendChatMessage, getChatHistory, clearChatHistory, getChatOwner, formatChatTime } from '@/services/chatService';
+import { getChatErrorMessage, getMascotStatus, sendChatMessage, getChatHistory, clearChatHistory, getChatOwner, formatChatTime } from '@/services/chatService';
+
+const statusLabels = { READY: 'SẴN SÀNG', ONLINE: 'ONLINE', LIMITED: 'CƠ BẢN', OFFLINE: 'MẤT KẾT NỐI' };
 
 // =========================================================================
 // GỢI Ý CÂU HỎI THÔNG MINH THEO TỪNG MÀN HÌNH (CONTEXT-AWARE CHIPS)
@@ -94,6 +96,9 @@ export default function PotatoChatbot() {
     const [inputValue, setInputValue] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [chatError, setChatError] = useState('');
+    const [aiStatus, setAiStatus] = useState('READY');
+    const statusVersion = useRef(0);
+    const limited = aiStatus === 'LIMITED' || aiStatus === 'OFFLINE';
     const historyRequestRef = useRef(null);
     const historyLoadedRef = useRef(false);
     const busyRef = useRef(false);
@@ -156,6 +161,25 @@ export default function PotatoChatbot() {
     }, [isOpen, loadHistory, syncOwner, location.pathname]);
 
     useEffect(() => () => { generationRef.current += 1; }, []);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const controller = new AbortController();
+        const refresh = async () => {
+            if (document.hidden || busyRef.current) return;
+            const version = ++statusVersion.current;
+            const status = await getMascotStatus(controller.signal).catch(() => 'OFFLINE');
+            if (!controller.signal.aborted && version === statusVersion.current) setAiStatus(status);
+        };
+        refresh();
+        const timer = setInterval(refresh, 30000);
+        document.addEventListener('visibilitychange', refresh);
+        return () => {
+            controller.abort();
+            clearInterval(timer);
+            document.removeEventListener('visibilitychange', refresh);
+        };
+    }, [isOpen]);
 
     // Tự động xoay tua lời chào của bong bóng thoại lơ lửng
     useEffect(() => {
@@ -222,6 +246,7 @@ export default function PotatoChatbot() {
         if (syncOwner()) return;
         const text = (customText ?? inputValue).trim();
         if (!text || busyRef.current) return;
+        statusVersion.current++;
         busyRef.current = true;
         setIsLoading(true);
         setChatError('');
@@ -233,7 +258,9 @@ export default function PotatoChatbot() {
             const userMessage = { id: userId, sender: 'user', content: text, sentAt: new Date().toISOString() };
             setMessages(prev => [...prev, userMessage]);
             if (!customText) setInputValue('');
-            const reply = await sendChatMessage(text);
+            const reply = await sendChatMessage(text, status => {
+                if (generation === generationRef.current && statusLabels[status]) setAiStatus(status);
+            });
             if (generation !== generationRef.current) return;
             const botMessage = { id: crypto.randomUUID(), sender: 'bot', content: reply, sentAt: new Date().toISOString() };
             setMessages(prev => [...prev, botMessage]);
@@ -244,8 +271,9 @@ export default function PotatoChatbot() {
             if (generation !== generationRef.current) return;
             setMessages(prev => prev.map(msg => msg.id === userId ? { ...msg, failed: true } : msg));
             setInputValue(text);
-            setChatError(error.response?.status === 429 ? 'AI đang bận. Bạn chờ một chút rồi thử lại nhé.'
-                : 'Chưa xác nhận được tin nhắn đã lưu. Bạn mở lại chat để kiểm tra trước khi gửi lại.');
+            if (error?.response?.data?.aiStatus === 'LIMITED') setAiStatus('LIMITED');
+            else if (error?.code === 'ERR_NETWORK' || error?.response?.status === 502) setAiStatus('OFFLINE');
+            setChatError(getChatErrorMessage(error));
             historyLoadedRef.current = false;
         } finally {
             if (generation === generationRef.current) {
@@ -328,8 +356,8 @@ export default function PotatoChatbot() {
                                     />
                                 </div>
                                 {/* Đèn LED xanh ngọc sóng radar */}
-                                <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white dark:border-[#1F201C] flex items-center justify-center shadow-sm">
-                                    <span className="radar-pulse-dot absolute inset-0 rounded-full bg-emerald-400"></span>
+                                <span className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full ${limited ? 'bg-amber-500' : 'bg-emerald-500'} border-2 border-white dark:border-[#1F201C] flex items-center justify-center shadow-sm`}>
+                                    <span className={`radar-pulse-dot absolute inset-0 rounded-full ${limited ? 'bg-amber-400' : 'bg-emerald-400'}`}></span>
                                     <span className="w-1.5 h-1.5 rounded-full bg-white"></span>
                                 </span>
                             </div>
@@ -339,8 +367,9 @@ export default function PotatoChatbot() {
                                     <h3 className="font-extrabold text-sm tracking-wide text-white dark:text-[#EDE9DF]">
                                         Khoai Nhỏ AI
                                     </h3>
-                                    <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 dark:text-emerald-400 border border-emerald-400/40 flex items-center gap-0.5">
-                                        <span>🌱</span> ONLINE
+                                    <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-full border flex items-center gap-0.5 ${limited ? 'bg-amber-500/25 text-amber-200 border-amber-400/40' : 'bg-emerald-500/25 text-emerald-200 dark:text-emerald-400 border-emerald-400/40'}`}
+                                        role="status" title={aiStatus === 'LIMITED' ? 'AI đang gián đoạn. Bạn vẫn có thể tìm sách và hỏi cách dùng HALM BOOK.' : undefined}>
+                                        <span>🌱</span> {statusLabels[aiStatus]}
                                     </span>
                                 </div>
                                 <p className="text-[10px] text-white/80 dark:text-[#B4B1A7] flex items-center gap-1 mt-0.5">

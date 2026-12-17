@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { savePersonalBook, generateCoverDataUrl } from '@/services/personalBookService';
+import { getReaderOwner } from '@/services/readerOwner';
+import { openAuthModal } from './AuthModal';
 
 const CATEGORIES = [
     'Tài liệu cá nhân',
@@ -117,6 +119,11 @@ export default function UploadBookModal({ isOpen, onClose }) {
 
     const handleUploadSubmit = async (e) => {
         e.preventDefault();
+        const owner = getReaderOwner();
+        if (!owner) {
+            openAuthModal({ mode: 'login', message: 'Vui lòng đăng nhập để tải sách vào tủ cá nhân.' });
+            return;
+        }
         if (!file) {
             setErrorMsg('Vui lòng chọn tệp sách (PDF hoặc EPUB) để tải lên!');
             return;
@@ -148,11 +155,12 @@ export default function UploadBookModal({ isOpen, onClose }) {
             });
 
             clearInterval(progressInterval);
+            if (getReaderOwner() !== owner) throw new Error('Tài khoản đã thay đổi. Vui lòng mở lại tủ sách.');
             setUploadProgress(100);
 
             setTimeout(() => {
                 setIsUploading(false);
-                setUploadedBook(saved);
+                if (getReaderOwner() === owner) setUploadedBook(saved);
             }, 250);
 
         } catch (err) {
@@ -164,7 +172,7 @@ export default function UploadBookModal({ isOpen, onClose }) {
     };
 
     const handleReadNow = () => {
-        if (!uploadedBook) return;
+        if (!uploadedBook || uploadedBook.ownerId !== getReaderOwner()) return;
         onClose?.();
         navigate(`/docsach/${encodeURIComponent(uploadedBook.id)}`);
     };
@@ -224,7 +232,7 @@ export default function UploadBookModal({ isOpen, onClose }) {
                                 Tải Lên Sách Cá Nhân
                             </h3>
                             <p className="font-metadata text-xs text-[#96938B]">
-                                Hỗ trợ định dạng PDF (.pdf) & EPUB (.epub) • Lưu trữ an toàn trên thiết bị của bạn
+                                PDF & EPUB chỉ lưu trên trình duyệt này tại địa chỉ web hiện tại. Hãy giữ lại file gốc.
                             </p>
                         </div>
                     </div>

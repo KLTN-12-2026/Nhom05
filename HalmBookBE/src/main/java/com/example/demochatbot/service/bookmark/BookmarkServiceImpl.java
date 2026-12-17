@@ -6,6 +6,11 @@ import com.example.demochatbot.model.Book;
 import com.example.demochatbot.model.Customer;
 import com.example.demochatbot.model.ReadingNoteBookmark;
 import com.example.demochatbot.repository.BookRepository;
+import com.example.demochatbot.repository.AccessRecordRepository;
+import com.example.demochatbot.service.book.BookService;
+import com.example.demochatbot.service.evaluate.BookContentStore;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import com.example.demochatbot.repository.CustomerRepository;
 import com.example.demochatbot.repository.ReadingNoteBookmarkRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,9 +18,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.Collections;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 public class BookmarkServiceImpl implements BookmarkService {
@@ -29,15 +34,58 @@ public class BookmarkServiceImpl implements BookmarkService {
     @Autowired
     private BookRepository bookRepository;
 
+    @Autowired
+    private AccessRecordRepository accessRecordRepository;
+    @Autowired
+    private BookContentStore contentStore;
+    @Autowired
+    private BookService bookService;
+
+    private record Access(boolean full, boolean expired, Long expiresInMs) {}
+
+    private Access access(Customer customer, String bookId) {
+        var record = accessRecordRepository.findByCustomerIdAndBookId(customer.getCustomer_id(), bookId).orElse(null);
+        if (record == null) return new Access(false, false, null);
+        LocalDateTime end = record.getEnd_date();
+        LocalDateTime now = LocalDateTime.now();
+        boolean expired = "EXPIRED".equalsIgnoreCase(record.getStatus()) || (end != null && !end.isAfter(now));
+        boolean full = !expired && "ACTIVE".equalsIgnoreCase(record.getStatus());
+        return new Access(full, expired, full && end != null ? Duration.between(now, end).toMillis() : null);
+    }
+
     @Override
     @Transactional(readOnly = true)
-    public List<ReadingNoteBookmarkDto> getBookmarksByBook(int accountId, String bookId) {
+    public Notebook readNotebook(int accountId, String bookId, boolean preview) {
         Customer customer = customerRepository.findCustomerById(accountId);
         if (customer == null || bookId == null || bookId.isBlank()) {
-            return Collections.emptyList();
+            return new Notebook(List.of(), 0, false, false, null);
         }
-        List<ReadingNoteBookmark> list = bookmarkRepository.findByCustomerAndBook(customer.getCustomer_id(), bookId);
-        return list.stream().map(ReadingNoteBookmarkDto::fromEntity).collect(Collectors.toList());
+        var rows = bookmarkRepository.findByCustomerAndBook(customer.getCustomer_id(), bookId);
+        Access access = access(customer, bookId);
+        boolean limited = preview || !access.full();
+        NotePreview excerpt = limited && !rows.isEmpty()
+                ? NotePreview.of(rows.get(0).getBook(), contentStore, bookService) : null;
+        List<ReadingNoteBookmarkDto> visible = new ArrayList<>();
+        for (ReadingNoteBookmark row : rows) {
+            int page = row.getPageNumber();
+            if (excerpt != null) {
+                page = excerpt.page(page, row.getHighlightText());
+                if (page == 0) continue;
+            }
+            var dto = ReadingNoteBookmarkDto.fromEntity(row);
+            dto.setPageNumber(page);
+            visible.add(dto);
+        }
+        return new Notebook(visible, rows.size() - visible.size(), access.full(), access.expired(), access.expiresInMs());
+    }
+
+    private void requireWritable(Customer customer, Book book, int page, String quote) {
+        if (page < 1) throw new IllegalArgumentException("Số trang không hợp lệ.");
+        if (access(customer, book.getBook_id()).full()) return;
+        if (page > BookContentStore.TRIAL_PAGE_LIMIT || NotePreview.of(book, contentStore, bookService).page(page, quote) == 0) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Ghi chú nằm ngoài phần đọc thử. Vui lòng thuê hoặc gia hạn sách.");
+        }
     }
 
     @Override
@@ -60,6 +108,7 @@ public class BookmarkServiceImpl implements BookmarkService {
             throw new IllegalArgumentException("Nội dung trích dẫn hoặc ghi chú không được để trống!");
         }
 
+        requireWritable(customer, book, request.getPageNumber(), highlight);
         ReadingNoteBookmark bookmark = new ReadingNoteBookmark();
         bookmark.setCustomer(customer);
         bookmark.setBook(book);
@@ -82,6 +131,7 @@ public class BookmarkServiceImpl implements BookmarkService {
 
         return bookmarkRepository.findById(noteId).map(b -> {
             if (b.getCustomer() != null && b.getCustomer().getCustomer_id().equals(customer.getCustomer_id())) {
+                requireWritable(customer, b.getBook(), b.getPageNumber(), b.getHighlightText());
                 bookmarkRepository.delete(b);
                 return true;
             }

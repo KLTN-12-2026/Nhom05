@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL, fetchApiWithFallback, normalizeAssetUrl } from './apiService';
 import { Chapter, extractPdfBytesChapters, paginateLongText, readDocumentBytes } from './pdfExtractor';
 import { inflateRaw } from 'pako';
-import { createReaderDocument, isReadableChapter, ReaderDocument, ReaderFormat, ReaderSource } from './readerDocument';
+import { createReaderDocument, isReadableChapter, ReaderDocument, ReaderFormat, ReaderSource, TRIAL_PAGE_LIMIT } from './readerDocument';
 
 function decode(bytes: Uint8Array): string {
   return new TextDecoder('utf-8').decode(bytes);
@@ -86,7 +86,7 @@ export function parseDocument(
   bytes: Uint8Array, title: string, author: string, fileName = title + '.' + format.toLowerCase(),
 ): ReaderDocument {
   const epub = format === 'EPUB' ? parseEpub(bytes) : undefined;
-  const sections = epub?.chapters ?? extractPdfBytesChapters(bytes, fileName, title, author);
+  const sections = epub?.chapters ?? extractPdfBytesChapters(bytes, fileName, title, author, source === 'preview');
   const document = createReaderDocument(bookId, source, format, sections, epub ? paginateLongText : preserveUnits);
   document.coverageBasis = epub?.complete && source === 'rental' ? 'complete-text' : 'unavailable';
   return document;
@@ -132,6 +132,31 @@ export async function loadPersonalContent(
   return parseDocument(book.id, 'personal', format, bytes, book.title, book.author ?? '', book.fileName);
 }
 
+// The public endpoint serves an already shortened document. Never request full content for a preview.
+export async function loadPreviewContent(
+  bookId: string, title: string, author: string, signal: AbortSignal, onProcessing: () => void,
+): Promise<ReaderDocument> {
+  const { data } = await fetchApiWithFallback<ArrayBuffer>(
+    '/api/home/books/' + encodeURIComponent(bookId) + '/trial-content',
+    { responseType: 'arraybuffer', params: { pages: TRIAL_PAGE_LIMIT }, signal, timeout: 60000 },
+  );
+  if (signal.aborted) throw new Error('Đã hủy tải sách.');
+  const bytes = new Uint8Array(data);
+  const format = detectFormat(bytes);
+  if (!format) throw new UnsupportedReaderFormat('Bản đọc thử không đúng định dạng PDF hoặc EPUB.');
+  onProcessing();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  if (signal.aborted) throw new Error('Đã hủy tải sách.');
+  const document = parseDocument(bookId, 'preview', format, bytes, title, author);
+
+  if (format === 'PDF' && !document.units.length) {
+    const { scannedPreviewPages } = await import('./scanPreview');
+    document.units = await scannedPreviewPages(bytes, signal);
+    document.version = 'scanned-preview-' + bytes.length;
+  }
+  return document;
+}
+
 export async function loadCatalogContent(
   bookId: string, title: string, author: string, signal: AbortSignal,
   onProcessing: () => void = () => {},
@@ -139,7 +164,10 @@ export async function loadCatalogContent(
   const token = await AsyncStorage.getItem('userToken');
   if (!token) throw new Error('Vui lòng đăng nhập để đọc sách.');
   const authorization = { Authorization: 'Bearer ' + token };
-  const result = await fetchApiWithFallback<{ book_id?: string; readUrl: string; fileFormat: string }>(`/api/home/books/${encodeURIComponent(bookId)}/read-url`, {
+  const result = await fetchApiWithFallback<{
+    book_id?: string; readUrl: string; fileFormat: string;
+    contentVersion?: string; coverageDocumentVersion?: string; coverageTotal?: number;
+  }>(`/api/home/books/${encodeURIComponent(bookId)}/read-url`, {
     headers: authorization, signal,
   });
   if (result.data.book_id && result.data.book_id.toUpperCase() !== bookId.toUpperCase()) {
@@ -183,5 +211,15 @@ export async function loadCatalogContent(
   onProcessing();
   await new Promise(resolve => setTimeout(resolve, 0));
   if (signal.aborted) throw new Error('Đã hủy tải sách.');
-  return parseDocument(bookId, 'rental', format, bytes, title, author);
+  const document = parseDocument(bookId, 'rental', format, bytes, title, author);
+  document.serverVersion = result.data.contentVersion;
+  if (format === 'EPUB' && result.data.contentVersion) {
+    const total = document.units.reduce((sum, unit) => sum + unit.content.reduce((count, text) => count + text.length, 0), 0);
+    if (result.data.coverageDocumentVersion !== document.version || result.data.coverageTotal !== total) {
+      document.coverageBasis = 'unavailable';
+    }
+    // Server fingerprint binds pending coverage and saved positions to the original file.
+    document.version = result.data.contentVersion;
+  }
+  return document;
 }

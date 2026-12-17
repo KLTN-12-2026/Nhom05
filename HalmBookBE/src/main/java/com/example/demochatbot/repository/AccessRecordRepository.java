@@ -27,6 +27,35 @@ public interface AccessRecordRepository extends JpaRepository<Access_Record, Int
     @Query("SELECT ar FROM Access_Record ar WHERE ar.customer = :customer ORDER BY ar.lastReadAt DESC")
     List<Access_Record> findByCustomerOrderByLastReadAtDesc(@Param("customer") Customer customer);
 
+    // Read-only mascot lookup. Older grants cannot override a later revocation or renewal.
+    @Query("""
+            SELECT ar FROM Access_Record ar JOIN FETCH ar.book
+            WHERE ar.customer.customer_id = :customerId AND UPPER(ar.status) = 'ACTIVE'
+              AND (ar.start_date IS NULL OR ar.start_date <= :now)
+              AND ar.end_date > :now AND ar.end_date <= :until
+              AND ar.access_record_id = (
+                  SELECT MAX(other.access_record_id) FROM Access_Record other
+                  WHERE other.customer = ar.customer AND other.book = ar.book
+              )
+            ORDER BY ar.end_date, ar.access_record_id
+            """)
+    List<Access_Record> upcomingRentals(@Param("customerId") String customerId,
+                                        @Param("now") java.time.LocalDateTime now,
+                                        @Param("until") java.time.LocalDateTime until,
+                                        org.springframework.data.domain.Pageable page);
+
+    // Match check-detail: only the newest right for a given customer and book applies.
+    @Query("""
+            SELECT COUNT(ar) FROM Access_Record ar
+            WHERE ar.customer = :customer AND UPPER(ar.status) = 'ACTIVE'
+              AND (ar.end_date IS NULL OR ar.end_date > :now)
+              AND ar.access_record_id = (
+                  SELECT MAX(other.access_record_id) FROM Access_Record other
+                  WHERE other.customer = ar.customer AND other.book = ar.book
+              )
+            """)
+    long countReadableTitles(@Param("customer") Customer customer, @Param("now") java.time.LocalDateTime now);
+
     @Query("SELECT COUNT(ar) FROM Access_Record ar WHERE ar.customer = :customer")
     long countByCustomer(@Param("customer") Customer customer);
 

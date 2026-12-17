@@ -1,4 +1,5 @@
 import { onRealtime } from '@/services/realtime';
+import useProfileStats from '@/hooks/useProfileStats';
 import { inlinePageStyle1 } from './styles/NhiemVu.styles.js';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -29,6 +30,7 @@ const ASSETS = {
 
 
 export default function NhiemVu() {
+    const stats = useProfileStats();
     const [customer, setCustomer] = useState(null);
     const [streakSummaryDays, setStreakSummaryDays] = useState(null);
     const [bookshelfCount, setBookshelfCount] = useState(0);
@@ -266,15 +268,15 @@ export default function NhiemVu() {
                                 {/* Stat Boxes */}
                                 <div className="grid grid-cols-3 gap-2 w-full text-center">
                                     <Link to="/canhan?tab=wallet" className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-gold transition-colors flex flex-col justify-center">
-                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{potatoBalance.toLocaleString()}</span>
+                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{stats.potatoBalance.toLocaleString('vi-VN')}</span>
                                         <span className="font-metadata-spec text-[10px] text-[#96938B] mt-0.5 font-bold">Khoai</span>
                                     </Link>
                                     <Link to="/tusachcn" className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-wine dark:hover:border-gold transition-colors flex flex-col justify-center">
-                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{bookshelfCount}</span>
+                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-[#EDE9DF]">{stats.activeBooks}</span>
                                         <span className="font-metadata-spec text-[10px] text-[#96938B] mt-0.5 font-bold">Tủ Sách</span>
                                     </Link>
                                     <Link to="/canhan?tab=vouchers" className="py-3 px-2 rounded-2xl user-sidebar-box bg-paper dark:bg-night-surface border border-paper-border dark:border-night-border hover:border-gold transition-colors flex flex-col justify-center items-center">
-                                        <i className="ph-bold ph-ticket text-lg text-amber-500 dark:text-gold mb-0.5"></i>
+                                        <span className="block font-metadata-spec text-base sm:text-lg font-black text-amber-500 dark:text-gold">{stats.availableVouchers}</span>
                                         <span className="font-metadata-spec text-[10px] text-[#96938B] font-bold">Voucher</span>
                                     </Link>
                                 </div>
@@ -300,7 +302,7 @@ export default function NhiemVu() {
                                         <i className="ph-bold ph-book-bookmark text-lg text-stone-400"></i>
                                         <span>Tủ Sách Cá Nhân</span>
                                     </div>
-                                    <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{bookshelfCount} cuốn</span>
+                                    <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{stats.activeBooks} cuốn</span>
                                 </Link>
 
                                 {/* 3. Hạng Thành Viên */}
@@ -335,7 +337,7 @@ export default function NhiemVu() {
                                         <i className="ph-bold ph-wallet text-lg text-stone-400"></i>
                                         <span>Ví Khoai Tây</span>
                                     </div>
-                                    <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{potatoBalance.toLocaleString()} 🥔</span>
+                                    <span className="px-3 py-1 rounded-full bg-paper-200 dark:bg-[#242116] border border-paper-border dark:border-[#52441D] text-amber-600 dark:text-[#D8B44A] text-xs font-bold font-metadata-spec">{stats.potatoBalance.toLocaleString('vi-VN')} 🥔</span>
                                 </Link>
 
                                 {/* 5.5. Kho Voucher Của Tôi */}

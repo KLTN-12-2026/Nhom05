@@ -118,26 +118,14 @@ public class PotatoController {
     public ResponseEntity<?> createPackage(@RequestBody Map<String, Object> body) {
         try {
             PotatoPackage p = new PotatoPackage();
-            p.setPackageName((String) body.getOrDefault("packageName", body.getOrDefault("package_name", "Gói Nạp Khoai")));
-            
-            Object potObj = body.getOrDefault("potatoAmount", body.get("potato_amount"));
-            p.setPotatoAmount(potObj instanceof Number ? ((Number) potObj).intValue() : Integer.parseInt(potObj != null ? potObj.toString() : "50"));
-            
-            Object bonusObj = body.getOrDefault("bonusPotato", body.get("bonus_potato"));
-            p.setBonusPotato(bonusObj instanceof Number ? ((Number) bonusObj).intValue() : (bonusObj != null ? Integer.parseInt(bonusObj.toString()) : 0));
-            
-            Object priceObj = body.getOrDefault("priceVnd", body.get("price_vnd"));
-            p.setPriceVnd(priceObj instanceof Number ? ((Number) priceObj).doubleValue() : (priceObj != null ? Double.parseDouble(priceObj.toString()) : 50000.0));
-            
-            p.setBadgeTag((String) body.getOrDefault("badgeTag", body.getOrDefault("badge_tag", "")));
-            p.setDescription((String) body.getOrDefault("description", ""));
-            
-            Object activeObj = body.getOrDefault("isActive", body.get("is_active"));
-            p.setIsActive(activeObj instanceof Boolean ? (Boolean) activeObj : true);
+            applyPackagePayload(p, body, true);
             p.setCreatedAt(java.time.LocalDateTime.now());
 
             PotatoPackage saved = potatoPackageRepository.save(p);
             return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(createErrorMap(e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(createErrorMap("Lỗi tạo gói nạp: " + e.getMessage()));
@@ -155,31 +143,13 @@ public class PotatoController {
                 return ResponseEntity.status(HttpStatus.NOT_FOUND).body(createErrorMap("Không tìm thấy gói nạp ID: " + id));
             }
             PotatoPackage p = opt.get();
-            if (body.containsKey("packageName")) p.setPackageName((String) body.get("packageName"));
-            else if (body.containsKey("package_name")) p.setPackageName((String) body.get("package_name"));
-
-            if (body.containsKey("potatoAmount") || body.containsKey("potato_amount")) {
-                Object v = body.getOrDefault("potatoAmount", body.get("potato_amount"));
-                p.setPotatoAmount(v instanceof Number ? ((Number) v).intValue() : Integer.parseInt(v.toString()));
-            }
-            if (body.containsKey("bonusPotato") || body.containsKey("bonus_potato")) {
-                Object v = body.getOrDefault("bonusPotato", body.get("bonus_potato"));
-                p.setBonusPotato(v instanceof Number ? ((Number) v).intValue() : Integer.parseInt(v.toString()));
-            }
-            if (body.containsKey("priceVnd") || body.containsKey("price_vnd")) {
-                Object v = body.getOrDefault("priceVnd", body.get("price_vnd"));
-                p.setPriceVnd(v instanceof Number ? ((Number) v).doubleValue() : Double.parseDouble(v.toString()));
-            }
-            if (body.containsKey("badgeTag")) p.setBadgeTag((String) body.get("badgeTag"));
-            else if (body.containsKey("badge_tag")) p.setBadgeTag((String) body.get("badge_tag"));
-
-            if (body.containsKey("description")) p.setDescription((String) body.get("description"));
-
-            if (body.containsKey("isActive")) p.setIsActive((Boolean) body.get("isActive"));
-            else if (body.containsKey("is_active")) p.setIsActive((Boolean) body.get("is_active"));
+            applyPackagePayload(p, body, false);
 
             PotatoPackage updated = potatoPackageRepository.save(p);
             return ResponseEntity.ok(updated);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(createErrorMap(e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(createErrorMap("Lỗi cập nhật gói nạp: " + e.getMessage()));
@@ -301,6 +271,7 @@ public ResponseEntity<?> topupPotato(@RequestBody TopupRequest request) {
         orderData.put("amountMoney", order.getTotal_amount());
         orderData.put("paymentStatus", order.getPayment_status());
         orderData.put("paymentMethod", order.getPayment_method());
+        orderData.put("createdAt", order.getOrder_date());
 
         Map<String, Object> response = new HashMap<>();
         response.put(
@@ -383,9 +354,115 @@ public ResponseEntity<?> topupPotato(@RequestBody TopupRequest request) {
         }
     }
 
+    private void applyPackagePayload(PotatoPackage target, Map<String, Object> body, boolean isCreate) {
+        if (body == null) {
+            throw new IllegalArgumentException("Dữ liệu gói nạp không hợp lệ.");
+        }
+        if (isCreate || body.containsKey("packageName") || body.containsKey("package_name")) {
+            Object rawName = body.containsKey("packageName") ? body.get("packageName") : body.get("package_name");
+            String name = rawName != null ? String.valueOf(rawName).trim() : "";
+            if (name.isEmpty()) {
+                throw new IllegalArgumentException("Tên gói nạp không được để trống.");
+            }
+            target.setPackageName(name);
+        }
+        if (isCreate || body.containsKey("potatoAmount") || body.containsKey("potato_amount")) {
+            Object raw = body.containsKey("potatoAmount") ? body.get("potatoAmount") : body.get("potato_amount");
+            int amount = parseStrictInt(raw, isCreate ? 50 : null, "Số Khoai gốc phải là số nguyên dương.");
+            if (amount <= 0) {
+                throw new IllegalArgumentException("Số Khoai gốc phải lớn hơn 0.");
+            }
+            target.setPotatoAmount(amount);
+        }
+        if (isCreate || body.containsKey("bonusPotato") || body.containsKey("bonus_potato")) {
+            Object raw = body.containsKey("bonusPotato") ? body.get("bonusPotato") : body.get("bonus_potato");
+            int bonus = parseStrictInt(raw, 0, "Số Khoai tặng thêm không hợp lệ.");
+            if (bonus < 0) {
+                throw new IllegalArgumentException("Số Khoai tặng thêm không được âm.");
+            }
+            target.setBonusPotato(bonus);
+        }
+        if (isCreate || body.containsKey("priceVnd") || body.containsKey("price_vnd")) {
+            Object raw = body.containsKey("priceVnd") ? body.get("priceVnd") : body.get("price_vnd");
+            double price = parseStrictDouble(raw, isCreate ? 50000.0 : null, "Giá gói nạp (VNĐ) không hợp lệ.");
+            if (!Double.isFinite(price) || price < 1000 || price != Math.rint(price) || price / 1000 > Integer.MAX_VALUE) {
+                throw new IllegalArgumentException("Giá gói nạp tối thiểu là 1.000 VNĐ và phải là số nguyên hợp lệ.");
+            }
+            target.setPriceVnd(price);
+        }
+        if (isCreate || body.containsKey("badgeTag") || body.containsKey("badge_tag")) {
+            Object raw = body.containsKey("badgeTag") ? body.get("badgeTag") : body.get("badge_tag");
+            target.setBadgeTag(raw != null ? String.valueOf(raw).trim() : "");
+        }
+        if (isCreate || body.containsKey("description")) {
+            Object raw = body.get("description");
+            target.setDescription(raw != null ? String.valueOf(raw).trim() : "");
+        }
+        if (isCreate || body.containsKey("isActive") || body.containsKey("is_active")) {
+            Object raw = body.containsKey("isActive") ? body.get("isActive") : body.get("is_active");
+            if (raw == null) {
+                if (isCreate) target.setIsActive(true);
+            } else if (raw instanceof Boolean b) {
+                target.setIsActive(b);
+            } else {
+                String text = String.valueOf(raw).trim().toLowerCase();
+                if ("true".equals(text) || "false".equals(text)) {
+                    target.setIsActive(Boolean.parseBoolean(text));
+                } else {
+                    throw new IllegalArgumentException("Trạng thái kích hoạt gói nạp không hợp lệ.");
+                }
+            }
+        }
+        // Reject partial updates that would leave an existing malformed package active with invalid terms.
+        if (Boolean.TRUE.equals(target.getIsActive())) {
+            Double price = target.getPriceVnd();
+            Integer base = target.getPotatoAmount();
+            Integer bonus = target.getBonusPotato();
+            if (price == null || !Double.isFinite(price) || price < 1000 || price != Math.rint(price)) {
+                throw new IllegalArgumentException("Giá gói nạp tối thiểu là 1.000 VNĐ.");
+            }
+            if (base == null || base <= 0 || (bonus != null && bonus < 0)) {
+                throw new IllegalArgumentException("Số Khoai của gói nạp phải lớn hơn 0.");
+            }
+        }
+    }
+
+    private int parseStrictInt(Object raw, Integer defaultValue, String errorMessage) {
+        if (raw == null || String.valueOf(raw).trim().isEmpty()) {
+            if (defaultValue != null) return defaultValue;
+            throw new IllegalArgumentException(errorMessage);
+        }
+        try {
+            if (raw instanceof Integer i) return i;
+            if (raw instanceof Long l) return Math.toIntExact(l);
+            if (raw instanceof Number n) {
+                double d = n.doubleValue();
+                if (!Double.isFinite(d) || d != Math.rint(d)) throw new IllegalArgumentException(errorMessage);
+                return (int) d;
+            }
+            return Integer.parseInt(String.valueOf(raw).trim());
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException(errorMessage);
+        }
+    }
+
+    private double parseStrictDouble(Object raw, Double defaultValue, String errorMessage) {
+        if (raw == null || String.valueOf(raw).trim().isEmpty()) {
+            if (defaultValue != null) return defaultValue;
+            throw new IllegalArgumentException(errorMessage);
+        }
+        try {
+            if (raw instanceof Number n) return n.doubleValue();
+            return Double.parseDouble(String.valueOf(raw).trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(errorMessage);
+        }
+    }
+
     private Map<String, String> createErrorMap(String message) {
         Map<String, String> err = new HashMap<>();
         err.put("error", message);
+        err.put("message", message);
         return err;
     }
 

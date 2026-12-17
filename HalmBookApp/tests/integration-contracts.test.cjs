@@ -107,6 +107,19 @@ test('catalog PDF URLs cannot turn a catalog book into a personal document', () 
   assert.throws(() => api.calculateDynamicKhoai(200, 7), /biểu giá/);
 });
 
+test('development uses the current Expo host and port on Wi-Fi and respects explicit API settings', () => {
+  const load = (hostUri, url = '') => moduleUnderTest('apiService', {
+    'expo-constants': { __esModule: true, default: { expoConfig: { hostUri } } },
+    'react-native': { Platform: { OS: 'android' } }, axios: {},
+  }, { __DEV__: true, process: { env: { EXPO_PUBLIC_API_URL: url } } });
+  assert.equal(load('192.168.8.44:8081').API_BASE_URL, 'http://192.168.8.44:8081');
+  assert.equal(load('10.2.0.5:8095').API_BASE_URL, 'http://10.2.0.5:8095');
+  assert.equal(load('172.23.1.7:8081').normalizeAssetUrl('http://localhost:8082/uploads/cover.jpg'),
+    'http://172.23.1.7:8081/uploads/cover.jpg');
+  assert.equal(load('localhost:8081').API_BASE_URL, 'http://10.0.2.2:8082');
+  assert.equal(load('192.168.8.44:8081', 'https://custom.invalid/').API_BASE_URL, 'https://custom.invalid');
+});
+
 test('a timed-out mutation is sent once to the configured server', async () => {
   let calls = 0;
   const axios = async config => { calls++; assert.equal(config.url, 'http://192.168.1.20:8082/api/pay'); throw Error('timeout'); };
@@ -122,7 +135,7 @@ test('a timed-out mutation is sent once to the configured server', async () => {
 const documentContract = moduleUnderTest('readerDocument', {});
 
 function contentHarness({ token = 'token', url = '/uploads/pdfs/book.pdf', denied = false, format = 'PDF',
-  bytes = Uint8Array.of(37, 80, 68, 70), mediaType = null, returnedId } = {}) {
+  bytes = Uint8Array.of(37, 80, 68, 70), mediaType = null, returnedId, metadata = {} } = {}) {
   let requests = 0; const headers = [];
   const fetch = async (_url, config) => {
     requests++;
@@ -135,7 +148,7 @@ function contentHarness({ token = 'token', url = '/uploads/pdfs/book.pdf', denie
     'react-native': { Platform: { OS: 'web' } },
     './readerDocument': documentContract,
     './apiService': { API_BASE_URL: 'https://api.invalid', normalizeAssetUrl: value => new URL(value, 'https://api.invalid').href,
-      fetchApiWithFallback: async () => { if (denied) throw Error('403'); return { data: { book_id: returnedId, readUrl: url, fileFormat: format } }; } },
+      fetchApiWithFallback: async () => { if (denied) throw Error('403'); return { data: { book_id: returnedId, readUrl: url, fileFormat: format, ...metadata } }; } },
     './pdfExtractor': moduleUnderTest('pdfExtractor', {
       pako: require('pako'), 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {},
     }, { fetch }), pako: require('pako'),
@@ -180,6 +193,19 @@ test('rented catalog books render text from their compressed EPUBs', async () =>
 });
 
 // A minimal uncompressed ZIP fixture, with the directory deliberately in a different order from the EPUB spine.
+test('rental coverage is tied to the server file version and verified text offsets', async () => {
+  const bytes = fs.readFileSync(path.join(__dirname,'../../HalmBookBE/src/main/resources/catalog-books/PS005.epub'));
+  const original=contentHarness({format:'EPUB',bytes});
+  const doc=await original.api.loadCatalogContent('PS005','','',new AbortController().signal);
+  const total=doc.units.reduce((sum,unit) => sum+unit.content.reduce((count,text) => count+text.length,0),0);
+  for(const [coverageTotal,expected] of [[total,'complete-text'],[total+1,'unavailable']]) {
+    const harness=contentHarness({format:'EPUB',bytes,metadata:{contentVersion:'verified-file-sha',coverageDocumentVersion:doc.version,coverageTotal}});
+    const loaded=await harness.api.loadCatalogContent('PS005','','',new AbortController().signal);
+    assert.equal(loaded.version,'verified-file-sha');
+    assert.equal(loaded.coverageBasis,expected);
+  }
+});
+
 function epubFixture(files) {
   const locals = [], central = []; let offset = 0;
   for (const [name, text] of Object.entries(files)) {

@@ -75,7 +75,7 @@ export default function GiaoDichThueSach() {
                         <div>
                             <p className="text-[11px] font-extrabold uppercase text-slate-400">Tổng Doanh Thu Khoai</p>
                             <h4 id="statTotalPotatoesSpent" className="text-xl font-black text-purple-600 dark:text-purple-400 mt-1">0 🥔</h4>
-                            <p className="text-[11px] text-slate-400 mt-0.5">Chi tiêu thuê sách</p>
+                            <p className="text-[11px] text-slate-400 mt-0.5">Thực thu sau hoàn Khoai</p>
                         </div>
                         <div className="w-10 h-10 rounded-xl bg-purple-50 dark:bg-purple-950/50 text-purple-600 flex items-center justify-center border border-purple-200 dark:border-purple-800">
                             <i className="fa-solid fa-coins text-lg"></i>
@@ -131,7 +131,7 @@ export default function GiaoDichThueSach() {
                                     <th className="py-3 px-4 border-r border-slate-200 dark:border-slate-700 min-w-[200px]">Tên Sách & Bìa</th>
                                     <th className="py-3 px-4 border-r border-slate-200 dark:border-slate-700 min-w-[220px]">Độc Giả</th>
                                     <th className="py-3 px-3 text-center border-r border-slate-200 dark:border-slate-700 w-px whitespace-nowrap">Thời Hạn</th>
-                                    <th className="py-3 px-3 text-center border-r border-slate-200 dark:border-slate-700 w-px whitespace-nowrap">Chi Phí</th>
+                                    <th className="py-3 px-3 text-center border-r border-slate-200 dark:border-slate-700 w-px whitespace-nowrap" title="Tổng đã trả cho sách này, gồm các lần gia hạn, trước hoàn Khoai">Chi Phí</th>
                                     <th className="py-3 px-3 text-center border-r border-slate-200 dark:border-slate-700 w-px whitespace-nowrap">Hiệu Lực</th>
                                     <th className="py-3 px-3 text-center border-r border-slate-200 dark:border-slate-700 w-px whitespace-nowrap">Trạng Thái</th>
                                     <th className="py-3 px-4 text-center border-r border-slate-200 dark:border-slate-700 w-px whitespace-nowrap">Thao Tác Quản Lý</th>

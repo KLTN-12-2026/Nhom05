@@ -304,7 +304,7 @@ const themeToggleBtn = document.getElementById('themeToggleBtn');
                             author: item.author,
                             type: resolved.type,
                             plan: resolved.plan,
-                            price: item.selectedPrice ?? resolved.price,
+                            price: item.selectedPrice ?? item.priceKhoai ?? resolved.price,
                             days: item.rentalDays ?? resolved.days,
                             planKey: item.planKey || '7',
                             cover: item.imgUrl || '/logo.png'
@@ -349,7 +349,7 @@ const themeToggleBtn = document.getElementById('themeToggleBtn');
                         const plan = rentalPlans[key];
                         card.setAttribute('aria-disabled', String(!plan));
                         const amount = card.querySelector('span.font-outfit.font-black.text-base');
-                        if (plan && amount?.firstChild?.nodeType === 3) amount.firstChild.textContent = plan.price + ' ';
+                        if (amount?.firstChild?.nodeType === 3) amount.firstChild.textContent = (plan?.price ?? 'Chưa có giá') + ' ';
                     }
                 }
                 if (!rentalPlans[currentRentalPlanKey] || !document.getElementById('planCard_' + currentRentalPlanKey)) {
@@ -1065,7 +1065,13 @@ const themeToggleBtn = document.getElementById('themeToggleBtn');
       stopSoftAmbientTone();
       scope.dispose();
       for (const [key, value] of Object.entries({openRentalModal, closeRentalModal, selectRentalModalPlan, confirmRentalModalAddToCart, addBuyForeverToCart, removeFromCart, postComment, likeComment, toggleReplyBox, cancelReply, submitReply})) {
-        if (window[key] === value) delete window[key];
+        if (window[key] === value) {
+          try {
+            const desc = Object.getOwnPropertyDescriptor(window, key);
+            if (!desc || desc.configurable) delete window[key];
+            else if (desc.writable) window[key] = undefined;
+          } catch {}
+        }
       }
     },
   };

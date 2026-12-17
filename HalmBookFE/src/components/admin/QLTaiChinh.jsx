@@ -16,9 +16,12 @@ export default function QuanLyTaiChinh() {
       approve: approveFinanceTransaction,
       reject: rejectFinanceTransaction
     };
-    if (typeof window.loadFinanceData === 'function') {
-      window.loadFinanceData();
-    }
+    return () => {
+      window.disposeFinancePage?.();
+      delete window.disposeFinancePage;
+      delete window.loadFinanceData;
+      delete window.AdminFinanceAPI;
+    };
   }, []);
 
   useLegacyAdminPage("QuanLyTaiChinh.html", financePageCode, true);

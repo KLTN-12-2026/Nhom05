@@ -22,6 +22,14 @@ public class ChatHistoryStore {
         return messages.findByCustomerIdOrderBySentAtAsc(customer.getCustomer_id());
     }
 
+    /** The UI still uses read() for the full history. Limit only the model's context. */
+    @Transactional(readOnly = true)
+    public List<Chat_Message> recent(Customer customer, int limit) {
+        var newest = messages.findRecentForChat(customer.getCustomer_id(),
+                org.springframework.data.domain.PageRequest.of(0, limit));
+        return newest.reversed();
+    }
+
     /** Commit the complete turn together; a failed write must reach the caller. */
     @Transactional
     public void saveTurn(Customer customer, String question, String reply) {

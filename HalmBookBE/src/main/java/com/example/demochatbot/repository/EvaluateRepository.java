@@ -21,6 +21,19 @@ public interface EvaluateRepository extends JpaRepository<Evaluate, Integer> {
     @Query("SELECT e FROM Evaluate e WHERE e.book.book_id = :bookId AND e.parent IS NULL ORDER BY e.created_at DESC")
     List<Evaluate> findRootEvaluatesByBookId(@Param("bookId") String bookId);
 
+    interface BookRating {
+        String getBookId();
+        Double getRating();
+    }
+
+    @Query("""
+            SELECT e.book.book_id AS bookId, AVG(e.star) AS rating
+            FROM Evaluate e
+            WHERE e.book.book_id IN :bookIds AND e.parent IS NULL AND e.star BETWEEN 1 AND 5
+            GROUP BY e.book.book_id
+            """)
+    List<BookRating> findBookRatings(@Param("bookIds") List<String> bookIds);
+
     /**
      * Lấy toàn bộ đánh giá của 1 cuốn sách để tính điểm trung bình
      */

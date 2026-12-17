@@ -115,21 +115,17 @@ export const removeUserItem = async (baseKey: string): Promise<void> => {
 };
 
 /**
- * [GIẢI THÍCH CODE]: Dọn dẹp các khóa dùng chung cũ (legacy) để tránh rò rỉ dữ liệu
+ * Các danh sách sách và lịch sử cũ chưa rõ chủ được giữ nguyên.
+ * Màn đọc chỉ dùng khóa theo tài khoản, không nhận lại dữ liệu dùng chung.
  */
 export const clearLegacyBookshelfKeys = async (): Promise<void> => {
   try {
     await AsyncStorage.multiRemove([
-      KEY_READING_BOOKS,
-      KEY_UPLOADED_BOOKS,
       KEY_FAVORITES_BOOKS,
-      KEY_CURRENT_READING,
       KEY_FREE_UPLOADS,
       KEY_GIFTED_BOOKS,
       KEY_USER_TIER,
       KEY_POTATO_BALANCE,
-      '@halm_uploaded_books',
-      '@halm_reading_history_v1',
     ]);
   } catch {}
 };

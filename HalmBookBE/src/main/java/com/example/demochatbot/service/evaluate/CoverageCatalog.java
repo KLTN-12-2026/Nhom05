@@ -1,37 +1,39 @@
 package com.example.demochatbot.service.evaluate;
 
 import com.example.demochatbot.model.Book;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import java.io.*;
-import java.nio.charset.StandardCharsets;
-import java.security.*;
 import java.util.*;
 
 @Component
 public class CoverageCatalog {
     public record Basis(String version, int total) {}
-    private final Map<String, Basis> books = new HashMap<>();
+    public record Descriptor(Basis basis, String documentVersion) {}
+    @org.springframework.beans.factory.annotation.Autowired
+    private BookContentStore content = new BookContentStore();
+    private final Map<String, Descriptor> cache = Collections.synchronizedMap(new LinkedHashMap<>() {
+        protected boolean removeEldestEntry(Map.Entry<String, Descriptor> entry) { return size() > 64; }
+    });
 
-    public CoverageCatalog() throws IOException, NoSuchAlgorithmException {
-        try (var stream = new ClassPathResource("coverage-catalog-v1.tsv").getInputStream();
-             var reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            for (String line; (line = reader.readLine()) != null;) {
-                String[] fields = line.split("\\t");
-                var epub = new ClassPathResource("catalog-books/" + fields[0] + ".epub");
-                if (!epub.exists()) continue;
-                var digest = MessageDigest.getInstance("SHA-256");
-                try (var input = new DigestInputStream(epub.getInputStream(), digest)) {
-                    input.transferTo(OutputStream.nullOutputStream());
-                }
-                if (HexFormat.of().formatHex(digest.digest()).equals(fields[3]))
-                    books.put(fields[0], new Basis(fields[1], Integer.parseInt(fields[2])));
-            }
+    public Descriptor describe(Book book) {
+        if (!content.isEpub(book)) return null;
+        var resource = content.localResource(book);
+        if (resource == null) return null;
+        String version = content.version(book);
+        Descriptor cached = cache.get(version);
+        if (cached != null) return cached;
+        try (var input = resource.getInputStream()) {
+            var parsed = EpubCoverageParser.parse(input);
+            if (parsed == null) return null;
+            var result = new Descriptor(new Basis(version,parsed.total()),parsed.documentVersion());
+            cache.put(version,result);
+            return result;
+        } catch (IOException | IllegalArgumentException ex) {
+            return null;
         }
     }
-
     public Basis forBook(Book book) {
-        String id = book.getBook_id();
-        return ("/api/books/" + id + "/content").equals(book.getPdf_url()) ? books.get(id) : null;
+        Descriptor descriptor = describe(book);
+        return descriptor == null ? null : descriptor.basis();
     }
 }
