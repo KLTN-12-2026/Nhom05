@@ -1,3 +1,4 @@
+import { useRealtimeRevision } from '@/hooks/useRealtime';
 import { PAGE_STYLES } from './styles/TrangChu.styles.js';
 import { useEffect, useState, useMemo } from "react";
 import axiosInstance from "@/services/axiosClient";
@@ -1383,11 +1384,14 @@ const PAGE_SCRIPT = [
   "                const dots = broadcast.querySelector('.hero-broadcast-dots');",
   "                const prev = broadcast.querySelector('[data-broadcast-prev]');",
   "                const next = broadcast.querySelector('[data-broadcast-next]');",
-  "                if (!slides.length || !dots) return;",
-  "",
-  "                if (broadcast._carouselTimer) {",
-  "                    clearInterval(broadcast._carouselTimer);",
-  "                }",
+  "                if (slides.length && broadcast._slides?.length === slides.length && slides.every((slide, i) => broadcast._slides[i] === slide)) return;",
+  "                broadcast._slides = slides;",
+  "                clearInterval(broadcast._carouselTimer);",
+  "                broadcast._carouselEvents?.abort();",
+  "                if (!dots) return;",
+  "                if (!slides.length) { dots.innerHTML = ''; return; }",
+  "                broadcast._carouselEvents = new AbortController();",
+  "                const options = { signal: broadcast._carouselEvents.signal };",
   "                dots.innerHTML = '';",
   "                let index = 0, paused = false;",
   "",
@@ -1410,26 +1414,13 @@ const PAGE_SCRIPT = [
   "                    if (!paused) broadcast._carouselTimer = setInterval(() => show(index + 1), 3500);",
   "                };",
   "",
-  "                if (prev && !prev._bound) {",
-  "                    prev._bound = true;",
-  "                    prev.addEventListener('click', () => { show(index - 1); start(); });",
-  "                }",
-  "                if (next && !next._bound) {",
-  "                    next._bound = true;",
-  "                    next.addEventListener('click', () => { show(index + 1); start(); });",
-  "                }",
-  "",
-  "                if (!broadcast._boundHover) {",
-  "                    broadcast._boundHover = true;",
-  "                    broadcast.addEventListener('mouseenter', () => {",
-  "                        paused = true;",
-  "                        clearInterval(broadcast._carouselTimer);",
-  "                    });",
-  "                    broadcast.addEventListener('mouseleave', () => {",
-  "                        paused = false;",
-  "                        start();",
-  "                    });",
-  "                }",
+  "                prev?.addEventListener('click', () => { show(index - 1); start(); }, options);",
+  "                next?.addEventListener('click', () => { show(index + 1); start(); }, options);",
+  "                broadcast.addEventListener('mouseenter', () => {",
+  "                    paused = true;",
+  "                    clearInterval(broadcast._carouselTimer);",
+  "                }, options);",
+  "                broadcast.addEventListener('mouseleave', () => { paused = false; start(); }, options);",
   "",
   "                show(0);",
   "                start();",
@@ -2213,6 +2204,9 @@ export default function Test() {
     });
   }, []);
 
+  const bannerRevision = useRealtimeRevision('BANNERS');
+  const catalogRevision = useRealtimeRevision('CATALOG POLICY');
+  const promoRevision = useRealtimeRevision('PROMOTIONS');
   // 1. State quản lý Banners & Sách Trang Chủ
   const [banners, setBanners] = useState(() => getBanners());
   const [realPromotions, setRealPromotions] = useState([]);
@@ -2227,15 +2221,20 @@ export default function Test() {
 
     const fetchPromotions = async () => {
       try {
-        const res = await axiosInstance.get('/api/home/promotions');
+        const res = await axiosInstance.get('/api/home/promotions', { signal: controller.signal });
         if (Array.isArray(res.data)) setRealPromotions(res.data);
       } catch (_) {}
     };
     fetchPromotions();
+    return () => controller.abort();
+  }, [promoRevision]);
+
+  useEffect(() => {
+    const controller = new AbortController();
 
     const fetchBooks = async () => {
       try {
-        setIsBooksLoading(true);
+        if (!catalogRevision) setIsBooksLoading(true);
         setBooksError("");
 
         // Truyền pageNumber/page để BE lấy đúng dữ liệu theo trang
@@ -2299,7 +2298,7 @@ export default function Test() {
     fetchBooks();
 
     return () => controller.abort();
-  }, []);
+  }, [catalogRevision]);
 
   useEffect(() => {
     window.__HALM_BOOKS__ = books;
@@ -2314,7 +2313,10 @@ export default function Test() {
   // Đồng bộ Banner động thời gian thực từ Admin (QLGiaoDien)
   useEffect(() => {
     // Tải banner mới nhất từ CSDL Backend
-    fetchBanners();
+    const controller = new AbortController();
+    void fetchBanners(false, 'WEB', { signal: controller.signal }).catch(error => {
+      if (!controller.signal.aborted) console.warn('Không tải được banner', error);
+    });
 
     const handleBannersUpdated = (e) => {
       if (e.detail?.platform !== 'WEB' || e.detail?.isAdmin) return;
@@ -2330,7 +2332,19 @@ export default function Test() {
       }, 100);
     };
     window.addEventListener("halm-banners-updated", handleBannersUpdated);
-    return () => window.removeEventListener("halm-banners-updated", handleBannersUpdated);
+    return () => {
+      controller.abort();
+      window.removeEventListener("halm-banners-updated", handleBannersUpdated);
+    };
+  }, [bannerRevision]);
+
+  useEffect(() => {
+    const carousel = document.getElementById('hero-broadcast');
+    return () => {
+      clearInterval(carousel?._carouselTimer);
+      carousel?._carouselEvents?.abort();
+      if (carousel) carousel._slides = null;
+    };
   }, []);
 
   useEffect(() => {

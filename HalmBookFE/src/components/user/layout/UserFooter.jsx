@@ -1,3 +1,4 @@
+import { useRealtime } from '@/hooks/useRealtime';
 import LegalModal from './LegalModal';
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from "react";
@@ -19,6 +20,7 @@ export default function UserFooter({ onOpenChatbot }) {
     setLegalModal((prev) => ({ ...prev, isOpen: false }));
   };
 
+  useRealtime('SETTINGS', () => fetchSiteSettings());
   useEffect(() => {
     fetchSiteSettings();
     const handleSettingsUpdated = (e) => {

@@ -1,3 +1,4 @@
+import { useRealtime } from '@/hooks/useRealtime';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useLegacyAdminPage } from './legacy-runtime';
@@ -146,6 +147,9 @@ export default function QLHangVaGia() {
       || JSON.stringify(policy.plans) !== JSON.stringify(originalPolicy.plans)
     );
   }, [policy, originalPolicy]);
+  useRealtime('POLICY', () => {
+    if (!isDirty && !isTierModalOpen) return load();
+  });
 
   const handlePlanChange = (planKey, field, value) => {
     setPolicy((prev) => {

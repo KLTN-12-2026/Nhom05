@@ -1,3 +1,4 @@
+import { useRealtimeRevision } from '@/hooks/useRealtime';
 import { useReadingMission } from '@/hooks/useMissionTracking';
 import { externalStylesheets, pageStyles } from './styles/DocSach.styles.js';
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
@@ -165,6 +166,24 @@ export default function DocSach() {
             return [];
         }
     });
+
+    const accessRevision = useRealtimeRevision('ACCESS');
+    const [accessChange, setAccessChange] = useState(0);
+    const checkedAccess = useRef(0);
+    useEffect(() => {
+        if (checkedAccess.current === accessRevision || !isTokenValid() || isAdminLoggedIn || isPersonalBookId || !targetId || isLoading) return;
+        const request = new AbortController();
+        getBookAccessDetail(targetId, { signal: request.signal }).then(detail => {
+            if (request.signal.aborted || detail.isError || !isTokenValid()) return;
+            checkedAccess.current = accessRevision;
+            if (Boolean(detail.hasAccess) === isTrialMode) {
+                setIsTrialMode(!detail.hasAccess);
+                setIsTrialModalOpen(false);
+                setAccessChange(value => value + 1);
+            }
+        });
+        return () => request.abort();
+    }, [accessRevision, targetId, isAdminLoggedIn, isLoading, isPersonalBookId, isTrialMode]);
     const [activeTocTab, setActiveTocTab] = useState('toc'); // 'toc' | 'note'
     const [floatingBtnPos, setFloatingBtnPos] = useState(null);
     const [isNoteModalOpen, setIsNoteModalOpen] = useState(false);
@@ -1098,7 +1117,7 @@ export default function DocSach() {
                 renderTaskRef.current = null;
             }
         };
-    }, [bookId, applyEpubStyling]);
+    }, [bookId, applyEpubStyling, accessChange]);
 
     const applyPdfTextHighlights = useCallback((layerEl, pageNum, notesList) => {
         if (!layerEl) return;

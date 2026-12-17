@@ -2,11 +2,16 @@ import axios from 'axios';
 import { API_BASE_URL, normalizeAssetLinks } from '../config/api.js';
 import { getAuthToken, getValidAuthToken, getAdminAuthToken, isTokenExpired, clearAuthSession, clearAdminAuthSession } from './authToken.js';
 import { resolveAuthScope } from './requestPolicy.js';
+import { catalogVersion } from './realtime.js';
 
 const axiosClient = axios.create({ baseURL: API_BASE_URL, timeout: 30000 });
 
 axiosClient.interceptors.request.use(config => {
   const scope = resolveAuthScope(config);
+  // Keep HTTP caching between changes, invalidate all list/detail variants on a catalog event.
+  if (catalogVersion() && config.method === 'get' && /^\/api\/home\/(categories|books(?:\/[^/?]+(?:\/(?:basic|author-books))?)?)(?:\?|$)/.test(config.url)) {
+    config.params = { ...config.params, catalogVersion: catalogVersion() };
+  }
   const rawToken = scope === 'admin' ? getAdminAuthToken() : scope === 'user' ? getAuthToken() : null;
   const token = scope === 'admin' ? (rawToken && !isTokenExpired(rawToken) ? rawToken : null)
     : scope === 'user' ? getValidAuthToken() : null;

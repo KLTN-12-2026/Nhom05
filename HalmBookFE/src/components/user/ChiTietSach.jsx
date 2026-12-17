@@ -1,3 +1,4 @@
+import { useRealtimeRevision } from '@/hooks/useRealtime';
 import useBookDetailInteractions from '@/hooks/useBookDetailInteractions';
 import { externalStylesheets, pageStyles, inlinePageStyle1 } from './styles/ChiTietSach.styles.js';
 import React, { useEffect, useState, useRef } from 'react';
@@ -491,12 +492,23 @@ function useOriginalDesignAssets() {
         });
     };
 
+    const bookRevision = useRealtimeRevision('CATALOG POLICY');
+    const accessRevision = useRealtimeRevision('ACCESS');
+    const balanceRevision = useRealtimeRevision('WALLET PROFILE');
+    useEffect(() => {
+        const target = bookId || book?.book_id || book?.id;
+        if (!accessRevision || !target) return;
+        const request = new AbortController();
+        void syncRentStatus(target, request.signal);
+        return () => request.abort();
+    }, [accessRevision, bookId, book?.book_id, book?.id, syncRentStatus]);
+
     useEffect(() => {
         const controller = new AbortController();
 
+        if (!bookRevision) setIsLoading(true);
         const fetchBookDetail = async () => {
             try {
-                setIsLoading(true);
                 setError("");
 
                 let targetId = bookId;
@@ -574,7 +586,7 @@ function useOriginalDesignAssets() {
             .catch(() => {});
 
         return () => controller.abort();
-    }, [bookId]);
+    }, [bookId, bookRevision, syncRentStatus]);
 
     const activeRentalPlans = React.useMemo(() => {
         const plans = Array.isArray(commercePolicy?.plans) ? commercePolicy.plans : [];
@@ -679,7 +691,7 @@ function useOriginalDesignAssets() {
             window.removeEventListener('halm-potato-updated', handlePotatoUpdated);
             window.removeEventListener('halm-auth-success', fetchUserKhoai);
         };
-    }, []);
+    }, [balanceRevision]);
 
     useEffect(() => {
         if (document.documentElement.classList.contains('dark')) {

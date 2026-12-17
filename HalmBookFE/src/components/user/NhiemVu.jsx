@@ -1,3 +1,4 @@
+import { onRealtime } from '@/services/realtime';
 import { inlinePageStyle1 } from './styles/NhiemVu.styles.js';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -167,12 +168,12 @@ export default function NhiemVu() {
         missionAlive.current = true;
         void Promise.resolve().then(() => refreshMissions());
         const visible = () => { if (!document.hidden) void refreshMissions(); };
-        const timer = setInterval(visible, 30000);
+        const unsubscribe = onRealtime('MISSIONS PROFILE ACCESS WALLET POLICY', () => refreshMissions(true));
         document.addEventListener('visibilitychange', visible);
         window.addEventListener('halm-potato-updated', visible);
         window.addEventListener('halm-daily-task-completed', visible);
         return () => {
-            missionAlive.current = false; missionSequence.current++; clearInterval(timer);
+            missionAlive.current = false; missionSequence.current++; unsubscribe();
             if (toastTimer.current) clearTimeout(toastTimer.current);
             document.removeEventListener('visibilitychange', visible);
             window.removeEventListener('halm-potato-updated', visible);

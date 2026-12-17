@@ -1,3 +1,4 @@
+import { useRealtimeRevision } from '@/hooks/useRealtime';
 import { useMissionVisit } from '@/hooks/useMissionTracking';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
@@ -101,6 +102,8 @@ export default function DanhMucSach() {
   // Danh mục thể loại lấy động trực tiếp từ Database
   const [dbCategories, setDbCategories] = useState([]);
 
+  const categoryRevision = useRealtimeRevision('CATALOG');
+  const priceRevision = useRealtimeRevision('POLICY');
   // Tải danh mục thể loại từ database
   useEffect(() => {
     let isCancelled = false;
@@ -108,7 +111,7 @@ export default function DanhMucSach() {
       try {
         const res = await axiosInstance.get('/api/home/categories');
         const list = Array.isArray(res.data) ? res.data : [];
-        if (!isCancelled && list.length > 0) {
+        if (!isCancelled) {
           setDbCategories(list);
         }
       } catch (err) {
@@ -117,7 +120,7 @@ export default function DanhMucSach() {
     };
     fetchCategories();
     return () => { isCancelled = true; };
-  }, []);
+  }, [categoryRevision]);
 
   // Xây dựng danh sách tabs thể loại động từ CSDL
   const topicTabs = useMemo(() => {
@@ -250,7 +253,7 @@ export default function DanhMucSach() {
   useEffect(() => {
     let isCancelled = false;
     const fetchBooks = async () => {
-      setLoading(true);
+      if (!categoryRevision && !priceRevision) setLoading(true);
       setError('');
       try {
         const res = await axiosInstance.get('/api/home/books', {
@@ -293,7 +296,7 @@ export default function DanhMucSach() {
 
     fetchBooks();
     return () => { isCancelled = true; };
-  }, []);
+  }, [categoryRevision, priceRevision]);
 
   // Lọc sách theo chủ đề hiện tại (chuẩn theo categoryId từ database)
   const topicBooks = useMemo(() => {

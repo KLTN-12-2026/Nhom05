@@ -1,3 +1,4 @@
+import { onRealtime, realtimeConnected } from '@/services/realtime';
 import { loadStylesheet as loadExternalStylesheet, loadExternalScript } from '@/utils/externalAssets';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -41,11 +42,25 @@ const ADMIN_TAILWIND_CONFIG = {
 
 
 
+const livePages = {
+  'TongQuan.html': ['ANALYTICS CATALOG', 'loadDashboardData'],
+  'BaoCao&ThongKe.html': ['ANALYTICS CATALOG', 'loadReportData'],
+  'QuanLyTaiChinh.html': ['FINANCE', 'loadFinanceData'],
+  'GiaoDichThueSach.html': ['RENTALS CATALOG', 'loadRentals'],
+  'ThongBaoHoTro.html': ['SUPPORT', 'loadTickets'],
+};
+
 export function useLegacyAdminPage(pageName, pageCode, needsChart = false) {
   const navigate = useNavigate();
 
   useEffect(() => {
     let disposed = false;
+    let unsubscribe, fallback;
+    const refreshLocal = event => {
+      if (event.type === 'storage' && !event.key?.startsWith('halm_db_')) return;
+      const page = livePages[pageName];
+      if (!disposed && page) void window[page[1]]?.(true);
+    };
     window.__HALM_ADMIN_NAVIGATE__ = navigate;
     window.__HALM_ADMIN_REACT__ = true;
 
@@ -87,6 +102,17 @@ export function useLegacyAdminPage(pageName, pageCode, needsChart = false) {
           window.eval(pageCode);
         }
         document.dispatchEvent(new Event('DOMContentLoaded'));
+        const page = livePages[pageName];
+        if (page) {
+          const [topics, method] = page;
+          const refresh = () => !disposed && window[method]?.(true);
+          unsubscribe = onRealtime(topics, refresh);
+          window.addEventListener('halm_db_updated', refreshLocal);
+          window.addEventListener('storage', refreshLocal);
+          if (method === 'loadTickets') {
+            fallback = setInterval(() => { if (!realtimeConnected()) refresh(); }, 3500);
+          }
+        }
 
         // Yêu cầu Tailwind CDN quét lại DOM để áp dụng styles cho các element vừa tạo
         if (window.tailwind && typeof window.tailwind.refresh === 'function') {
@@ -109,6 +135,10 @@ export function useLegacyAdminPage(pageName, pageCode, needsChart = false) {
 
     return () => {
       disposed = true;
+      unsubscribe?.();
+      window.removeEventListener('halm_db_updated', refreshLocal);
+      window.removeEventListener('storage', refreshLocal);
+      clearInterval(fallback);
       if (window.Chart && window.Chart.instances) {
         Object.values(window.Chart.instances).forEach((instance) => {
           try {

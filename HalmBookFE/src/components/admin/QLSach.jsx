@@ -1,3 +1,4 @@
+import { useRealtime } from '@/hooks/useRealtime';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import axiosInstance from '@/services/axiosClient';
@@ -117,8 +118,8 @@ export default function QuanLySach() {
     return categoriesList.length > 0 ? categoriesList : DEFAULT_CATEGORIES;
   }, [categoriesList]);
 
-  const loadBooks = async () => {
-    setIsLoading(true);
+  const loadBooks = async (silent = false) => {
+    if (!silent) setIsLoading(true);
     setError('');
     try {
       const response = await axiosInstance.get('/api/admin/books', {
@@ -141,7 +142,7 @@ export default function QuanLySach() {
   const loadCategories = async () => {
     try {
       const res = await axiosInstance.get('/api/admin/books/categories');
-      if (Array.isArray(res.data) && res.data.length > 0) {
+      if (Array.isArray(res.data)) {
         setCategoriesList(res.data);
       }
     } catch (err) {
@@ -149,6 +150,7 @@ export default function QuanLySach() {
     }
   };
 
+  useRealtime('CATALOG', () => Promise.all([loadBooks(true), loadCategories()]));
   useEffect(() => {
     loadBooks();
     loadCategories();

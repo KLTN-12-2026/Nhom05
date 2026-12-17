@@ -20,10 +20,7 @@ let pkgChartInstance = null;
 
 document.addEventListener('DOMContentLoaded', function () {
     loadReportData();
-    if (window.DB && typeof window.DB.onUpdate === 'function') {
-        window.DB.onUpdate(loadReportData);
-    }
-});
+}, { once: true });
 
 // Tự động re-render biểu đồ khi đổi Theme sáng/tối
 if (typeof MutationObserver !== 'undefined') {

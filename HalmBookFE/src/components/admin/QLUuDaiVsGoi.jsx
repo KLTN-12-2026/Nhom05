@@ -1,3 +1,4 @@
+import { useRealtime, useRealtimeRevision } from '@/hooks/useRealtime';
 import VoucherScopeFields from './VoucherScopeFields';
 import { rentalPlanPrice } from '@/services/commercePolicyService';
 import { getAdminCommercePolicy } from '@/services/commercePolicyService';
@@ -99,10 +100,12 @@ export default function QuanLyUuDai() {
 
   const [offerPlans, setOfferPlans] = useState([]);
   const [voucherCategories, setVoucherCategories] = useState([]);
-  useEffect(() => { axiosInstance.get('/api/home/categories').then(r => setVoucherCategories(r.data)).catch(() => {}); }, []);
+  const catalogRevision = useRealtimeRevision('CATALOG');
+  const policyRevision = useRealtimeRevision('POLICY');
+  useEffect(() => { axiosInstance.get('/api/home/categories').then(r => setVoucherCategories(r.data)).catch(() => {}); }, [catalogRevision]);
   const [savingOffer, setSavingOffer] = useState(false);
   const offerPending = useRef(false);
-  useEffect(() => { getAdminCommercePolicy().then(p => setOfferPlans(p.plans)).catch(() => {}); }, []);
+  useEffect(() => { getAdminCommercePolicy().then(p => setOfferPlans(p.plans)).catch(() => {}); }, [policyRevision]);
   const carouselRef = useRef(null);
   const [realBooksList, setRealBooksList] = useState([]);
   const priceForBook = (id, key) => { const book = realBooksList.find(b => b.id === id); const plan = offerPlans.find(p => p.key === (key || '7')); return plan ? rentalPlanPrice(plan, book?.price) : 0; };
@@ -125,11 +128,11 @@ export default function QuanLyUuDai() {
         })));
       })
       .catch(() => {});
-  }, []);
+  }, [catalogRevision]);
 
   // Tải danh sách Gói Nạp từ MySQL (lấy toàn bộ các gói, bao gồm cả gói đang ẩn)
-  const fetchPackages = async () => {
-    setLoadingPackages(true);
+  const fetchPackages = async (silent = false) => {
+    if (!silent) setLoadingPackages(true);
     try {
       let res;
       try {
@@ -156,8 +159,8 @@ export default function QuanLyUuDai() {
   };
 
   // Tải danh sách Voucher từ MySQL
-  const fetchVouchers = async () => {
-    setLoadingVouchers(true);
+  const fetchVouchers = async (silent = false) => {
+    if (!silent) setLoadingVouchers(true);
     try {
       const res = await axiosInstance.get('/api/admin/promotions');
       const list = Array.isArray(res.data) ? res.data : [];
@@ -177,6 +180,9 @@ export default function QuanLyUuDai() {
     catch (error) { showToast(error?.response?.data?.message || 'Không tải được combo/deal từ máy chủ.', 'error'); }
   };
 
+  useRealtime('PACKAGES', () => fetchPackages(true));
+  useRealtime('PROMOTIONS', () => fetchVouchers(true));
+  useRealtime('OFFERS', fetchOffers);
   useEffect(() => {
     fetchPackages();
     fetchVouchers();

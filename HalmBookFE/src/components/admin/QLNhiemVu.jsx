@@ -1,3 +1,4 @@
+import { useRealtime } from '@/hooks/useRealtime';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLegacyAdminPage } from './legacy-runtime';
 import { getAdminMissions, saveAdminMission, getMissionClaims } from '@/services/missionService';
@@ -125,8 +126,8 @@ export default function QLNhiemVu() {
   };
 
   // Tải danh sách nhiệm vụ và lịch sử nhận thưởng từ Backend
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [missionList, claimHistory] = await Promise.all([
         getAdminMissions(),
@@ -144,6 +145,7 @@ export default function QLNhiemVu() {
     }
   }, [historyPage]);
 
+  useRealtime('MISSIONS', () => load(true));
   useEffect(() => {
     void load();
   }, [load]);

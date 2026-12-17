@@ -1,3 +1,4 @@
+import { useRealtime } from '@/hooks/useRealtime';
 import { inlinePageStyle1 } from './styles/HangTv.styles.js';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -191,6 +192,7 @@ export default function Tiers() {
         }
     };
 
+    useRealtime('POLICY PROFILE WALLET', loadTierSummary);
     useEffect(() => {
         prefetchUserRoutes();
         loadTierSummary();

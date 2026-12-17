@@ -1,3 +1,4 @@
+import { onRealtime } from '@/services/realtime';
 import { useEffect, useRef, useState } from "react";
 import { Link } from 'react-router-dom';
 import AvatarWithFrame from '@/components/common/AvatarWithFrame';
@@ -297,11 +298,7 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
     window.addEventListener("focus", handleVisibilityOrFocus);
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     window.addEventListener("storage", handleStorageSync);
-    const balancePollTimer = setInterval(() => {
-      if (document.visibilityState === "visible" && isTokenValid()) {
-        fetchCustomer();
-      }
-    }, 20000);
+    const unsubscribe = onRealtime('PROFILE WALLET POLICY', fetchCustomer);
 
     if (isLoggedIn) {
       prefetchUserRoutes();
@@ -309,7 +306,7 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
 
     return () => {
       isMounted = false;
-      clearInterval(balancePollTimer);
+      unsubscribe();
       window.removeEventListener("halm-potato-updated", handlePotatoUpdated);
       window.removeEventListener("focus", handleVisibilityOrFocus);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
@@ -375,15 +372,15 @@ export default function UserHeader({ onOpenChatbot, onThemeChange }) {
       }).catch(() => {});
     };
     fetchNotis();
-    const interval = setInterval(() => {
-      if (document.visibilityState === "visible") fetchNotis();
-    }, 15000);
-    const handleSync = () => fetchNotis();
+    const unsubscribe = onRealtime('NOTIFICATIONS', fetchNotis);
+    const handleSync = event => {
+      if (event.type !== 'storage' || event.key === 'token') fetchNotis();
+    };
     window.addEventListener("halm-notification-refresh", fetchNotis);
     window.addEventListener("focus", handleSync);
     window.addEventListener("storage", handleSync);
     return () => {
-      clearInterval(interval);
+      unsubscribe();
       window.removeEventListener("halm-notification-refresh", fetchNotis);
       window.removeEventListener("focus", handleSync);
       window.removeEventListener("storage", handleSync);

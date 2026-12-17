@@ -147,7 +147,7 @@ function setTimeFilter(period, btn) {
     }
 }
 
-async function loadFinanceData() {
+async function loadFinanceData(silent = false) {
     financeLoadError = null;
     try {
         if (window.AdminFinanceAPI) {
@@ -191,7 +191,7 @@ async function loadFinanceData() {
     }
 
     initFinanceCharts(currentTimeFilter);
-    filterTransactions();
+    filterTransactions(silent);
 }
 
 function renderFinanceSummaryCards(sumRes) {
@@ -585,7 +585,7 @@ function changeFinancePage(newPage) {
     renderTransactionsTable(lastDisplayTxs);
 }
 
-function filterTransactions() {
+function filterTransactions(keepPage = false) {
     const query = (document.getElementById('txSearchInput')?.value || '').toLowerCase().trim();
     const status = document.getElementById('txStatusFilter')?.value || '';
 
@@ -605,7 +605,7 @@ function filterTransactions() {
         countEl.innerText = `Hiển thị ${lastDisplayTxs.length} / ${allTxs.length} giao dịch`;
     }
 
-    currentFinancePage = 1;
+    if (keepPage !== true) currentFinancePage = 1;
     renderTransactionsTable(lastDisplayTxs);
 }
 

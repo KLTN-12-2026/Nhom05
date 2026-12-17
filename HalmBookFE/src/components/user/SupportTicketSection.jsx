@@ -1,3 +1,4 @@
+import { onRealtime, realtimeConnected } from '@/services/realtime';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { submitSupportTicket, getMySupportTickets, sendTicketMessage, deleteSupportTicket } from '@/services/userSupportService';
 
@@ -100,14 +101,15 @@ export default function SupportTicketSection({ customer, showToast }) {
     }
   }, [senderEmail, customer?.email, customer?.customer_id]);
 
-  // Tải lần đầu và thiết lập Polling thời gian thực mỗi 3 giây
+  // Guest tickets use saved codes and retain the original polling fallback.
   useEffect(() => {
     loadTickets();
+    const unsubscribe = onRealtime('SUPPORT', () => loadTickets(true));
     const interval = setInterval(() => {
-      loadTickets(true);
+      if (!realtimeConnected() || !customer?.customer_id) loadTickets(true);
     }, 3000);
-    return () => clearInterval(interval);
-  }, [loadTickets]);
+    return () => { unsubscribe(); clearInterval(interval); };
+  }, [loadTickets, customer?.customer_id]);
 
   // Cuộn xuống tin nhắn cuối cùng khi mở modal hoặc có tin mới
   useEffect(() => {

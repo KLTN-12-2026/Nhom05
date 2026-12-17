@@ -1,3 +1,4 @@
+import { onRealtime } from '@/services/realtime';
 import { getCartQuote, applyCartCoupon, clearCartCoupon } from '@/services/offerService';
 import { getCommercePolicy, rentalPlanPrice } from '@/services/commercePolicyService';
 import { cartThemeStyles, cartStyles, inlinePageStyle1 } from './styles/GioHang.styles.js';
@@ -431,7 +432,7 @@ export default function CartEnd() {
                 days: rentalDays,
                 planKey: planKey,
                 price: price,
-                selected: true
+                selected: metadata.selected ?? true
             };
             cartItems.push(newItem);
 
@@ -464,7 +465,7 @@ export default function CartEnd() {
                     <div class="cart-item-card p-4 sm:p-5 rounded-2xl bg-paper-surface dark:bg-night-card border border-paper-border dark:border-night-border shadow-sm hover:shadow-md transition-all relative group animate-fadeIn" data-item-id="${safeNewId}" data-price="${price}" data-duration="${rentalDays}">
                         <div class="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5">
                             <div class="flex items-center pt-1 sm:pt-0 shrink-0">
-                                <input type="checkbox" checked onchange="handleItemCheckboxChange('${safeNewId}')" class="luxury-checkbox item-checkbox" data-target="${safeNewId}">
+                                <input type="checkbox" ${newItem.selected ? "checked" : ""} onchange="handleItemCheckboxChange('${safeNewId}')" class="luxury-checkbox item-checkbox" data-target="${safeNewId}">
                             </div>
                             <div class="relative w-20 sm:w-24 aspect-[2/3] rounded-xl overflow-hidden border border-paper-border dark:border-night-border shrink-0 shadow-md bg-night-card cart-book-cover">
                                 <img src="${safeCover}" alt="${escapeHtml(title)}" class="w-full h-full object-cover rounded-xl group-hover:scale-105 transition-transform duration-500" onerror="this.onerror=null;this.src='/logo.png'">
@@ -1000,13 +1001,16 @@ export default function CartEnd() {
             }
         }
 
-        async function loadCartFromServer(retryCount = 0) {
+        let cartLoad = 0;
+        async function loadCartFromServer(retryCount = 0, background = false) {
+            const request = ++cartLoad;
             try {
                 const [policyData, response] = await Promise.all([
                     getCommercePolicy().catch(() => null),
                     axiosInstance.get('/api/home/cart/items'),
                 ]);
-                if (!isMounted) return;
+                if (!isMounted || request !== cartLoad) return;
+                const selections = new Map(cartItems.map(item => [item.cartItemId, item.selected]));
                 policy = policyData;
                 const items = Array.isArray(response.data) ? response.data : [];
                 cartItems = [];
@@ -1035,6 +1039,7 @@ export default function CartEnd() {
                             offerId: item.offerId,
                             offerName: item.offerName,
                             serverCartItemId: item.cartItemId,
+                            selected: selections.get(item.cartItemId),
                             silent: true,
                         }
                     );
@@ -1043,19 +1048,21 @@ export default function CartEnd() {
                 if (items.length > 0 && items.every(i => i.cartItemId)) {
                     clearTimeout(quoteTimer);
                     try {
-                        await refreshQuote(true);
+                        // A background price update must never remove a saved coupon.
+                        await refreshQuote(true, background);
                     } catch (quoteErr) {
                         console.warn('Không thể lấy báo giá giỏ hàng:', quoteErr);
                     }
                 }
             } catch (error) {
-                if (!isMounted) return;
+                if (!isMounted || request !== cartLoad) return;
                 if (retryCount < 1 && error?.response?.status !== 401) {
                     setTimeout(() => {
-                        if (isMounted) void loadCartFromServer(retryCount + 1);
+                        if (isMounted && request === cartLoad) void loadCartFromServer(retryCount + 1, background);
                     }, 350);
                     return;
                 }
+                if (background) return;
                 console.error('Không thể tải giỏ hàng từ máy chủ:', error);
                 cartItems = [];
                 recalculateCart();
@@ -1446,7 +1453,16 @@ export default function CartEnd() {
         };
         Object.assign(window, registeredGlobals);
 
+        const unsubscribe = onRealtime('POLICY CATALOG OFFERS PROMOTIONS VOUCHERS WALLET PROFILE ACCESS', changes => {
+            if (changes.has('*') || changes.has('WALLET') || changes.has('PROFILE') || changes.has('POLICY')) void fetchUserInfo();
+            if (['*', 'POLICY', 'CATALOG', 'OFFERS', 'PROMOTIONS', 'VOUCHERS', 'ACCESS'].some(topic => changes.has(topic))) {
+                ++quoteSerial;
+                serverQuote = null;
+                void loadCartFromServer(0, true);
+            }
+        });
         return () => {
+            unsubscribe();
             isMounted = false;
             clearTimeout(quoteTimer);
             window.removeEventListener('scroll', handleScroll);

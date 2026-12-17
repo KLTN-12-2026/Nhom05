@@ -1,6 +1,5 @@
 function escapeHtmlText(value) { return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]); }
 let allTickets = [];
-let pollingInterval = null;
 let activeOpenTicketId = null;
 let ticketLoadVersion = 0;
 let pendingReplyRequest = null;
@@ -66,30 +65,13 @@ function showAdminToast(title, message, type = 'success') {
 
 document.addEventListener('DOMContentLoaded', function() {
     loadTickets();
-    if (window.DB && typeof window.DB.onUpdate === 'function') {
-        window.DB.onUpdate(loadTickets);
-    }
+}, { once: true });
 
-    // Tự động đồng bộ thời gian thực mỗi 3.5 giây (Auto-polling)
-    if (pollingInterval) clearInterval(pollingInterval);
-    pollingInterval = setInterval(function() {
-        loadTickets(true);
-    }, 3500);
-});
-
-// Hủy interval khi trang unmount hoặc chuyển SPA route
+window.loadTickets = loadTickets;
 window.stopSupportPolling = function() {
-    if (pollingInterval) {
-        clearInterval(pollingInterval);
-        pollingInterval = null;
-    }
+    ++ticketLoadVersion;
+    delete window.loadTickets;
 };
-
-window.addEventListener('beforeunload', function() {
-    if (typeof window.stopSupportPolling === 'function') {
-        window.stopSupportPolling();
-    }
-});
 
 async function loadTickets(isSilent = false) {
     const version = ++ticketLoadVersion;

@@ -11,10 +11,7 @@ let activeCharts = [];
 
 document.addEventListener('DOMContentLoaded', function () {
     loadDashboardData();
-    if (window.DB && typeof window.DB.onUpdate === 'function') {
-        window.DB.onUpdate(loadDashboardData);
-    }
-});
+}, { once: true });
 
 // Tự động re-render biểu đồ khi đổi Theme sáng/tối
 if (typeof MutationObserver !== 'undefined') {

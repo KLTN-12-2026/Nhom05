@@ -1,3 +1,4 @@
+import { useRealtime } from '@/hooks/useRealtime';
 import { inlinePageStyle1 } from './styles/CaNhan.styles.js';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { Link, useLocation, useSearchParams, useNavigate } from 'react-router-dom';
@@ -294,15 +295,26 @@ export default function Profile() {
     const [isSaving, setIsSaving] = useState(false);
     const navigate = useNavigate();
 
-    const loadWalletAndBookshelf = async () => {
+    const loadWalletAndBookshelf = async (changes) => {
+        const needs = (...topics) => !changes || changes.has('*') || topics.some(topic => changes.has(topic));
         const [packageResult, transactionResult, topupReqResult, bookResult, voucherResult, sentResult, recvResult] = await Promise.allSettled([
-            getPotatoPackages(), getPotatoTransactions(), getMyTopupRequests(), getCustomerBookshelf(),
-            getMyVouchers(), getGiftsSent(), getGiftsReceived()
+            needs('PACKAGES') ? getPotatoPackages() : null,
+            needs('WALLET') ? getPotatoTransactions() : null,
+            needs('WALLET') ? getMyTopupRequests() : null,
+            needs('ACCESS', 'CATALOG') ? getCustomerBookshelf() : null,
+            needs('PROMOTIONS', 'VOUCHERS') ? getMyVouchers() : null,
+            needs('ACCESS', 'WALLET') ? getGiftsSent() : null,
+            needs('ACCESS', 'WALLET') ? getGiftsReceived() : null,
         ]);
-        if (packageResult.status === 'fulfilled') setPackages(Array.isArray(packageResult.value) ? packageResult.value : []);
+        if (needs('PACKAGES') && packageResult.status === 'fulfilled') {
+            const available = Array.isArray(packageResult.value) ? packageResult.value : [];
+            setPackages(available);
+            setSelectedPkg(previous => previous && (available.find(pkg =>
+                (pkg.packageId ?? pkg.id) === (previous.packageId ?? previous.id)) ?? null));
+        }
         const settledTxs = transactionResult.status === 'fulfilled' && Array.isArray(transactionResult.value) ? transactionResult.value : [];
         const pendingTopups = topupReqResult.status === 'fulfilled' && Array.isArray(topupReqResult.value) ? topupReqResult.value : [];
-        if (transactionResult.status === 'fulfilled' || topupReqResult.status === 'fulfilled') {
+        if (needs('WALLET') && (transactionResult.status === 'fulfilled' || topupReqResult.status === 'fulfilled')) {
             setTransactions([...pendingTopups, ...settledTxs]);
         }
         if (bookResult.status === 'fulfilled' && Array.isArray(bookResult.value)) {
@@ -331,7 +343,7 @@ export default function Profile() {
                 } catch {
                     // ignore
                 }
-                setProfileData({
+                if (!isEditing) setProfileData({
                     customerName: data.customerName || '',
                     phoneNumber: data.phoneNumber || '',
                     birthday: formatDateForInput(data.birthday),
@@ -427,6 +439,9 @@ export default function Profile() {
         }
     }, [searchParams, navigate]);
 
+    useRealtime('PROFILE WALLET POLICY', () => fetchCustomerData(true));
+    useRealtime('PACKAGES WALLET ACCESS CATALOG VOUCHERS PROMOTIONS', loadWalletAndBookshelf);
+
     useEffect(() => {
         loadWalletAndBookshelf();
         const handlePotatoUpdated = (e) => {
@@ -481,15 +496,7 @@ export default function Profile() {
         window.addEventListener('focus', handleVisibilitySync);
         document.addEventListener('visibilitychange', handleVisibilitySync);
 
-        const syncInterval = setInterval(() => {
-            if (document.visibilityState === 'visible' && isTokenValid()) {
-                fetchCustomerData(true);
-                loadWalletAndBookshelf();
-            }
-        }, 5000);
-
         return () => {
-            clearInterval(syncInterval);
             window.removeEventListener('halm-potato-updated', handlePotatoUpdated);
             window.removeEventListener('halm-bookshelf-updated', handleBookshelfUpdated);
             window.removeEventListener('halm_db_updated', handleDbUpdated);

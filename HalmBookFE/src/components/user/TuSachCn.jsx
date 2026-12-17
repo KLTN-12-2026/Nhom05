@@ -1,3 +1,4 @@
+import { useRealtime } from '@/hooks/useRealtime';
 import { useMissionVisit } from '@/hooks/useMissionTracking';
 import { inlinePageStyle1 } from './styles/TuSachCn.styles.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -176,16 +177,18 @@ export default function MyBooks() {
         };
     };
 
-    const fetchBookshelf = async () => {
+    const fetchBookshelf = async (silent = false) => {
         try {
-            // Ghi nhận hoàn thành nhiệm vụ hằng ngày: Kiểm tra tủ sách
-            const todayKey = new Date().toISOString().slice(0, 10);
-            try {
-                localStorage.setItem(`halm_daily_action_bookshelf_${todayKey}`, 'true');
-            } catch {}
-            window.dispatchEvent(new CustomEvent('halm-daily-task-completed', { detail: { task: 'bookshelf' } }));
+            if (!silent) {
+                // Ghi nhận hoàn thành nhiệm vụ hằng ngày: Kiểm tra tủ sách
+                const todayKey = new Date().toISOString().slice(0, 10);
+                try {
+                    localStorage.setItem(`halm_daily_action_bookshelf_${todayKey}`, 'true');
+                } catch {}
+                window.dispatchEvent(new CustomEvent('halm-daily-task-completed', { detail: { task: 'bookshelf' } }));
 
-            setIsLoadingBooks(true);
+                setIsLoadingBooks(true);
+            }
             const list = await getCustomerBookshelf();
             if (Array.isArray(list)) {
                 setBookshelf(list.map(normalizeBookshelfItem));
@@ -215,6 +218,15 @@ export default function MyBooks() {
             console.error("Lỗi khi tải quà tặng sách:", e);
         }
     };
+
+    useRealtime('ACCESS CATALOG', () => {
+        void fetchBookshelf(true);
+        void fetchGifts();
+        void fetchFavorites();
+    });
+    useRealtime('PROFILE WALLET POLICY', () => {
+        void fetchCustomer();
+    });
 
     useEffect(() => {
         const tab = searchParams.get('tab');
